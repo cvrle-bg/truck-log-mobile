@@ -1,0 +1,127 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useRef, useState } from 'react';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { useApi } from '@/api/ApiContext';
+import { errorText } from '@/api/errors';
+import { MockApi } from '@/api/mock/MockApi';
+import { queryKeys } from '@/api/queries';
+import { useT } from '@/i18n/useT';
+import { BigButton } from '@/ui/BigButton';
+import { useColors } from '@/ui/theme';
+
+/**
+ * Email + password login. On success the profile goes into the `['me']` query; the root layout's protected
+ * routes then leave this screen for the tabs.
+ */
+export default function LoginScreen() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const t = useT();
+  const colors = useColors();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const passwordInput = useRef<TextInputInstance>(null);
+
+  const login = useMutation({
+    mutationFn: () => api.login(email.trim(), password),
+    onSuccess: (driver) => {
+      queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== queryKeys.me[0] });
+      queryClient.setQueryData(queryKeys.me, driver);
+    },
+  });
+
+  const canSubmit = email.trim() !== '' && password !== '' && !login.isPending;
+  const submit = () => {
+    if (canSubmit) {
+      login.mutate();
+    }
+  };
+  const inputStyle = [styles.input, { color: colors.text, backgroundColor: colors.card, borderColor: colors.border }];
+
+  return (
+    <SafeAreaView style={[styles.fill, { backgroundColor: colors.groupedBackground }]}>
+      <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <View style={styles.heading}>
+            <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>
+              {t('Log in to your account')}
+            </Text>
+            <Text style={[styles.subtitle, { color: colors.secondaryText }]}>{t('Enter your email and password below to log in')}</Text>
+          </View>
+
+          <View style={styles.field}>
+            <Text nativeID="email-label" style={[styles.label, { color: colors.text }]}>
+              {t('Email address')}
+            </Text>
+            <TextInput
+              testID="login-email"
+              accessibilityLabelledBy="email-label"
+              accessibilityLabel={t('Email address')}
+              value={email}
+              onChangeText={setEmail}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="email"
+              textContentType="username"
+              keyboardType="email-address"
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => passwordInput.current?.focus()}
+              style={inputStyle}
+            />
+          </View>
+
+          <View style={styles.field}>
+            <Text nativeID="password-label" style={[styles.label, { color: colors.text }]}>
+              {t('Password')}
+            </Text>
+            <TextInput
+              ref={passwordInput}
+              testID="login-password"
+              accessibilityLabelledBy="password-label"
+              accessibilityLabel={t('Password')}
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry
+              autoComplete="current-password"
+              textContentType="password"
+              returnKeyType="go"
+              onSubmitEditing={submit}
+              style={inputStyle}
+            />
+          </View>
+
+          {login.isError ? (
+            <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>
+              {errorText(login.error, t)}
+            </Text>
+          ) : null}
+
+          <View style={styles.button}>
+            <BigButton testID="login-submit" label={t('Log in')} onPress={submit} disabled={!canSubmit} loading={login.isPending} />
+          </View>
+
+          {api instanceof MockApi ? (
+            <Text style={[styles.hint, { color: colors.secondaryText }]}>{t('Test mode — any email and password')}</Text>
+          ) : null}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  content: { flexGrow: 1, justifyContent: 'center', paddingVertical: 32, gap: 20 },
+  heading: { marginHorizontal: 24, gap: 6 },
+  title: { fontSize: 28, fontWeight: '700' },
+  subtitle: { fontSize: 16 },
+  field: { marginHorizontal: 24, gap: 6 },
+  label: { fontSize: 15, fontWeight: '500' },
+  input: { minHeight: 52, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, paddingHorizontal: 14, fontSize: 17 },
+  error: { marginHorizontal: 24, fontSize: 15 },
+  button: { marginTop: 4, marginHorizontal: 8 },
+  hint: { marginHorizontal: 24, fontSize: 14, textAlign: 'center' },
+});

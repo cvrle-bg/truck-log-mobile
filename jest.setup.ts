@@ -1,0 +1,101 @@
+/**
+ * Shared device-module mocks for every test. Each mocked function is a `jest.fn()` with a sensible default;
+ * a test overrides it per case, e.g. `jest.mocked(Location.getCurrentPositionAsync).mockRejectedValueOnce(...)`.
+ * Before each test, calls are cleared and `jest.spyOn` spies restored (`clearMocks` + `restoreMocks`); the module
+ * mocks keep their defaults, so override them with `…Once` variants. Locale (`en`), time zone (Europe/Belgrade) and
+ * device language (en) are reset before each test.
+ */
+import { CalendarIdentifier, getCalendars, getLocales, Weekday } from 'expo-localization';
+import { Linking } from 'react-native';
+
+import { setLocale } from '@/i18n/t';
+
+jest.mock('@react-native-async-storage/async-storage', () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
+
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+
+jest.mock('expo-haptics', () => ({
+  ...jest.requireActual('expo-haptics'),
+  notificationAsync: jest.fn(() => Promise.resolve()),
+  impactAsync: jest.fn(() => Promise.resolve()),
+  selectionAsync: jest.fn(() => Promise.resolve()),
+}));
+
+const mockGranted = { status: 'granted', granted: true, canAskAgain: true, expires: 'never' };
+
+jest.mock('expo-location', () => ({
+  ...jest.requireActual('expo-location'),
+  requestForegroundPermissionsAsync: jest.fn(() => Promise.resolve(mockGranted)),
+  getForegroundPermissionsAsync: jest.fn(() => Promise.resolve(mockGranted)),
+  getLastKnownPositionAsync: jest.fn(() => Promise.resolve({ coords: { latitude: 44.8125, longitude: 20.4012, accuracy: 20 }, timestamp: 0 })),
+  getCurrentPositionAsync: jest.fn(() => Promise.resolve({ coords: { latitude: 44.8125, longitude: 20.4012, accuracy: 20 }, timestamp: 0 })),
+}));
+
+jest.mock('expo-notifications', () => ({
+  ...jest.requireActual('expo-notifications'),
+  setNotificationHandler: jest.fn(),
+  getPermissionsAsync: jest.fn(() => Promise.resolve(mockGranted)),
+  requestPermissionsAsync: jest.fn(() => Promise.resolve(mockGranted)),
+  scheduleNotificationAsync: jest.fn(() => Promise.resolve('notification-id')),
+  cancelScheduledNotificationAsync: jest.fn(() => Promise.resolve()),
+  cancelAllScheduledNotificationsAsync: jest.fn(() => Promise.resolve()),
+  setBadgeCountAsync: jest.fn(() => Promise.resolve(true)),
+  getLastNotificationResponseAsync: jest.fn(() => Promise.resolve(null)),
+  addNotificationResponseReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
+  addNotificationReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
+}));
+
+jest.mock('expo-image-picker', () => ({
+  ...jest.requireActual('expo-image-picker'),
+  requestCameraPermissionsAsync: jest.fn(() => Promise.resolve(mockGranted)),
+  requestMediaLibraryPermissionsAsync: jest.fn(() => Promise.resolve(mockGranted)),
+  launchCameraAsync: jest.fn(() => Promise.resolve({ canceled: true, assets: null })),
+  launchImageLibraryAsync: jest.fn(() => Promise.resolve({ canceled: true, assets: null })),
+}));
+
+jest.mock('expo-document-picker', () => ({
+  ...jest.requireActual('expo-document-picker'),
+  getDocumentAsync: jest.fn(() => Promise.resolve({ canceled: true, assets: null })),
+}));
+
+jest.mock('expo-secure-store', () => {
+  const store = new Map<string, string>();
+  return {
+    ...jest.requireActual('expo-secure-store'),
+    getItemAsync: jest.fn((key: string) => Promise.resolve(store.get(key) ?? null)),
+    setItemAsync: jest.fn((key: string, value: string) => {
+      store.set(key, value);
+      return Promise.resolve();
+    }),
+    deleteItemAsync: jest.fn((key: string) => {
+      store.delete(key);
+      return Promise.resolve();
+    }),
+  };
+});
+
+/** Renders a plain View carrying the symbol name, so tests can read which glyph a component asked for. */
+jest.mock('expo-symbols', () => {
+  const { createElement } = require('react');
+  const { View } = require('react-native');
+  return {
+    SymbolView: (props: { name: unknown; tintColor?: unknown; size?: number }) =>
+      createElement(View, { testID: 'symbol-view', name: props.name, tintColor: props.tintColor, size: props.size }),
+  };
+});
+
+jest.mock('expo-localization', () => ({
+  ...jest.requireActual('expo-localization'),
+  getCalendars: jest.fn(),
+  getLocales: jest.fn(),
+}));
+
+beforeEach(() => {
+  setLocale('en');
+  jest.mocked(getCalendars).mockImplementation(() => [{ calendar: CalendarIdentifier.GREGORIAN, timeZone: 'Europe/Belgrade', uses24hourClock: true, firstWeekday: Weekday.MONDAY }]);
+  jest.mocked(getLocales).mockImplementation(() => [
+    { languageTag: 'en-US', languageCode: 'en', regionCode: 'US', textDirection: 'ltr', digitGroupingSeparator: ',', decimalSeparator: '.', measurementSystem: 'metric', currencyCode: 'USD', currencySymbol: '$', langageCurrencyCode: 'USD', langageCurrencySymbol: '$', temperatureUnit: 'celsius' } as unknown as ReturnType<typeof getLocales>[number],
+  ]);
+  jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  jest.spyOn(Linking, 'canOpenURL').mockResolvedValue(true);
+});

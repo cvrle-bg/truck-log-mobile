@@ -1,0 +1,137 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getLocales } from 'expo-localization';
+import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
+
+import { mock } from '@/api';
+import { appQueryClient } from '@/api/queryClient';
+import { MockApi } from '@/api/mock/MockApi';
+
+import TabsLayout from '../(tabs)/_layout';
+import MoreStack from '../(tabs)/more/_layout';
+import MoreScreen from '../(tabs)/more/index';
+import PauseStack from '../(tabs)/pause/_layout';
+import PauseScreen from '../(tabs)/pause/index';
+import PlannedStack from '../(tabs)/planned/_layout';
+import PlannedScreen from '../(tabs)/planned/index';
+import TripStack from '../(tabs)/trip/_layout';
+import TripScreen from '../(tabs)/trip/index';
+import RootLayout from '../_layout';
+import CrossingsScreen from '../crossings';
+import Index from '../index';
+import LoginScreen from '../login';
+
+const scenarioApi = mock as MockApi;
+const SLOW = { timeout: 4000 };
+
+/** The whole app: real root layout (with the app's own MockApi), login, tabs and modal. */
+function renderApp(initialUrl = '/') {
+  return renderRouter(
+    {
+      _layout: RootLayout,
+      index: Index,
+      login: LoginScreen,
+      crossings: CrossingsScreen,
+      '(tabs)/_layout': TabsLayout,
+      '(tabs)/trip/_layout': TripStack,
+      '(tabs)/trip/index': TripScreen,
+      '(tabs)/planned/_layout': PlannedStack,
+      '(tabs)/planned/index': PlannedScreen,
+      '(tabs)/pause/_layout': PauseStack,
+      '(tabs)/pause/index': PauseScreen,
+      '(tabs)/more/_layout': MoreStack,
+      '(tabs)/more/index': MoreScreen,
+    },
+    { initialUrl },
+  );
+}
+
+describe('root layout', () => {
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+  });
+
+  afterEach(() => {
+    appQueryClient.clear();
+  });
+
+  it('restores the saved demo scenario before anything renders', async () => {
+    await AsyncStorage.setItem('mock-scenario', 'no_company');
+    const reset = jest.spyOn(scenarioApi, 'reset');
+
+    const app = await renderApp();
+
+    await waitFor(() => expect(app.getPathname()).toBe('/trip'), SLOW);
+    expect(reset).toHaveBeenCalledWith('no_company');
+  });
+
+  it('renders nothing (the splash stays) until the scenario is loaded', async () => {
+    jest.mocked(AsyncStorage.getItem).mockReturnValueOnce(new Promise(() => undefined));
+    const me = jest.spyOn(scenarioApi, 'me');
+
+    await renderApp();
+
+    expect(screen.toJSON()).toBeNull();
+    expect(me).not.toHaveBeenCalled();
+  });
+
+  it('shows login in Serbian when the phone is in Serbian', async () => {
+    jest.mocked(getLocales).mockReturnValue([{ languageTag: 'sr-RS', languageCode: 'sr', regionCode: 'RS', textDirection: 'ltr' } as ReturnType<typeof getLocales>[number]]);
+    jest.spyOn(scenarioApi, 'me').mockResolvedValueOnce(null);
+    const app = await renderApp();
+
+    await waitFor(() => expect(app.getPathname()).toBe('/login'), SLOW);
+    expect(await screen.findByRole('header', { name: 'Prijavite se na svoj nalog' }, SLOW)).toBeOnTheScreen();
+  });
+
+  it('opens the Trip tab for a logged-in driver, in the driver’s language', async () => {
+    const app = await renderApp();
+
+    await waitFor(() => expect(app.getPathname()).toBe('/trip'), SLOW);
+    expect((await screen.findAllByText('Ovaj ekran stiže uskoro.', {}, SLOW)).length).toBe(4);
+  });
+
+  it('sends a logged-out driver to login, in the phone’s language, and to the tabs after logging in', async () => {
+    jest.spyOn(scenarioApi, 'me').mockResolvedValueOnce(null);
+    const app = await renderApp();
+
+    await waitFor(() => expect(app.getPathname()).toBe('/login'), SLOW);
+    expect(screen.getByRole('header', { name: 'Log in to your account' })).toBeOnTheScreen();
+
+    await fireEvent.changeText(screen.getByTestId('login-email'), 'marko.petrovic@petrovic-transport.rs');
+    await fireEvent.changeText(screen.getByTestId('login-password'), 'secret');
+    await fireEvent.press(screen.getByRole('button', { name: 'Log in' }));
+
+    await waitFor(() => expect(app.getPathname()).toBe('/trip'), SLOW);
+    expect(screen.queryByTestId('login-email')).toBeNull();
+  });
+
+  it('stays on login after a wrong password', async () => {
+    jest.spyOn(scenarioApi, 'me').mockResolvedValueOnce(null);
+    const app = await renderApp();
+    await waitFor(() => expect(app.getPathname()).toBe('/login'), SLOW);
+
+    await fireEvent.changeText(screen.getByTestId('login-email'), 'marko.petrovic@petrovic-transport.rs');
+    await fireEvent.changeText(screen.getByTestId('login-password'), 'wrong');
+    await fireEvent.press(screen.getByRole('button', { name: 'Log in' }));
+
+    expect(await screen.findByText('These credentials do not match our records.', {}, SLOW)).toBeOnTheScreen();
+    expect(app.getPathname()).toBe('/login');
+  });
+
+  it('sends the driver back to login once logged out', async () => {
+    const app = await renderApp();
+    await waitFor(() => expect(app.getPathname()).toBe('/trip'), SLOW);
+
+    await act(() => appQueryClient.setQueryData(['me'], null));
+
+    await waitFor(() => expect(app.getPathname()).toBe('/login'), SLOW);
+  });
+
+  it('keeps a logged-out driver out of the tabs and the crossings modal', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(scenarioApi, 'me').mockResolvedValue(null);
+    const app = await renderApp('/crossings');
+
+    await waitFor(() => expect(app.getPathname()).toBe('/login'), SLOW);
+  });
+});

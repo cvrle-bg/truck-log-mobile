@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getCalendars } from 'expo-localization';
+import { deviceTimezone } from '@/device/timezone';
 import { getLocale } from '@/i18n/t';
 import type { Api } from './Api';
 import { API_MODE, API_URL } from './config';
@@ -19,7 +19,7 @@ export const api: Api =
     baseUrl: API_URL,
     tokens: secureTokenStore,
     locale: getLocale,
-    timezone: () => getCalendars()[0]?.timeZone ?? 'Europe/Belgrade',
+    timezone: deviceTimezone,
   });
 
 export async function loadSavedScenario(): Promise<ScenarioId> {

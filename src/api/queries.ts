@@ -1,0 +1,116 @@
+import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+
+import { useT } from '@/i18n/useT';
+import { toast } from '@/ui/toast';
+
+import type { Api } from './Api';
+import { useApi } from './ApiContext';
+import { errorText } from './errors';
+import type { Ulid } from './types';
+
+/** Every server read has one key; mutations invalidate by these. */
+export const queryKeys = {
+  me: ['me'],
+  cabin: ['cabin'],
+  planned: ['planned'],
+  trip: (ulid: Ulid) => ['trip', ulid],
+  pauseKinds: ['pauseKinds'],
+  schengen: ['schengen'],
+  company: ['company'],
+  vehicles: ['vehicles'],
+  requests: ['requests'],
+  notifications: ['notifications'],
+  prefs: ['prefs'],
+} as const;
+
+export function useMe() {
+  const api = useApi();
+  return useQuery({ queryKey: queryKeys.me, queryFn: () => api.me() });
+}
+
+export function useCabin() {
+  const api = useApi();
+  return useQuery({ queryKey: queryKeys.cabin, queryFn: () => api.cabin() });
+}
+
+export function usePlanned() {
+  const api = useApi();
+  return useQuery({ queryKey: queryKeys.planned, queryFn: () => api.plannedTrips() });
+}
+
+export function useTrip(ulid: Ulid) {
+  const api = useApi();
+  return useQuery({ queryKey: queryKeys.trip(ulid), queryFn: () => api.trip(ulid), enabled: ulid !== '' });
+}
+
+export function usePauseKinds() {
+  const api = useApi();
+  return useQuery({ queryKey: queryKeys.pauseKinds, queryFn: () => api.pauseKinds(), staleTime: Infinity });
+}
+
+export function useSchengen() {
+  const api = useApi();
+  return useQuery({ queryKey: queryKeys.schengen, queryFn: () => api.schengen() });
+}
+
+export function useCompany() {
+  const api = useApi();
+  return useQuery({ queryKey: queryKeys.company, queryFn: () => api.company() });
+}
+
+export function useMyVehicles() {
+  const api = useApi();
+  return useQuery({ queryKey: queryKeys.vehicles, queryFn: () => api.myVehicles() });
+}
+
+export function useRequests() {
+  const api = useApi();
+  return useQuery({ queryKey: queryKeys.requests, queryFn: () => api.companyRequests() });
+}
+
+export function useNotifications() {
+  const api = useApi();
+  return useQuery({ queryKey: queryKeys.notifications, queryFn: () => api.notifications() });
+}
+
+export function usePrefs() {
+  const api = useApi();
+  return useQuery({ queryKey: queryKeys.prefs, queryFn: () => api.notificationPrefs() });
+}
+
+export interface ApiMutationOptions<V, R> {
+  /** Queries to refetch after the call — on success and on error alike, since an error usually means stale data. */
+  invalidate: QueryKey[];
+  /** Success toast: a UI key (translated with `t`), or a function returning already translated text. */
+  success?: string | ((result: R, variables: V) => string);
+  onSuccess?: (result: R, variables: V) => void;
+  onError?: (error: unknown, variables: V) => void;
+}
+
+/**
+ * A server action with the app's standard feedback: an error becomes a translated error toast, success shows
+ * the `success` toast, and the `invalidate` queries refetch.
+ *
+ * `fn` gets the variables and the Api from context, so tests that inject a MockApi see the call:
+ * `useApiMutation((ulid: Ulid, api) => api.acceptTrip(ulid), { invalidate: [queryKeys.planned], success: 'Trip accepted.' })`.
+ */
+export function useApiMutation<V = void, R = unknown>(fn: (variables: V, api: Api) => Promise<R>, options: ApiMutationOptions<V, R>) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const t = useT();
+  return useMutation({
+    mutationFn: (variables: V) => fn(variables, api),
+    onSuccess: (result, variables) => {
+      const { success } = options;
+      if (success !== undefined) {
+        toast(typeof success === 'string' ? t(success) : success(result, variables), 'success');
+      }
+      options.onSuccess?.(result, variables);
+    },
+    onError: (error, variables) => {
+      toast(errorText(error, t), 'error');
+      options.onError?.(error, variables);
+    },
+    onSettled: () => Promise.all(options.invalidate.map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
+  });
+}

@@ -27,5 +27,19 @@
   ":hours h": ":hours h",
   ":hours h :minutes min": ":hours h :minutes min",
   "Trip accepted.": "Tura prihvaćena.",
-  "Status updated to :name": "Status promenjen na :name"
+  "Status updated to :name": "Status promenjen na :name",
+  "On the road": "Na putu",
+  "Trip": "Tura",
+  "Planned trips": "Planirane ture",
+  "Pause": "Pauza",
+  "More": "Više",
+  "Log in": "Prijavi se",
+  "Email address": "Email adresa",
+  "Password": "Lozinka",
+  "Log in to your account": "Prijavite se na svoj nalog",
+  "Enter your email and password below to log in": "Unesite email i lozinku ispod da se prijavite",
+  "Days in the EU, last 180 days": "Dani u EU, poslednjih 180 dana",
+  "EU crossings": "EU prelasci",
+  "Test mode — any email and password": "Probni režim — bilo koji email i lozinka",
+  "This screen is coming soon.": "Ovaj ekran stiže uskoro."
 }
