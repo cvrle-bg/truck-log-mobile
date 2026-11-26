@@ -60,6 +60,7 @@ function RootNavigator() {
         <Stack.Screen name="index" />
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="crossings" options={{ presentation: 'modal', headerShown: true }} />
+        <Stack.Screen name="add-crossing" options={{ presentation: 'formSheet', sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true, headerShown: false }} />
       </Stack.Protected>
       <Stack.Protected guard={!loggedIn}>
         <Stack.Screen name="login" />

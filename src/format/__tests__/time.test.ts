@@ -1,5 +1,5 @@
 import { numberLabel } from '../number';
-import { clockTime, dayAndTime } from '../time';
+import { calendarDay, clockTime, dayAndTime } from '../time';
 import { setLocale } from '@/i18n/t';
 
 describe('clockTime', () => {
@@ -31,5 +31,12 @@ describe('numberLabel', () => {
     expect(numberLabel(18400)).toBe('18,400');
     setLocale('sr');
     expect(numberLabel(18400)).toBe('18.400');
+  });
+});
+
+describe('calendarDay', () => {
+  it('formats a server date without shifting it by any zone', () => {
+    expect(calendarDay('2026-06-01')).toBe('1 Jun');
+    expect(calendarDay('2026-12-31')).toBe('31 Dec');
   });
 });

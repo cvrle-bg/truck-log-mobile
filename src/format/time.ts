@@ -11,3 +11,9 @@ export function dayAndTime(iso: string, timeZone: string | null): string {
   const day = new Intl.DateTimeFormat(getLocale() === 'sr' ? 'sr-Latn-RS' : 'en-GB', { day: 'numeric', month: 'short', timeZone: timeZone ?? deviceTimezone() }).format(new Date(iso));
   return `${day}, ${clockTime(iso, timeZone)}`;
 }
+
+/** A calendar date „1 Jun” from a server date `2026-06-01` (no time, so no zone shifts it). */
+export function calendarDay(date: string): string {
+  const [year, month, day] = date.split('-').map(Number);
+  return new Intl.DateTimeFormat(getLocale() === 'sr' ? 'sr-Latn-RS' : 'en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(year, month - 1, day)));
+}
