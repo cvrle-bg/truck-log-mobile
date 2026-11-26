@@ -1,7 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
-import { cancelPauseReminder, ensureNotificationPermission, schedulePauseReminder } from '../notifications';
+import { cancelPauseReminder, ensureNotificationPermission, hasNotificationPermission, schedulePauseReminder } from '../notifications';
 
 const granted = { status: 'granted', granted: true, canAskAgain: true, expires: 'never' };
 const denied = { status: 'denied', granted: false, canAskAgain: false, expires: 'never' };
@@ -23,7 +23,7 @@ describe('ensureNotificationPermission', () => {
   });
 
   it('asks when undetermined, and follows the answer', async () => {
-    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(undetermined as never);
+    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce(undetermined as never).mockResolvedValueOnce(undetermined as never);
     jest.mocked(Notifications.requestPermissionsAsync).mockResolvedValueOnce(granted as never);
     await expect(ensureNotificationPermission()).resolves.toBe(true);
 
@@ -39,11 +39,22 @@ describe('ensureNotificationPermission', () => {
   });
 });
 
+describe('hasNotificationPermission', () => {
+  it('follows the current permission and never asks', async () => {
+    await expect(hasNotificationPermission()).resolves.toBe(true);
+    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce(undetermined as never);
+    await expect(hasNotificationPermission()).resolves.toBe(false);
+    jest.mocked(Notifications.getPermissionsAsync).mockRejectedValueOnce(new Error('boom'));
+    await expect(hasNotificationPermission()).resolves.toBe(false);
+    expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  });
+});
+
 describe('schedulePauseReminder', () => {
   it('schedules one date notification under the fixed id', async () => {
     const at = inTenMinutes();
 
-    await schedulePauseReminder(at, 'Pause ends soon', 'Pauza: 10 minutes left.');
+    await schedulePauseReminder(at, 'Pause ends soon', 'Pauza: 10 minutes left.', 'Pauza');
 
     expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(1);
     expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledWith({
@@ -58,37 +69,37 @@ describe('schedulePauseReminder', () => {
     jest.mocked(Notifications.cancelScheduledNotificationAsync).mockImplementationOnce(async () => void order.push('cancel'));
     jest.mocked(Notifications.scheduleNotificationAsync).mockImplementationOnce(async () => (order.push('schedule'), 'id'));
 
-    await schedulePauseReminder(inTenMinutes(), 'a', 'b');
+    await schedulePauseReminder(inTenMinutes(), 'a', 'b', 'Pauza');
 
     expect(Notifications.cancelScheduledNotificationAsync).toHaveBeenCalledWith('pause-reminder');
     expect(order).toEqual(['cancel', 'schedule']);
   });
 
   it('schedules nothing for a time that has passed, and clears the earlier reminder', async () => {
-    await schedulePauseReminder(new Date(Date.now() - 1000), 'a', 'b');
+    await schedulePauseReminder(new Date(Date.now() - 1000), 'a', 'b', 'Pauza');
 
     expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
     expect(Notifications.cancelScheduledNotificationAsync).toHaveBeenCalledWith('pause-reminder');
   });
 
-  it('creates the notification channel on Android only', async () => {
-    await schedulePauseReminder(inTenMinutes(), 'a', 'b');
+  it('creates the notification channel, under the translated name, on Android only', async () => {
+    await schedulePauseReminder(inTenMinutes(), 'a', 'b', 'Pauza');
     expect(Notifications.setNotificationChannelAsync).not.toHaveBeenCalled();
 
     const original = Platform.OS;
     Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
     try {
-      await schedulePauseReminder(inTenMinutes(), 'a', 'b');
+      await schedulePauseReminder(inTenMinutes(), 'a', 'b', 'Pauza');
     } finally {
       Object.defineProperty(Platform, 'OS', { value: original, configurable: true });
     }
-    expect(Notifications.setNotificationChannelAsync).toHaveBeenCalledWith('pause-reminder', expect.objectContaining({ name: 'Pause' }));
+    expect(Notifications.setNotificationChannelAsync).toHaveBeenCalledWith('pause-reminder', expect.objectContaining({ name: 'Pauza' }));
   });
 
   it('never throws', async () => {
     jest.mocked(Notifications.scheduleNotificationAsync).mockRejectedValueOnce(new Error('boom'));
 
-    await expect(schedulePauseReminder(inTenMinutes(), 'a', 'b')).resolves.toBeUndefined();
+    await expect(schedulePauseReminder(inTenMinutes(), 'a', 'b', 'Pauza')).resolves.toBeUndefined();
   });
 });
 

@@ -10,8 +10,21 @@ Notifications.setNotificationHandler({
 });
 
 /**
- * Whether the app may show notifications; asks once when the system has not been asked yet. `false` when
- * denied, blocked for good or when the system cannot say — it never throws, a reminder is only a bonus.
+ * Whether the app may show notifications, without ever asking (for work the driver did not start: resyncing
+ * the reminder when the app opens). `false` when not granted or the system cannot say; never throws.
+ */
+export async function hasNotificationPermission(): Promise<boolean> {
+  try {
+    return (await Notifications.getPermissionsAsync()).granted;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether the app may show notifications; asks once when the system has not been asked yet — only call it right
+ * after the driver's own action (Start pause). `false` when denied, blocked for good or when the system cannot
+ * say — it never throws, a reminder is only a bonus.
  */
 export async function ensureNotificationPermission(): Promise<boolean> {
   try {
@@ -30,9 +43,10 @@ export async function ensureNotificationPermission(): Promise<boolean> {
 
 /**
  * One local notification at `at`, under the fixed id `'pause-reminder'`: a new one replaces any earlier one.
- * A time that is already past schedules nothing (and clears the earlier one). Never throws.
+ * A time that is already past schedules nothing (and clears the earlier one). `channelName` is the Android
+ * channel's name in the system settings (translated). Never throws.
  */
-export async function schedulePauseReminder(at: Date, title: string, body: string): Promise<void> {
+export async function schedulePauseReminder(at: Date, title: string, body: string, channelName: string): Promise<void> {
   try {
     await Notifications.cancelScheduledNotificationAsync(PAUSE_REMINDER_ID);
     if (at.getTime() <= Date.now()) {
@@ -40,7 +54,7 @@ export async function schedulePauseReminder(at: Date, title: string, body: strin
     }
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync(PAUSE_REMINDER_CHANNEL, {
-        name: 'Pause',
+        name: channelName,
         importance: Notifications.AndroidImportance.HIGH,
       });
     }

@@ -62,7 +62,7 @@ describe('pause: no pause running', () => {
   });
 
   it('still starts the pause when notification permission is denied: nothing is scheduled, no error shown', async () => {
-    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(denied as never);
+    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce(denied as never);
     const { api } = await renderPause();
     const start = jest.spyOn(api, 'startPause');
 
@@ -135,7 +135,7 @@ describe('pause: running (pause_running)', () => {
     const row = await screen.findByTestId('pause-running');
     expect(row).toBeOnTheScreen();
     expect(screen.getByText('Pauza')).toBeOnTheScreen();
-    expect(screen.getByText(/^since \d{2}:\d{2} · 38 min$/)).toBeOnTheScreen();
+    expect(screen.getByText(/^since \d{2}:\d{2} · 30 min$/)).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'End pause' })).toBeOnTheScreen();
     expect(screen.queryByTestId('pause-kind-break')).toBeNull();
   });
@@ -144,13 +144,13 @@ describe('pause: running (pause_running)', () => {
     beforeEach(() => jest.useFakeTimers({ advanceTimers: true }));
     afterEach(() => jest.useRealTimers());
 
-    it('keeps the elapsed time current: five minutes later it reads 43 min', async () => {
+    it('keeps the elapsed time current: five minutes later it reads 35 min', async () => {
       await renderPause('pause_running');
-      expect(await screen.findByText(/· 38 min$/)).toBeOnTheScreen();
+      expect(await screen.findByText(/· 30 min$/)).toBeOnTheScreen();
 
       await act(() => jest.advanceTimersByTime(5 * 60_000));
 
-      expect(screen.getByText(/· 43 min$/)).toBeOnTheScreen();
+      expect(screen.getByText(/· 35 min$/)).toBeOnTheScreen();
     });
   });
 

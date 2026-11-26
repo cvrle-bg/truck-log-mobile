@@ -15,9 +15,10 @@ function noTrip(now: Date): ScenarioData {
   return data;
 }
 
+/** A 45-minute break that started 30 minutes ago: its reminder (10 minutes before the end) is due 5 minutes after opening. */
 function pauseRunning(now: Date): ScenarioData {
   const data = buildBase(now);
-  data.active!.open_pause = { ulid: uid('PAUS', 1), kind_code: 'break', started_at: minutesAgo(now, 38), ended_at: null, limit_minutes: 45 };
+  data.active!.open_pause = { ulid: uid('PAUS', 1), kind_code: 'break', started_at: minutesAgo(now, 30), ended_at: null, limit_minutes: 45 };
   return data;
 }
 

@@ -7,6 +7,7 @@ import { queryKeys, useApiMutation, useMe, usePrefs } from '@/api/queries';
 import type { NotificationPrefs } from '@/api/types';
 import { EmptyMessage } from '@/features/more/QueryMessage';
 import { haptic } from '@/device/haptics';
+import { cancelPauseReminder } from '@/device/notifications';
 import { LANGUAGE_CHOICES, loadLanguageChoice, resolveLocale, saveLanguageChoice, type LanguageChoice } from '@/i18n/languagePreference';
 import { setLocale } from '@/i18n/t';
 import { useT } from '@/i18n/useT';
@@ -57,12 +58,16 @@ export default function SettingsScreen() {
     void saveLanguageChoice(choice);
   }
 
-  /** Every tab reloads for the new scenario; queries are refreshed rather than dropped so the login (`me`) stays. */
+  /**
+   * Every tab reloads for the new scenario; queries are refreshed rather than dropped so the login (`me`) stays.
+   * The old scenario's pause reminder goes; the new scenario's running pause (if any) gets its own on refetch.
+   */
   function chooseScenario(id: ScenarioId): void {
     if (!mock) {
       return;
     }
     haptic('select');
+    void cancelPauseReminder();
     mock.reset(id);
     setScenario(id);
     void saveScenario(id);

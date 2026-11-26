@@ -7,7 +7,8 @@ import { scheduleReminderForPause } from './reminder';
 
 /**
  * Keeps the device reminder in line with the server: a running pause with a limit has its reminder (set again
- * whenever the app opens or the cabin changes, under the same id), no running pause has none.
+ * whenever the app opens or the cabin changes, under the same id), no running pause has none. It never asks for
+ * the notification permission — that prompt belongs to the Start pause press.
  */
 export function usePauseReminderSync(): void {
   const { data: cabin } = useCabin();
@@ -23,7 +24,7 @@ export function usePauseReminderSync(): void {
     if (pause === null) {
       void cancelPauseReminder();
     } else if (kindName !== null) {
-      void scheduleReminderForPause(pause, kindName);
+      void scheduleReminderForPause(pause, kindName, { ask: false });
     }
   }, [loaded, pause, kindName]);
 }

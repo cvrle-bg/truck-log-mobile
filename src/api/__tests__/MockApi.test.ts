@@ -66,10 +66,10 @@ describe('scenarios', () => {
     expect((await api.cabin()).active?.ulid).toBe(subotica.ulid);
   });
 
-  it('pause_running: a Pauza open for 38 of 45 minutes', async () => {
+  it('pause_running: a Pauza open for 30 of 45 minutes (reminder due 5 minutes after opening)', async () => {
     const pause = (await make('pause_running').cabin()).active?.open_pause;
     expect(pause).toMatchObject({ kind_code: 'break', limit_minutes: 45, ended_at: null });
-    expect(minutesBefore(pause?.started_at ?? null)).toBe(38);
+    expect(minutesBefore(pause?.started_at ?? null)).toBe(30);
   });
 
   it('schengen_tight: in the EU, 87 of 90, one undoable crossing 5 minutes old', async () => {

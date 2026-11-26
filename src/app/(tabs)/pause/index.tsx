@@ -62,9 +62,9 @@ function PickKind({ trip }: { trip: Trip }) {
   const { data: kinds, error, refetch, isPending } = usePauseKinds();
   const starting = useRef(false);
 
-  /** Success handler of „start”: the reminder, when the kind has a limit and notifications are allowed. */
+  /** Success handler of „start”: the reminder, when the kind has a limit; the driver's press may ask for the permission. */
   function onPauseStarted(pause: TripPause, variables: StartVariables): void {
-    void scheduleReminderForPause(pause, variables.kind.name);
+    void scheduleReminderForPause(pause, variables.kind.name, { ask: true });
   }
 
   const start = useApiMutation((variables: StartVariables, api) => api.startPause(variables.tripUlid, variables.kind.code), {

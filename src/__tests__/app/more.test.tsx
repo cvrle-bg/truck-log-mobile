@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 import { router } from 'expo-router';
+import * as Notifications from 'expo-notifications';
 import { Alert, Linking, type AlertButton } from 'react-native';
 
 import { ApiError } from '@/api/errors';
@@ -688,5 +689,51 @@ describe('Settings', () => {
 
       await waitFor(() => expect(within(screen.getByTestId('more-requests')).getByText('2')).toBeOnTheScreen(), SLOW);
     });
+  });
+});
+
+describe('pause reminder when the driver or the scenario changes', () => {
+  const cancel = () => jest.mocked(Notifications.cancelScheduledNotificationAsync);
+  const schedule = () => jest.mocked(Notifications.scheduleNotificationAsync);
+
+  it('logging out with a running pause cancels its reminder', async () => {
+    await renderMoreRoutes('pause_running');
+    await waitFor(() => expect(schedule()).toHaveBeenCalledTimes(1), SLOW);
+    cancel().mockClear();
+
+    await fireEvent.press(await screen.findByTestId('more-logout'));
+
+    await screen.findByTestId('login-email');
+    expect(cancel()).toHaveBeenCalledWith('pause-reminder');
+    expect(schedule()).toHaveBeenCalledTimes(1);
+  });
+
+  it('switching from a running pause to a scenario without one cancels the reminder for good', async () => {
+    const api = new MockApi({ scenario: 'pause_running', latencyMs: 0 });
+    scenarioHolder.__scenarioMock = api;
+    const { getPathname } = await renderMoreRoutes('pause_running', '/more', api);
+    await waitFor(() => expect(schedule()).toHaveBeenCalledTimes(1), SLOW);
+    await openFromMore('more-settings', '/more/settings', getPathname);
+    cancel().mockClear();
+
+    await fireEvent.press(await screen.findByTestId('scenario-no_trip'));
+
+    await waitFor(() => expect(cancel()).toHaveBeenCalledWith('pause-reminder'));
+    await waitFor(() => expect(cancel().mock.calls.length).toBeGreaterThanOrEqual(2), SLOW);
+    expect(schedule()).toHaveBeenCalledTimes(1);
+  });
+
+  it('switching into pause_running schedules its reminder, without asking for the permission', async () => {
+    const api = new MockApi({ scenario: 'on_the_road', latencyMs: 0 });
+    scenarioHolder.__scenarioMock = api;
+    const { getPathname } = await renderMoreRoutes('on_the_road', '/more', api);
+    await openFromMore('more-settings', '/more/settings', getPathname);
+    expect(schedule()).not.toHaveBeenCalled();
+
+    await fireEvent.press(await screen.findByTestId('scenario-pause_running'));
+
+    await waitFor(() => expect(schedule()).toHaveBeenCalledTimes(1), SLOW);
+    expect(schedule().mock.calls[0][0].identifier).toBe('pause-reminder');
+    expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
   });
 });
