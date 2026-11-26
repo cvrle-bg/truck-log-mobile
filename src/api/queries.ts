@@ -87,6 +87,10 @@ export interface ApiMutationOptions<V, R> {
   success?: string | ((result: R, variables: V) => string);
   onSuccess?: (result: R, variables: V) => void;
   onError?: (error: unknown, variables: V) => void;
+  /** `false` on screens that show the error inline (sheets, the crossings modal), so it is not shown twice. */
+  toastError?: boolean;
+  /** Calls with the same scope run one after another, in the order they were made (e.g. switch toggles). */
+  scope?: string;
 }
 
 /**
@@ -102,6 +106,7 @@ export function useApiMutation<V = void, R = unknown>(fn: (variables: V, api: Ap
   const t = useT();
   return useMutation({
     mutationFn: (variables: V) => fn(variables, api),
+    scope: options.scope === undefined ? undefined : { id: options.scope },
     onSuccess: (result, variables) => {
       const { success } = options;
       if (success !== undefined) {
@@ -110,7 +115,9 @@ export function useApiMutation<V = void, R = unknown>(fn: (variables: V, api: Ap
       options.onSuccess?.(result, variables);
     },
     onError: (error, variables) => {
-      toast(errorText(error, t), 'error');
+      if (options.toastError !== false) {
+        toast(errorText(error, t), 'error');
+      }
       options.onError?.(error, variables);
     },
     onSettled: () => Promise.all(options.invalidate.map((queryKey) => queryClient.invalidateQueries({ queryKey }))),

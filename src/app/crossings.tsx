@@ -1,10 +1,12 @@
 import { Stack, useRouter } from 'expo-router';
+import { useRef } from 'react';
 import { FlatList, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { errorText } from '@/api/errors';
 import { queryKeys, useApiMutation, useSchengen } from '@/api/queries';
 import type { EuCrossing, Schengen, SchengenLevel, Ulid } from '@/api/types';
 import { haptic } from '@/device/haptics';
+import { QueryError, QueryLoading } from '@/features/more/QueryMessage';
 import { calendarDay, happenedAt } from '@/format/time';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
@@ -77,11 +79,15 @@ export default function CrossingsScreen() {
   const t = useT();
   const colors = useColors();
   const router = useRouter();
-  const { data: schengen } = useSchengen();
+  const { data: schengen, error, isPending, refetch } = useSchengen();
+  /** Set from the Undo tap until the undo settles (or the confirm is cancelled): a second tap does nothing. */
+  const undoing = useRef(false);
 
+  // The modal shows these errors inline (a toast would sit under the sheet on iOS).
   const undo = useApiMutation((ulid: Ulid, api) => api.undoCrossing(ulid), {
     invalidate: [queryKeys.schengen, queryKeys.cabin],
     success: 'Crossing removed.',
+    toastError: false,
   });
 
   function confirmUndo(plan: EuCrossing[]): void {
@@ -95,24 +101,45 @@ export default function CrossingsScreen() {
             exited: happenedAt(exited.occurred_at, exited.occurred_timezone, t.locale),
           })
         : `${first.direction === 'enter' ? t('Entered') : t('Exited')} · ${happenedAt(first.occurred_at, first.occurred_timezone, t.locale)}`;
-    Alert.alert(t('Undo this crossing?'), message, [
-      { text: t('Cancel'), style: 'cancel' },
-      {
-        text: t('Undo'),
-        style: 'destructive',
-        onPress: () => {
-          haptic('warning');
-          undo.mutate(plan[0].ulid);
+    Alert.alert(
+      t('Undo this crossing?'),
+      message,
+      [
+        { text: t('Cancel'), style: 'cancel', onPress: release },
+        {
+          text: t('Undo'),
+          style: 'destructive',
+          onPress: () => {
+            haptic('warning');
+            undo.mutate(plan[0].ulid, { onSettled: release });
+          },
         },
-      },
-    ]);
+      ],
+      { onDismiss: release },
+    );
+  }
+
+  function release(): void {
+    undoing.current = false;
+  }
+
+  /** One Undo at a time: asks the server what the undo removes, then confirms. */
+  function pressUndo(ulid: Ulid): void {
+    if (undoing.current) {
+      return;
+    }
+    undoing.current = true;
+    plan.mutate(ulid, { onError: release });
   }
 
   const plan = useApiMutation((ulid: Ulid, api) => api.crossingRemovalPlan(ulid), {
     invalidate: [],
+    toastError: false,
     onSuccess: (crossings, ulid) => {
       if (crossings.length > 0) {
         confirmUndo(orderedPlan(crossings, ulid));
+      } else {
+        release();
       }
     },
   });
@@ -159,8 +186,20 @@ export default function CrossingsScreen() {
             </View>
           ) : undefined
         }
-        renderItem={({ item }) => <CrossingRow crossing={item} busy={plan.isPending || undo.isPending} onUndo={(ulid) => plan.mutate(ulid)} />}
-        ListEmptyComponent={schengen ? <Text testID="crossings-empty" style={[styles.empty, { color: colors.secondaryText }]}>{t('No crossings yet.')}</Text> : undefined}
+        renderItem={({ item }) => <CrossingRow crossing={item} busy={plan.isPending || undo.isPending} onUndo={pressUndo} />}
+        ListEmptyComponent={
+          schengen ? (
+            <Text testID="crossings-empty" style={[styles.empty, { color: colors.secondaryText }]}>
+              {t('No crossings yet.')}
+            </Text>
+          ) : isPending ? (
+            <QueryLoading testID="crossings-loading" />
+          ) : (
+            <View testID="crossings-load-error" style={styles.header}>
+              <QueryError error={error} onRetry={() => void refetch()} />
+            </View>
+          )
+        }
       />
       <ToastHost />
     </>

@@ -8,7 +8,7 @@ import type { NotificationPrefs } from '@/api/types';
 import { EmptyMessage } from '@/features/more/QueryMessage';
 import { haptic } from '@/device/haptics';
 import { cancelPauseReminder } from '@/device/notifications';
-import { LANGUAGE_CHOICES, loadLanguageChoice, resolveLocale, saveLanguageChoice, type LanguageChoice } from '@/i18n/languagePreference';
+import { LANGUAGE_CHOICES, loadLanguageChoice, rememberedLanguageChoice, resolveLocale, saveLanguageChoice, type LanguageChoice } from '@/i18n/languagePreference';
 import { setLocale } from '@/i18n/t';
 import { useT } from '@/i18n/useT';
 import { ListRow } from '@/ui/ListRow';
@@ -34,12 +34,14 @@ export default function SettingsScreen() {
   const queryClient = useQueryClient();
   const { data: me } = useMe();
   const { data: prefs } = usePrefs();
-  const [language, setLanguage] = useState<LanguageChoice>('system');
+  const [language, setLanguage] = useState<LanguageChoice>(() => rememberedLanguageChoice() ?? 'system');
   const [scenario, setScenario] = useState<ScenarioId | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    void loadLanguageChoice().then((choice) => !cancelled && setLanguage(choice));
+    if (rememberedLanguageChoice() === null) {
+      void loadLanguageChoice().then((choice) => !cancelled && setLanguage(choice));
+    }
     if (mock) {
       void loadSavedScenario().then((id) => !cancelled && setScenario(id));
     }
@@ -48,7 +50,8 @@ export default function SettingsScreen() {
     };
   }, []);
 
-  const savePrefs = useApiMutation((next: NotificationPrefs, api) => api.setNotificationPrefs(next), { invalidate: [queryKeys.prefs] });
+  // Each toggle sends the whole object: one at a time, so a later toggle can never be overtaken by an earlier one.
+  const savePrefs = useApiMutation((next: NotificationPrefs, api) => api.setNotificationPrefs(next), { invalidate: [queryKeys.prefs], scope: 'prefs' });
   /** While a change is on its way the switch shows the value being sent; otherwise what the server has. */
   const shownPrefs = savePrefs.isPending ? savePrefs.variables : prefs;
 

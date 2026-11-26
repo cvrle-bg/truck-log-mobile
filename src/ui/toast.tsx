@@ -14,12 +14,14 @@ interface ToastMessage {
 }
 
 const VISIBLE_MS = 3000;
-const listeners = new Set<(toast: ToastMessage) => void>();
+/** Mounted hosts, oldest first. Only the newest one shows a toast (the modal's, while a modal is open). */
+const hosts: Array<(toast: ToastMessage) => void> = [];
 let lastId = 0;
 
 /**
  * A short confirmation or error. Android shows the system `ToastAndroid`; iOS has no system toast,
- * so a small banner is drawn at the top by `<ToastHost />` (mounted once in the root layout).
+ * so a small banner is drawn at the top by `<ToastHost />` (in the root layout, and in a modal while it is open:
+ * the most recently mounted host shows it, so one toast never appears twice).
  */
 export function toast(message: string, kind: ToastKind = 'success'): void {
   if (Platform.OS === 'android') {
@@ -28,7 +30,7 @@ export function toast(message: string, kind: ToastKind = 'success'): void {
   }
   lastId += 1;
   const next = { id: lastId, message, kind };
-  listeners.forEach((listener) => listener(next));
+  hosts.at(-1)?.(next);
   AccessibilityInfo.announceForAccessibility(message);
 }
 
@@ -39,10 +41,10 @@ export function ToastHost() {
   const colors = useColors();
 
   useEffect(() => {
-    const listener = (next: ToastMessage) => setCurrent(next);
-    listeners.add(listener);
+    const host = (next: ToastMessage) => setCurrent(next);
+    hosts.push(host);
     return () => {
-      listeners.delete(listener);
+      hosts.splice(hosts.indexOf(host), 1);
     };
   }, []);
 

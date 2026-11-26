@@ -18,7 +18,7 @@ import PlannedScreen from '@/app/(tabs)/planned/index';
 import TripStack from '@/app/(tabs)/trip/_layout';
 import TripScreen from '@/app/(tabs)/trip/index';
 
-/** The real tab layout, its four stacks (More is still a placeholder screen), in an in-memory router. */
+/** The real tab layout and its four stacks, in an in-memory router. */
 async function renderTabs(scenario: ScenarioId) {
   const api = new MockApi({ scenario, latencyMs: 0 });
   const queryClient = createTestQueryClient();

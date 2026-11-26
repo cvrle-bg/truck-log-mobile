@@ -2,12 +2,13 @@
  * Shared device-module mocks for every test. Each mocked function is a `jest.fn()` with a sensible default;
  * a test overrides it per case, e.g. `jest.mocked(Location.getCurrentPositionAsync).mockRejectedValueOnce(...)`.
  * Before each test, calls are cleared and `jest.spyOn` spies restored (`clearMocks` + `restoreMocks`); the module
- * mocks keep their defaults, so override them with `…Once` variants. Locale (`en`), time zone (Europe/Belgrade) and
- * device language (en) are reset before each test.
+ * mocks keep their defaults, so override them with `…Once` variants. Locale (`en`), the remembered language choice,
+ * time zone (Europe/Belgrade) and device language (en) are reset before each test.
  */
 import { CalendarIdentifier, getCalendars, getLocales, Weekday } from 'expo-localization';
 import { Linking } from 'react-native';
 
+import { resetLanguageChoiceMemory } from '@/i18n/languagePreference';
 import { setLocale } from '@/i18n/t';
 
 jest.mock('@react-native-async-storage/async-storage', () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
@@ -105,6 +106,7 @@ jest.mock('expo-localization', () => ({
 
 beforeEach(() => {
   setLocale('en');
+  resetLanguageChoiceMemory();
   jest.mocked(getCalendars).mockImplementation(() => [{ calendar: CalendarIdentifier.GREGORIAN, timeZone: 'Europe/Belgrade', uses24hourClock: true, firstWeekday: Weekday.MONDAY }]);
   jest.mocked(getLocales).mockImplementation(() => [
     { languageTag: 'en-US', languageCode: 'en', regionCode: 'US', textDirection: 'ltr', digitGroupingSeparator: ',', decimalSeparator: '.', measurementSystem: 'metric', currencyCode: 'USD', currencySymbol: '$', langageCurrencyCode: 'USD', langageCurrencySymbol: '$', temperatureUnit: 'celsius' } as unknown as ReturnType<typeof getLocales>[number],

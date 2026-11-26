@@ -162,6 +162,20 @@ describe('EU crossings modal: list', () => {
   });
 });
 
+describe('EU crossings modal: loading', () => {
+  it('shows the error with a retry when the counter cannot load, and the counter after retrying', async () => {
+    await renderCrossingRoutes('schengen_tight', '/crossings', (mock) => {
+      jest.spyOn(mock, 'schengen').mockRejectedValueOnce(new ApiError('network'));
+    });
+
+    expect(await screen.findByTestId('crossings-load-error')).toHaveTextContent('No connection. Try again.', { exact: false });
+    await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByTestId('usage-days')).toHaveTextContent('87/90');
+    expect(screen.queryByTestId('crossings-load-error')).not.toBeOnTheScreen();
+  });
+});
+
 describe('EU crossings modal: undo', () => {
   async function tightEntryUlid(api: MockApi): Promise<string> {
     return (await api.schengen()).crossings.find((c) => c.can_undo)!.ulid;
@@ -256,6 +270,7 @@ describe('EU crossings modal: undo', () => {
     await fireEvent.press(await screen.findByTestId(`undo-${await tightEntryUlid(api)}`));
 
     expect(await screen.findByTestId('crossings-error')).toHaveTextContent('This crossing can no longer be undone. Ask your carrier to correct it.');
+    expect(screen.getAllByText('This crossing can no longer be undone. Ask your carrier to correct it.')).toHaveLength(1);
     expect(alert).not.toHaveBeenCalled();
   });
 
@@ -271,7 +286,25 @@ describe('EU crossings modal: undo', () => {
     lastAlert(alert).buttons[1].onPress!();
 
     expect(await screen.findByTestId('crossings-error')).toHaveTextContent('No connection. Try again.');
+    expect(screen.getAllByText('No connection. Try again.')).toHaveLength(1);
     expect(screen.getByTestId(`crossing-${ulid}`)).toBeOnTheScreen();
+  });
+
+  it('a second Undo tap while the first is being confirmed does nothing; after Cancel, Undo works again', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const { api } = await renderCrossingRoutes('schengen_tight');
+    const plan = jest.spyOn(api, 'crossingRemovalPlan');
+    const button = await screen.findByTestId(`undo-${await tightEntryUlid(api)}`);
+
+    await fireEvent.press(button);
+    await waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
+    await fireEvent.press(button);
+    expect(plan).toHaveBeenCalledTimes(1);
+
+    lastAlert(alert).buttons[0].onPress!();
+    await fireEvent.press(button);
+    await waitFor(() => expect(alert).toHaveBeenCalledTimes(2));
+    expect(plan).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -380,6 +413,7 @@ describe('Add crossing sheet', () => {
     await fireEvent.press(screen.getByTestId('send-crossing'));
 
     expect(await screen.findByTestId('add-crossing-error')).toHaveTextContent('The stay has to fall between an exit and the next entry, with no other crossing inside it.');
+    expect(screen.getAllByText('The stay has to fall between an exit and the next entry, with no other crossing inside it.')).toHaveLength(1);
     expect(getPathname()).toBe('/add-crossing');
   });
 

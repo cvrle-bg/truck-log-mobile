@@ -343,6 +343,7 @@ describe('decline sheet', () => {
     await fireEvent.press(screen.getByTestId('send-reject'));
 
     expect(await screen.findByTestId('reject-error')).toHaveTextContent('The reason must be between 3 and 500 characters.');
+    expect(screen.getAllByText('The reason must be between 3 and 500 characters.')).toHaveLength(1);
     expect(getPathname()).toBe('/planned/reject');
     expect(screen.getByTestId('send-reject')).toBeEnabled();
   });

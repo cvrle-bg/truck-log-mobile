@@ -143,6 +143,55 @@ describe('useApiMutation', () => {
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['planned'] }));
   });
 
+  it('shows no error toast when the screen shows the error itself (toastError: false)', async () => {
+    function InlineAccept() {
+      const accept = useApiMutation((tripUlid: string, injected) => injected.acceptTrip(tripUlid), { invalidate: [], toastError: false });
+      return (
+        <Pressable accessibilityRole="button" onPress={() => accept.mutate(NOVI_SAD_BEC)}>
+          <Text>{accept.isError ? 'failed' : 'Accept'}</Text>
+        </Pressable>
+      );
+    }
+    const { api: mockApi } = await renderWithProviders(<InlineAccept />);
+    jest.spyOn(mockApi, 'acceptTrip').mockRejectedValue(new ApiError('trip.not_planned'));
+
+    await fireEvent.press(screen.getByRole('button'));
+
+    expect(await screen.findByText('failed')).toBeOnTheScreen();
+    expect(screen.queryByTestId('toast')).toBeNull();
+  });
+
+  it('runs calls of one scope one after another, in order (a later toggle never overtakes an earlier one)', async () => {
+    const sent: string[] = [];
+    let releaseFirst = () => {};
+    const first = new Promise<void>((resolve) => (releaseFirst = resolve));
+    function Toggles() {
+      const save = useApiMutation(
+        async (value: string) => {
+          if (value === 'first') {
+            await first;
+          }
+          sent.push(value);
+        },
+        { invalidate: [], scope: 'prefs' },
+      );
+      return (
+        <>
+          <Pressable testID="first" onPress={() => save.mutate('first')} />
+          <Pressable testID="second" onPress={() => save.mutate('second')} />
+        </>
+      );
+    }
+    await renderWithProviders(<Toggles />);
+
+    await fireEvent.press(screen.getByTestId('first'));
+    await fireEvent.press(screen.getByTestId('second'));
+    expect(sent).toEqual([]);
+    releaseFirst();
+
+    await waitFor(() => expect(sent).toEqual(['first', 'second']));
+  });
+
   it('fills error params into the text', async () => {
     const { api: mockApi } = await renderWithProviders(<AcceptButton ulid={NOVI_SAD_BEC} />);
     jest.spyOn(mockApi, 'acceptTrip').mockRejectedValue(new ApiError('trip.not_behind_truck', { plate: 'BG 9876-CD' }));

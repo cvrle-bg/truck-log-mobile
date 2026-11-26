@@ -6,6 +6,7 @@ import { Alert, Linking, type AlertButton } from 'react-native';
 
 import { ApiError } from '@/api/errors';
 import { MockApi } from '@/api/mock/MockApi';
+import { loadLanguageChoice } from '@/i18n/languagePreference';
 import { setLocale } from '@/i18n/t';
 import { headerTitles } from '@/test/renderWithProviders';
 import { renderMoreRoutes } from '@/test/renderMoreRoutes';
@@ -591,6 +592,19 @@ describe('Settings', () => {
     await openSettings();
 
     await waitFor(() => expect(within(screen.getByTestId('language-sr')).getByText('✓')).toBeOnTheScreen());
+  });
+
+  it('opens with the choice the app already read at launch, with no checkmark jump', async () => {
+    await AsyncStorage.setItem('language-choice', 'sr');
+    await loadLanguageChoice();
+    const read = jest.mocked(AsyncStorage.getItem);
+    read.mockClear();
+
+    await openSettings();
+
+    expect(within(screen.getByTestId('language-sr')).getByText('✓')).toBeOnTheScreen();
+    expect(within(screen.getByTestId('language-system')).queryByText('✓')).toBeNull();
+    expect(read).not.toHaveBeenCalledWith('language-choice');
   });
 
   it('the three switches show the server values', async () => {

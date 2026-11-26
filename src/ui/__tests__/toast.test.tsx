@@ -46,6 +46,28 @@ describe('toast on iOS', () => {
   });
 });
 
+describe('toast with a second host (a modal open on iOS)', () => {
+  function Hosts({ modalOpen }: { modalOpen: boolean }) {
+    return (
+      <>
+        <ToastHost />
+        {modalOpen ? <ToastHost /> : null}
+      </>
+    );
+  }
+
+  it('only the newest host shows it; once that host is gone, the earlier one shows the next', async () => {
+    const view = await render(<Hosts modalOpen />);
+
+    await act(() => toast('Crossing removed.'));
+    expect(screen.getAllByText('Crossing removed.')).toHaveLength(1);
+
+    await view.rerender(<Hosts modalOpen={false} />);
+    await act(() => toast('Next'));
+    expect(screen.getAllByText('Next')).toHaveLength(1);
+  });
+});
+
 describe('toast on Android', () => {
   beforeEach(() => setOS('android'));
   afterEach(() => setOS(originalOS));
