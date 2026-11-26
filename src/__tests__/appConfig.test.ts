@@ -1,0 +1,38 @@
+import appJson from '../../app.json';
+
+type PluginEntry = string | [string, Record<string, unknown>];
+
+/** The options a config plugin gets in app.json (`{}` when listed bare). */
+function pluginOptions(name: string): Record<string, unknown> {
+  const entry = (appJson.expo.plugins as PluginEntry[]).find((plugin) => (Array.isArray(plugin) ? plugin[0] : plugin) === name);
+  expect(entry).toBeDefined();
+  return Array.isArray(entry) ? entry[1] : {};
+}
+
+/**
+ * Native builds get only the permissions the app uses: the plugins add the rest by default (microphone, location
+ * "always", motion, Face ID). Phase 2 (geofence, Face ID) turns its own ones on with real texts.
+ */
+describe('app.json permissions', () => {
+  it('location: only "when in use", with our own text', () => {
+    expect(pluginOptions('expo-location')).toEqual({
+      locationWhenInUsePermission: expect.stringContaining('Truck Log'),
+      locationAlwaysAndWhenInUsePermission: false,
+      locationAlwaysPermission: false,
+      motionUsagePermission: false,
+      locationFullAccuracyPermission: false,
+    });
+  });
+
+  it('image picker: camera and photos, no microphone', () => {
+    expect(pluginOptions('expo-image-picker')).toEqual({
+      cameraPermission: expect.stringContaining('CMR'),
+      photosPermission: expect.stringContaining('CMR'),
+      microphonePermission: false,
+    });
+  });
+
+  it('secure store: no Face ID text until Face ID exists', () => {
+    expect(pluginOptions('expo-secure-store')).toEqual({ faceIDPermission: false });
+  });
+});
