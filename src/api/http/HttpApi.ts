@@ -134,7 +134,7 @@ export class HttpApi implements Api {
     if (await this.options.tokens.get()) {
       await this.logout();
     }
-    const device_name = this.options.deviceName?.() ?? 'Truck Log mobile';
+    const device_name = this.options.deviceName?.() ?? 'Toura mobile';
     const result = await this.request<{ token: string; driver: Driver }>('POST', LOGIN_PATH, { email, password, device_name });
     await this.options.tokens.set(result.token);
     return result.driver;

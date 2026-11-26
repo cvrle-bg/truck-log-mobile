@@ -16,7 +16,7 @@ function pluginOptions(name: string): Record<string, unknown> {
 describe('app.json permissions', () => {
   it('location: only "when in use", with our own text', () => {
     expect(pluginOptions('expo-location')).toEqual({
-      locationWhenInUsePermission: expect.stringContaining('Truck Log'),
+      locationWhenInUsePermission: expect.stringContaining('Toura'),
       locationAlwaysAndWhenInUsePermission: false,
       locationAlwaysPermission: false,
       motionUsagePermission: false,

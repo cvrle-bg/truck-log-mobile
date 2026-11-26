@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Truck Log",
+    "name": "Toura",
     "slug": "truck-log-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -8,7 +8,11 @@
     "scheme": "trucklog",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon",
+      "icon": {
+        "light": "./assets/images/icon.png",
+        "dark": "./assets/images/icon-ios-dark.png",
+        "tinted": "./assets/images/icon-ios-tinted.png"
+      },
       "supportsTablet": false,
       "infoPlist": {
         "LSApplicationQueriesSchemes": [
@@ -19,7 +23,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#0F1F48",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -35,9 +39,13 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#FFFFFF",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "imageWidth": 120,
+          "dark": {
+            "backgroundColor": "#0F1F48",
+            "image": "./assets/images/splash-icon.png"
+          }
         }
       ],
       [
@@ -51,7 +59,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Truck Log reads your position once when you mark a status, so your carrier sees where you are.",
+          "locationWhenInUsePermission": "Toura reads your position once when you mark a status, so your carrier sees where you are.",
           "locationAlwaysAndWhenInUsePermission": false,
           "locationAlwaysPermission": false,
           "motionUsagePermission": false,
@@ -61,8 +69,8 @@
       [
         "expo-image-picker",
         {
-          "cameraPermission": "Truck Log uses the camera to photograph the signed CMR.",
-          "photosPermission": "Truck Log reads a photo of the signed CMR from your library.",
+          "cameraPermission": "Toura uses the camera to photograph the signed CMR.",
+          "photosPermission": "Toura reads a photo of the signed CMR from your library.",
           "microphonePermission": false
         }
       ]

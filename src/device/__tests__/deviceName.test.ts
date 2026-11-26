@@ -7,6 +7,6 @@ describe('deviceName', () => {
     const model = jest.replaceProperty(Device, 'modelName', 'iPhone 15');
     expect(deviceName()).toBe('iPhone 15');
     model.replaceValue(null);
-    expect(deviceName()).toBe('Truck Log mobile');
+    expect(deviceName()).toBe('Toura mobile');
   });
 });
