@@ -6,7 +6,7 @@ import type { TripPause } from '@/api/types';
 import { setLocale } from '@/i18n/t';
 import { headerTitles, renderWithProviders } from '@/test/renderWithProviders';
 
-import PauseScreen from '../(tabs)/pause/index';
+import PauseScreen from '@/app/(tabs)/pause/index';
 
 const denied = { status: 'denied', granted: false, canAskAgain: false, expires: 'never' };
 

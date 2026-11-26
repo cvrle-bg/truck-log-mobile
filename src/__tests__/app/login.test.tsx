@@ -7,7 +7,7 @@ import { DRIVER } from '@/api/mock/scenarios/base';
 import { setLocale } from '@/i18n/t';
 import { renderWithProviders } from '@/test/renderWithProviders';
 
-import LoginScreen from '../login';
+import LoginScreen from '@/app/login';
 
 const renderLogin = (options: { api?: Api } = {}) => renderWithProviders<MockApi>(<LoginScreen />, { route: 'login', ...options });
 

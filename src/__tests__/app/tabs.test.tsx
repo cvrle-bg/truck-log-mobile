@@ -8,15 +8,15 @@ import type { ScenarioId } from '@/api/mock/scenarios';
 import { setLocale } from '@/i18n/t';
 import { createTestQueryClient, headerTitles } from '@/test/renderWithProviders';
 
-import TabsLayout from '../(tabs)/_layout';
-import MoreStack from '../(tabs)/more/_layout';
-import MoreScreen from '../(tabs)/more/index';
-import PauseStack from '../(tabs)/pause/_layout';
-import PauseScreen from '../(tabs)/pause/index';
-import PlannedStack from '../(tabs)/planned/_layout';
-import PlannedScreen from '../(tabs)/planned/index';
-import TripStack from '../(tabs)/trip/_layout';
-import TripScreen from '../(tabs)/trip/index';
+import TabsLayout from '@/app/(tabs)/_layout';
+import MoreStack from '@/app/(tabs)/more/_layout';
+import MoreScreen from '@/app/(tabs)/more/index';
+import PauseStack from '@/app/(tabs)/pause/_layout';
+import PauseScreen from '@/app/(tabs)/pause/index';
+import PlannedStack from '@/app/(tabs)/planned/_layout';
+import PlannedScreen from '@/app/(tabs)/planned/index';
+import TripStack from '@/app/(tabs)/trip/_layout';
+import TripScreen from '@/app/(tabs)/trip/index';
 
 /** The real tab layout, its four stacks (More is still a placeholder screen), in an in-memory router. */
 async function renderTabs(scenario: ScenarioId) {
