@@ -1,6 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { renderRouter } from 'expo-router/testing-library';
 
+import type { Api } from '@/api/Api';
 import { ApiProvider } from '@/api/ApiContext';
 import { MockApi, type MockApiOptions } from '@/api/mock/MockApi';
 import { ToastHost } from '@/ui/toast';
@@ -30,7 +31,7 @@ import { createTestQueryClient } from './renderWithProviders';
  * The real app below the providers: the root navigator (login ↔ tabs), the four tabs and every More screen, in an
  * in-memory router. `api` can be given (e.g. the app's own `mock`); otherwise a MockApi without latency is made.
  */
-export async function renderMoreRoutes(scenario: MockApiOptions['scenario'], initialUrl = '/more', api: MockApi = new MockApi({ scenario, latencyMs: 0 })) {
+export async function renderMoreRoutes<A extends Api = MockApi>(scenario: MockApiOptions['scenario'], initialUrl = '/more', api: A = new MockApi({ scenario, latencyMs: 0 }) as unknown as A) {
   const queryClient = createTestQueryClient();
   const result = await renderRouter(
     {

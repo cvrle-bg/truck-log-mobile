@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { deviceName } from '@/device/deviceName';
 import { deviceTimezone } from '@/device/timezone';
 import { getLocale } from '@/i18n/t';
 import type { Api } from './Api';
@@ -20,6 +21,7 @@ export const api: Api =
     tokens: secureTokenStore,
     locale: getLocale,
     timezone: deviceTimezone,
+    deviceName,
   });
 
 export async function loadSavedScenario(): Promise<ScenarioId> {

@@ -3,6 +3,7 @@ import { useRef } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { ApiError, errorText } from '@/api/errors';
+import { isUlid } from '@/api/ids';
 import { queryKeys, useApiMutation, useTrip } from '@/api/queries';
 import type { Trip, TripStop, Ulid } from '@/api/types';
 import { haptic } from '@/device/haptics';
@@ -23,8 +24,18 @@ export default function PlannedTripScreen() {
   const t = useT();
   const colors = useColors();
   const { ulid } = useLocalSearchParams<{ ulid: string }>();
-  const { data: trip, error, isPending, refetch } = useTrip(ulid ?? '');
+  const validUlid = isUlid(ulid);
+  const { data: trip, error, isPending, refetch } = useTrip(validUlid ? ulid : '');
 
+  if (!validUlid) {
+    return (
+      <Screen title={t('Trip')}>
+        <Text testID="planned-trip-invalid" style={[styles.message, { color: colors.secondaryText }]}>
+          {errorText(null, t)}
+        </Text>
+      </Screen>
+    );
+  }
   if (isPending) {
     return (
       <Screen title={t('Trip')}>

@@ -1,19 +1,24 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { DarkTheme, DefaultTheme, SplashScreen, Stack, ThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, SplashScreen, Stack, ThemeProvider, type ErrorBoundaryProps } from 'expo-router';
 import { useEffect, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { api, loadSavedScenario, mock } from '@/api';
 import { ApiProvider } from '@/api/ApiContext';
+import { errorText } from '@/api/errors';
 import { useMe } from '@/api/queries';
 import { appQueryClient, useRefetchOnAppFocus } from '@/api/queryClient';
 import { loadLanguageChoice, resolveLocale } from '@/i18n/languagePreference';
 import { setLocale } from '@/i18n/t';
-import { useScheme } from '@/ui/theme';
+import { useT } from '@/i18n/useT';
+import { BigButton } from '@/ui/BigButton';
+import { useColors, useScheme } from '@/ui/theme';
 import { ToastHost } from '@/ui/toast';
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
-/** In mock mode, the scenario picked in Settings → Demo survives a restart. */
+/** In mock mode, the scenario picked in Settings → Test scenario survives a restart. */
 function useMockScenarioReady(): boolean {
   const [ready, setReady] = useState(mock === null);
   useEffect(() => {
@@ -53,9 +58,31 @@ function useLanguageReady(): boolean {
   return ready;
 }
 
-/** Logged in → the tabs (and the crossings modal); logged out → only the login screen. */
+/** A full-screen error with a retry: the profile could not be loaded, or a screen crashed. */
+function FullScreenError({ error, onRetry, testID }: { error: unknown; onRetry: () => void; testID: string }) {
+  const t = useT();
+  const colors = useColors();
+  return (
+    <SafeAreaView style={[styles.fill, { backgroundColor: colors.groupedBackground }]}>
+      <View testID={testID} style={styles.error}>
+        <Text style={[styles.message, { color: colors.text }]}>{errorText(error, t)}</Text>
+        <BigButton tone="neutral" label={t('Try again')} onPress={onRetry} />
+      </View>
+    </SafeAreaView>
+  );
+}
+
+/** A screen that throws while rendering shows the generic error with a retry instead of a crash. */
+export function ErrorBoundary({ retry }: ErrorBoundaryProps) {
+  return <FullScreenError testID="error-boundary" error={null} onRetry={() => void retry()} />;
+}
+
+/**
+ * Logged in → the tabs (and the crossings modal); logged out → only the login screen. When the profile cannot be
+ * loaded (no signal at start), the driver is not sent to login — a stored token may be fine — but gets a retry.
+ */
 export function RootNavigator() {
-  const { data: me, isPending } = useMe();
+  const { data: me, isPending, isError, error, refetch } = useMe();
 
   useEffect(() => {
     if (!isPending) {
@@ -65,6 +92,9 @@ export function RootNavigator() {
 
   if (isPending) {
     return null;
+  }
+  if (isError && me === undefined) {
+    return <FullScreenError testID="me-error" error={error} onRetry={() => void refetch()} />;
   }
 
   const loggedIn = Boolean(me);
@@ -105,3 +135,9 @@ export default function RootLayout() {
     </ApiProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  error: { flex: 1, justifyContent: 'center', gap: 16 },
+  message: { marginHorizontal: 24, fontSize: 17, textAlign: 'center' },
+});

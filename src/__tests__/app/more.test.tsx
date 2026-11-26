@@ -115,15 +115,34 @@ describe('Log out', () => {
     expect(await screen.findByTestId('login-email')).toBeOnTheScreen();
   });
 
-  it('stays on More and says why when the server refuses', async () => {
-    const { api, getPathname } = await renderMoreRoutes('on_the_road');
+  it('signs out on the phone even when the call fails (the phone forgets the driver either way)', async () => {
+    const { api, queryClient, getPathname } = await renderMoreRoutes('on_the_road');
     jest.spyOn(api, 'logout').mockRejectedValueOnce(new ApiError('network'));
     await screen.findByText('Company');
 
     await fireEvent.press(screen.getByTestId('more-logout'));
 
     expect(await screen.findByText('No connection. Try again.')).toBeOnTheScreen();
-    expect(getPathname()).toBe('/more');
+    await waitFor(() => expect(getPathname()).toBe('/login'));
+    expect(queryClient.getQueryData(['me'])).toBeNull();
+  });
+
+  it('a double tap logs out once', async () => {
+    const { api } = await renderMoreRoutes('on_the_road');
+    let release = () => {};
+    const logout = jest.spyOn(api, 'logout').mockImplementationOnce(
+      () => new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    await screen.findByText('Company');
+
+    await fireEvent.press(screen.getByTestId('more-logout'));
+    await fireEvent.press(screen.getByTestId('more-logout'));
+    release();
+
+    await screen.findByTestId('login-email');
+    expect(logout).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -1,0 +1,28 @@
+import { resolveApiConfig } from '../config';
+
+describe('resolveApiConfig', () => {
+  it('falls back to the mock only in a development build', () => {
+    expect(resolveApiConfig({}, true)).toEqual({ mode: 'mock', url: '' });
+    expect(() => resolveApiConfig({}, false)).toThrow('EXPO_PUBLIC_API_MODE');
+  });
+
+  it('accepts an explicit mock mode in any build', () => {
+    expect(resolveApiConfig({ mode: 'mock' }, false).mode).toBe('mock');
+  });
+
+  it('refuses a mode it does not know', () => {
+    expect(() => resolveApiConfig({ mode: 'Http' }, true)).toThrow('"Http"');
+    expect(() => resolveApiConfig({ mode: '' }, true)).toThrow('EXPO_PUBLIC_API_MODE');
+  });
+
+  it('needs an https:// server outside development', () => {
+    expect(resolveApiConfig({ mode: 'http', url: 'https://truck-log.example/api/v1' }, false)).toEqual({ mode: 'http', url: 'https://truck-log.example/api/v1' });
+    expect(() => resolveApiConfig({ mode: 'http', url: 'http://truck-log.example/api/v1' }, false)).toThrow('https://');
+    expect(() => resolveApiConfig({ mode: 'http' }, false)).toThrow('https://');
+  });
+
+  it('allows a plain http:// server (a laptop on the LAN) only in development', () => {
+    expect(resolveApiConfig({ mode: 'http', url: 'http://192.168.1.10/api/v1' }, true).url).toBe('http://192.168.1.10/api/v1');
+    expect(() => resolveApiConfig({ mode: 'http', url: 'ftp://x' }, true)).toThrow('https://');
+  });
+});

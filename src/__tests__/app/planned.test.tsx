@@ -221,6 +221,29 @@ describe('planned trip detail', () => {
     expect(await screen.findByTestId('start-block')).toHaveTextContent('Ova tura je na kamionu BG 9876-CD, za kojim trenutno niste. Javite se prevozniku.');
   });
 
+  it('shows the generic text, not a crash, for a start block code this app does not know', async () => {
+    await renderPlannedRoutes('on_the_road', `/planned/${SUBOTICA}`, (api) => {
+      const trip = api.trip.bind(api);
+      jest.spyOn(api, 'trip').mockImplementation(async (ulid) => ({
+        ...(await trip(ulid)),
+        start_block: { code: 'trip.vehicle_in_service' as never, params: { plate: 'BG 1234-AB' } },
+      }));
+    });
+
+    expect(await screen.findByTestId('start-block')).toHaveTextContent('Something went wrong. Try again.');
+    expect(screen.queryByTestId('start-trip')).not.toBeOnTheScreen();
+  });
+
+  it('a link with an id that is not a trip id shows the error and never calls the server', async () => {
+    let trip: jest.SpyInstance | undefined;
+    await renderPlannedRoutes('no_trip', '/planned/..%2Fcompany%2Fleave', (api) => {
+      trip = jest.spyOn(api, 'trip');
+    });
+
+    expect(await screen.findByTestId('planned-trip-invalid')).toHaveTextContent('Something went wrong. Try again.');
+    expect(trip).not.toHaveBeenCalled();
+  });
+
   it('shows the translated error when starting fails and stays on the trip', async () => {
     const { api, getPathname } = await renderPlannedRoutes('no_trip', `/planned/${SUBOTICA}`);
     jest.spyOn(api, 'startTrip').mockRejectedValueOnce(new ApiError('trip.truck_busy'));
@@ -322,6 +345,36 @@ describe('decline sheet', () => {
     await fireEvent.press(screen.getByTestId('send-reject'));
 
     expect(await screen.findByTestId('reject-error')).toHaveTextContent('Tura više nije planirana.');
+  });
+
+  it('a link with a forged trip id never posts: Send stays off', async () => {
+    let reject: jest.SpyInstance | undefined;
+    await renderPlannedRoutes('no_trip', `/planned/reject?trip=${encodeURIComponent('../company/leave?x=')}`, (api) => {
+      reject = jest.spyOn(api, 'rejectTrip');
+    });
+
+    await fireEvent.changeText(await screen.findByTestId('reject-reason'), 'Truck is in the service.');
+    expect(screen.getByTestId('send-reject')).toBeDisabled();
+    await fireEvent.press(screen.getByTestId('send-reject'));
+    expect(reject).not.toHaveBeenCalled();
+  });
+
+  it('Send stays off for a trip that was already accepted', async () => {
+    await renderPlannedRoutes('no_trip', `/planned/reject?trip=${SUBOTICA}`);
+
+    expect(await screen.findByText('TR-2026-0153 · Subotica → Budimpešta')).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByTestId('reject-reason'), 'Truck is in the service.');
+    expect(screen.getByTestId('send-reject')).toBeDisabled();
+  });
+
+  it('declining refreshes the trip itself too (a detail opened later does not offer Accept again)', async () => {
+    const { queryClient } = await openSheet();
+    await fireEvent.changeText(screen.getByTestId('reject-reason'), 'Truck is in the service.');
+    const invalidate = jest.spyOn(queryClient, 'invalidateQueries');
+
+    await fireEvent.press(screen.getByTestId('send-reject'));
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['trip', NOVI_SAD] }));
   });
 
   it('Cancel closes the sheet without calling the server', async () => {

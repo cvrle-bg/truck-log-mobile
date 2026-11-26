@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { errorText } from '@/api/errors';
+import { isUlid } from '@/api/ids';
 import { queryKeys, useApiMutation, useTrip } from '@/api/queries';
 import { haptic } from '@/device/haptics';
 import { useT } from '@/i18n/useT';
@@ -17,8 +18,11 @@ export default function RejectTripSheet() {
   const t = useT();
   const colors = useColors();
   const router = useRouter();
-  const { trip: ulid } = useLocalSearchParams<{ trip: string }>();
-  const { data: trip } = useTrip(ulid ?? '');
+  const { trip: param } = useLocalSearchParams<{ trip: string }>();
+  const ulid = isUlid(param) ? param : '';
+  const { data: trip } = useTrip(ulid);
+  /** Send needs a loaded trip that still waits for the driver's answer (as on the detail screen). */
+  const awaitingAnswer = trip !== undefined && trip.accepted_at === null && !trip.is_active && trip.completed_at === null;
   const [reason, setReason] = useState('');
   const sending = useRef(false);
 
@@ -27,14 +31,14 @@ export default function RejectTripSheet() {
     router.dismissTo('/planned');
   }
 
-  const reject = useApiMutation((text: string, api) => api.rejectTrip(ulid ?? '', text), {
-    invalidate: [queryKeys.cabin, queryKeys.planned],
+  const reject = useApiMutation((text: string, api) => api.rejectTrip(ulid, text), {
+    invalidate: [queryKeys.cabin, queryKeys.planned, queryKeys.trip(ulid)],
     success: 'Trip declined. The owner has been told.',
     onSuccess: onDeclined,
   });
 
   function send(): void {
-    if (sending.current) {
+    if (sending.current || !awaitingAnswer) {
       return;
     }
     sending.current = true;
@@ -64,7 +68,7 @@ export default function RejectTripSheet() {
           {errorText(reject.error, t)}
         </Text>
       ) : null}
-      <BigButton testID="send-reject" tone="danger" label={t('Send')} disabled={reason.trim().length < COMFORT_MIN_LENGTH} loading={reject.isPending} onPress={send} />
+      <BigButton testID="send-reject" tone="danger" label={t('Send')} disabled={!awaitingAnswer || reason.trim().length < COMFORT_MIN_LENGTH} loading={reject.isPending} onPress={send} />
       <BigButton testID="cancel-reject" tone="neutral" label={t('Cancel')} onPress={() => router.back()} />
     </View>
   );

@@ -12,18 +12,28 @@ The mobile app talks to this API through `src/api/http/HttpApi.ts`. Response sha
 | `Authorization` | `Bearer <token>` once logged in (Sanctum personal access token) |
 | `Content-Type` | `application/json` for JSON bodies; multipart (set by the client) for `complete` |
 
-All timestamps are ISO-8601 UTC. All identifiers are ULIDs.
+All timestamps are ISO-8601 UTC. All identifiers are ULIDs (26 letters or digits); the app sends them as one URL-encoded path segment and refuses route params of any other shape.
+
+## Server notes (security)
+
+- Serve `/api/v1` over `https://` at the exact `EXPO_PUBLIC_API_URL`, with no redirects (no http→https or trailing-slash redirects): a redirect could forward the `Authorization` header.
+- Sanctum tokens for the app should expire (`expiration` for mobile tokens) and there should be one token per `device_name` (the phone model): delete the driver's older token of that device on login. The app also revokes a token it still holds (`POST /logout`) before logging in again.
+- `cmr.url` is a short-lived signed URL (`URL::temporarySignedRoute`) on the API host, opened in the phone's browser without the Bearer token; the token never goes into a URL. The app opens only `https://` links.
+- The CMR upload: ignore the client's file name and mime type and check the content (JPG, JPEG or PDF, up to 10 MB). The app re-encodes photos as JPEG (no EXIF) and refuses PDFs over 10 MB before uploading.
 
 ## Errors
 
 | Status | Body | App behaviour |
 |---|---|---|
 | 422 | `{ "code": "<ErrorCode>", "params": { ... }, "message": "..." }` | `ApiError(code, params)`; the app shows its own translation of `code` |
-| 401 | any | token cleared, `ApiError('auth.invalid')`, app returns to login |
+| 401 on `POST /login` | any | `ApiError('auth.invalid')` (wrong email or password) |
+| 401 anywhere else | any | token cleared, `ApiError('auth.expired')`; the app signs out on the phone (empty cache, no pause reminder) and shows login with „Your session has ended. Log in again.” |
 | other non-2xx | any | `ApiError('unknown')` |
-| (no response) | — | `ApiError('network')` |
+| (no response, or none within 20 s — 90 s for `complete`) | — | `ApiError('network')` |
 
-Error codes (`ErrorCode` in `src/api/errors.ts`): `trip.not_planned`, `trip.already_active`, `trip.truck_busy`, `trip.not_behind_truck` (params `plate`), `trip.not_active`, `trip.all_statuses_done`, `trip.status_already_reached`, `trip.cmr_required`, `validation.reason_length`, `pause.not_allowed`, `pause.none_running`, `crossing.in_future`, `crossing.before_also_exit`, `crossing.before_also_entry`, `crossing.after_also_exit`, `crossing.after_also_entry`, `crossing.exit_before_entry`, `crossing.stay_overlaps`, `crossing.undo_expired`, `request.unavailable`, `request.leave_company_first`, `auth.invalid`. A failed login (wrong credentials) may be 401 or 422 with `auth.invalid`; both give the same result in the app.
+A `code` (in a 422 body or in `start_block`) that the app version does not know is shown as the generic „Something went wrong. Try again.”, never the server's `message`. Keep codes stable; add new ones together with an app release. `params` must be a flat object of strings or numbers.
+
+Error codes (`ErrorCode` in `src/api/errors.ts`): `trip.not_planned`, `trip.already_active`, `trip.truck_busy`, `trip.not_behind_truck` (params `plate`), `trip.not_active`, `trip.all_statuses_done`, `trip.status_already_reached`, `trip.cmr_required`, `validation.reason_length`, `pause.not_allowed`, `pause.none_running`, `crossing.in_future`, `crossing.before_also_exit`, `crossing.before_also_entry`, `crossing.after_also_exit`, `crossing.after_also_entry`, `crossing.exit_before_entry`, `crossing.stay_overlaps`, `crossing.undo_expired`, `request.unavailable`, `request.leave_company_first`, `auth.invalid`, `auth.expired`. A failed login (wrong credentials) may be 401 or 422 with `auth.invalid`; both give the same result in the app.
 
 "204" below means an empty success response.
 

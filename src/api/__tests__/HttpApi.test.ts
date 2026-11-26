@@ -1,5 +1,5 @@
 import { ApiError } from '../errors';
-import { HttpApi } from '../http/HttpApi';
+import { HttpApi, REQUEST_TIMEOUT_MS, UPLOAD_TIMEOUT_MS } from '../http/HttpApi';
 import type { TokenStore } from '../http/tokenStore';
 
 type Call = { url: string; init: RequestInit };
@@ -65,10 +65,76 @@ describe('HttpApi auth and headers', () => {
     await expect(api.startTrip('t1')).rejects.toBeInstanceOf(ApiError);
   });
 
-  it('on 401 clears the token and rejects auth.invalid', async () => {
+  it('on 401 mid-session clears the token and rejects auth.expired (the session ended)', async () => {
     const { api, tokens } = setup(() => json(401, { message: 'Unauthenticated.' }), 'old');
-    await expect(api.cabin()).rejects.toMatchObject({ code: 'auth.invalid' });
+    await expect(api.cabin()).rejects.toMatchObject({ code: 'auth.expired' });
     expect(tokens.value).toBeNull();
+  });
+
+  it('on 401 at login rejects auth.invalid (wrong email or password)', async () => {
+    const { api, tokens } = setup(() => json(401, { message: 'Unauthenticated.' }));
+    await expect(api.login('a@b.rs', 'wrong')).rejects.toMatchObject({ code: 'auth.invalid' });
+    expect(tokens.value).toBeNull();
+  });
+
+  it('login first revokes a token left from an earlier session, then stores the new one', async () => {
+    const { api, calls, tokens } = setup((url) => (url.endsWith('/login') ? json(200, { token: 'new', driver: {} }) : new Response(null, { status: 204 })), 'old');
+    await api.login('a@b.rs', 'secret');
+    expect(calls.map((c) => c.url)).toEqual(['https://x.test/api/v1/logout', 'https://x.test/api/v1/login']);
+    expect(headers(calls[0]).Authorization).toBe('Bearer old');
+    expect(headers(calls[1]).Authorization).toBeUndefined();
+    expect(tokens.value).toBe('new');
+  });
+
+  it('turns a 422 code this app does not know into unknown, and keeps only flat string params', async () => {
+    const newer = setup(() => json(422, { code: 'trip.vehicle_inspection_due', params: { date: '2026-12-01' }, message: 'x' }));
+    await expect(newer.api.startTrip('t1')).rejects.toMatchObject({ code: 'unknown', params: {} });
+    for (const code of ['constructor', '__proto__', 'toString']) {
+      const odd = setup(() => json(422, { code, params: {} }));
+      await expect(odd.api.startTrip('t1')).rejects.toMatchObject({ code: 'unknown' });
+    }
+    const messy = setup(() => json(422, { code: 'trip.not_behind_truck', params: { plate: 'BG 1', n: 3, nested: { a: 1 }, list: [1] } }));
+    await expect(messy.api.startTrip('t1')).rejects.toMatchObject({ code: 'trip.not_behind_truck', params: { plate: 'BG 1', n: '3' } });
+    const arrayParams = setup(() => json(422, { code: 'trip.truck_busy', params: ['x'] }));
+    await expect(arrayParams.api.startTrip('t1')).rejects.toMatchObject({ params: {} });
+  });
+
+  it('puts an id from outside the app into the path as one encoded segment', async () => {
+    const { api, calls } = setup(undefined, 'tok');
+    await api.rejectTrip('../company/leave?x=', 'Kvar');
+    expect(calls[0].url).toBe('https://x.test/api/v1/trips/..%2Fcompany%2Fleave%3Fx%3D/reject');
+  });
+
+  describe('timeouts', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    const never = () => new Promise<Response>(() => undefined);
+
+    it('fails a request that hangs as network after the timeout, and aborts it', async () => {
+      const { api, calls } = setup(never, 'tok');
+      const result = api.advanceStatus('T1', 'S1');
+      const outcome = expect(result).rejects.toMatchObject({ code: 'network' });
+      await jest.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS - 1);
+      expect(calls[0].init.signal?.aborted).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+      await outcome;
+      expect(calls[0].init.signal?.aborted).toBe(true);
+    });
+
+    it('gives the CMR upload longer', async () => {
+      const { api } = setup(never, 'tok');
+      let settled = false;
+      const result = api.completeTrip('T1', { uri: 'file:///cmr.jpg', name: 'cmr.jpg', mime: 'image/jpeg' }).catch((e: unknown) => {
+        settled = true;
+        throw e;
+      });
+      const outcome = expect(result).rejects.toMatchObject({ code: 'network' });
+      await jest.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+      expect(settled).toBe(false);
+      await jest.advanceTimersByTimeAsync(UPLOAD_TIMEOUT_MS - REQUEST_TIMEOUT_MS);
+      await outcome;
+    });
   });
 
   it('rejects network when fetch throws', async () => {
@@ -91,6 +157,12 @@ describe('HttpApi auth and headers', () => {
     await api.logout();
     expect(calls[0].url).toBe('https://x.test/api/v1/logout');
     expect(tokens.value).toBeNull();
+  });
+
+  it('logout never fails because the secure store does', async () => {
+    const { api, tokens } = setup(() => new Response(null, { status: 204 }), 'tok');
+    tokens.clear = () => Promise.reject(new Error('keychain'));
+    await expect(api.logout()).resolves.toBeUndefined();
   });
 
   it('me returns null without a token and does not call the server', async () => {

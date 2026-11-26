@@ -76,4 +76,15 @@ describe('errorText', () => {
   it('falls back to unknown for other errors', () => {
     expect(errorText(new Error('x'), t)).toBe('Something went wrong. Try again.');
   });
+
+  it('shows the generic text for a code a newer server sends, with or without params, and never crashes', () => {
+    const newer = (code: string, params: Record<string, string> = {}) => new ApiError(code as ErrorCode, params);
+    expect(errorText(newer('trip.vehicle_inspection_due', { date: '2026-12-01' }), t)).toBe('Something went wrong. Try again.');
+    expect(errorText(newer('trip.vehicle_inspection_due'), t)).toBe('Something went wrong. Try again.');
+    for (const code of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      expect(errorText(newer(code, { x: '1' }), t)).toBe('Something went wrong. Try again.');
+    }
+    setLocale('sr');
+    expect(errorText(newer('trip.vehicle_inspection_due', { date: 'x' }), t)).toBe('Nešto je pošlo naopako. Pokušajte ponovo.');
+  });
 });

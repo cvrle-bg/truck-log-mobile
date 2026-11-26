@@ -1,5 +1,5 @@
 import type { Api } from '../Api';
-import { ApiError, type ErrorCode } from '../errors';
+import { ApiError, isErrorCode } from '../errors';
 import type {
   AppNotification, Cabin, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
   MyVehicles, NewCrossing, NotificationPrefs, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, Ulid,
@@ -17,10 +17,48 @@ export interface HttpApiOptions {
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
+/** A call that has not finished by then fails as `network`, so a button never spins forever on a dead connection. */
+export const REQUEST_TIMEOUT_MS = 20_000;
+/** The CMR upload (a photo or PDF over a weak signal) gets longer. */
+export const UPLOAD_TIMEOUT_MS = 90_000;
+
+const LOGIN_PATH = '/login';
+
+/** One path segment: an id from a route param can never add `/`, `..` or `?` to the URL. */
+const segment = (value: string): string => encodeURIComponent(value);
+
+/** The `params` of a 422 body as plain strings; anything that is not a flat object is dropped. */
+function errorParams(params: unknown): Record<string, string> {
+  if (params === null || typeof params !== 'object' || Array.isArray(params)) {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(params as Record<string, unknown>)
+      .filter(([, value]) => typeof value === 'string' || typeof value === 'number')
+      .map(([name, value]) => [name, String(value)]),
+  );
+}
+
 export class HttpApi implements Api {
   constructor(private readonly options: HttpApiOptions) {}
 
-  private async request<T>(method: Method, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: Method, path: string, body?: unknown, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new ApiError('network'));
+      }, timeoutMs);
+    });
+    try {
+      return await Promise.race([this.send<T>(method, path, body, controller.signal), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async send<T>(method: Method, path: string, body: unknown, signal: AbortSignal): Promise<T> {
     const token = await this.options.tokens.get();
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -40,14 +78,18 @@ export class HttpApi implements Api {
 
     let response: Response;
     try {
-      response = await (this.options.fetch ?? fetch)(`${this.options.baseUrl}${path}`, { method, headers, body: payload });
+      response = await (this.options.fetch ?? fetch)(`${this.options.baseUrl}${path}`, { method, headers, body: payload, signal });
     } catch {
       throw new ApiError('network');
     }
 
     if (response.status === 401) {
-      await this.options.tokens.clear();
-      throw new ApiError('auth.invalid');
+      // A wrong password at login; anywhere else the token is no longer valid (revoked, expired).
+      if (path === LOGIN_PATH) {
+        throw new ApiError('auth.invalid');
+      }
+      await this.clearToken();
+      throw new ApiError('auth.expired');
     }
     if (response.status === 422) {
       throw await this.validationError(response);
@@ -65,11 +107,12 @@ export class HttpApi implements Api {
     }
   }
 
+  /** `{code, params}` as an ApiError; a code this app does not know becomes `unknown` (never a blank or a crash). */
   private async validationError(response: Response): Promise<ApiError> {
     try {
-      const data = (await response.json()) as { code?: ErrorCode; params?: Record<string, string> };
-      if (typeof data.code === 'string') {
-        return new ApiError(data.code, data.params ?? {});
+      const data = (await response.json()) as { code?: unknown; params?: unknown } | null;
+      if (data !== null && typeof data === 'object' && isErrorCode(data.code)) {
+        return new ApiError(data.code, errorParams(data.params));
       }
     } catch {
       // not an API error body
@@ -77,9 +120,22 @@ export class HttpApi implements Api {
     return new ApiError('unknown');
   }
 
+  /** Drops the stored token; a failing secure store must not keep the driver logged in or break the sign-out. */
+  private async clearToken(): Promise<void> {
+    try {
+      await this.options.tokens.clear();
+    } catch {
+      // nothing more the app can do
+    }
+  }
+
   async login(email: string, password: string): Promise<Driver> {
+    // A token left on the phone (an earlier session) is revoked on the server before a new one is issued.
+    if (await this.options.tokens.get()) {
+      await this.logout();
+    }
     const device_name = this.options.deviceName?.() ?? 'Truck Log mobile';
-    const result = await this.request<{ token: string; driver: Driver }>('POST', '/login', { email, password, device_name });
+    const result = await this.request<{ token: string; driver: Driver }>('POST', LOGIN_PATH, { email, password, device_name });
     await this.options.tokens.set(result.token);
     return result.driver;
   }
@@ -90,7 +146,7 @@ export class HttpApi implements Api {
     } catch {
       // the token is dropped locally regardless
     }
-    await this.options.tokens.clear();
+    await this.clearToken();
   }
 
   async me(): Promise<Driver | null> {
@@ -100,7 +156,7 @@ export class HttpApi implements Api {
     try {
       return await this.request<Driver>('GET', '/me');
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'auth.invalid') {
+      if (e instanceof ApiError && e.code === 'auth.expired') {
         return null;
       }
       throw e;
@@ -120,36 +176,36 @@ export class HttpApi implements Api {
   }
 
   trip(ulid: Ulid): Promise<Trip> {
-    return this.request('GET', `/trips/${ulid}`);
+    return this.request('GET', `/trips/${segment(ulid)}`);
   }
 
   acceptTrip(ulid: Ulid): Promise<void> {
-    return this.request('POST', `/trips/${ulid}/accept`);
+    return this.request('POST', `/trips/${segment(ulid)}/accept`);
   }
 
   rejectTrip(ulid: Ulid, reason: string): Promise<void> {
-    return this.request('POST', `/trips/${ulid}/reject`, { reason });
+    return this.request('POST', `/trips/${segment(ulid)}/reject`, { reason });
   }
 
   startTrip(ulid: Ulid): Promise<void> {
-    return this.request('POST', `/trips/${ulid}/start`);
+    return this.request('POST', `/trips/${segment(ulid)}/start`);
   }
 
   advanceStatus(tripUlid: Ulid, expectedStatusUlid: Ulid): Promise<TripStatus> {
-    return this.request('POST', `/trips/${tripUlid}/advance-status`, { expected_status_ulid: expectedStatusUlid });
+    return this.request('POST', `/trips/${segment(tripUlid)}/advance-status`, { expected_status_ulid: expectedStatusUlid });
   }
 
   sendStatusLocation(tripUlid: Ulid, statusUlid: Ulid, coords: Coords): Promise<void> {
-    return this.request('PUT', `/trips/${tripUlid}/statuses/${statusUlid}/location`, { lat: coords.lat, lng: coords.lng });
+    return this.request('PUT', `/trips/${segment(tripUlid)}/statuses/${segment(statusUlid)}/location`, { lat: coords.lat, lng: coords.lng });
   }
 
   completeTrip(ulid: Ulid, cmr: LocalFile | null): Promise<void> {
     if (!cmr) {
-      return this.request('POST', `/trips/${ulid}/complete`);
+      return this.request('POST', `/trips/${segment(ulid)}/complete`);
     }
     const form = new FormData();
     form.append('cmr', { uri: cmr.uri, name: cmr.name, type: cmr.mime } as unknown as Blob);
-    return this.request('POST', `/trips/${ulid}/complete`, form);
+    return this.request('POST', `/trips/${segment(ulid)}/complete`, form, UPLOAD_TIMEOUT_MS);
   }
 
   pauseKinds(): Promise<PauseKind[]> {
@@ -157,11 +213,11 @@ export class HttpApi implements Api {
   }
 
   startPause(tripUlid: Ulid, kind: PauseKindCode): Promise<TripPause> {
-    return this.request('POST', `/trips/${tripUlid}/pauses`, { kind });
+    return this.request('POST', `/trips/${segment(tripUlid)}/pauses`, { kind });
   }
 
   endPause(tripUlid: Ulid): Promise<void> {
-    return this.request('POST', `/trips/${tripUlid}/pauses/end`);
+    return this.request('POST', `/trips/${segment(tripUlid)}/pauses/end`);
   }
 
   schengen(): Promise<Schengen> {
@@ -177,11 +233,11 @@ export class HttpApi implements Api {
   }
 
   crossingRemovalPlan(ulid: Ulid): Promise<EuCrossing[]> {
-    return this.request('GET', `/eu-crossings/${ulid}/removal-plan`);
+    return this.request('GET', `/eu-crossings/${segment(ulid)}/removal-plan`);
   }
 
   undoCrossing(ulid: Ulid): Promise<void> {
-    return this.request('DELETE', `/eu-crossings/${ulid}`);
+    return this.request('DELETE', `/eu-crossings/${segment(ulid)}`);
   }
 
   async company(): Promise<Company | null> {
@@ -197,11 +253,11 @@ export class HttpApi implements Api {
   }
 
   acceptRequest(ulid: Ulid): Promise<void> {
-    return this.request('POST', `/company-requests/${ulid}/accept`);
+    return this.request('POST', `/company-requests/${segment(ulid)}/accept`);
   }
 
   declineRequest(ulid: Ulid): Promise<void> {
-    return this.request('POST', `/company-requests/${ulid}/decline`);
+    return this.request('POST', `/company-requests/${segment(ulid)}/decline`);
   }
 
   leaveCompany(): Promise<void> {
@@ -213,7 +269,7 @@ export class HttpApi implements Api {
   }
 
   markNotificationRead(ulid: Ulid): Promise<void> {
-    return this.request('POST', `/notifications/${ulid}/read`);
+    return this.request('POST', `/notifications/${segment(ulid)}/read`);
   }
 
   notificationPrefs(): Promise<NotificationPrefs> {

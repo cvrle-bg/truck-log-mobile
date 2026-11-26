@@ -7,7 +7,7 @@ export type ErrorCode =
   | 'crossing.in_future' | 'crossing.before_also_exit' | 'crossing.before_also_entry' | 'crossing.after_also_exit' | 'crossing.after_also_entry'
   | 'crossing.exit_before_entry' | 'crossing.stay_overlaps' | 'crossing.undo_expired'
   | 'request.unavailable' | 'request.leave_company_first'
-  | 'auth.invalid' | 'network' | 'unknown';
+  | 'auth.invalid' | 'auth.expired' | 'network' | 'unknown';
 
 export class ApiError extends Error {
   constructor(
@@ -42,12 +42,22 @@ export const ERROR_KEYS: Record<ErrorCode, string> = {
   'request.unavailable': 'This request is no longer available.',
   'request.leave_company_first': 'Leave your current company before accepting.',
   'auth.invalid': 'These credentials do not match our records.',
+  'auth.expired': 'Your session has ended. Log in again.',
   network: 'No connection. Try again.',
   unknown: 'Something went wrong. Try again.',
 };
 
+/** Whether this app version knows the code (a server can be newer than the app; own keys only, never `toString`). */
+export function isErrorCode(code: unknown): code is ErrorCode {
+  return typeof code === 'string' && Object.hasOwn(ERROR_KEYS, code);
+}
+
+/**
+ * The translated text of an error. An error the app does not know — including a code a newer server sends — is
+ * the generic „Something went wrong”: the server's own `message` is never shown.
+ */
 export function errorText(e: unknown, t: T): string {
-  if (e instanceof ApiError) {
+  if (e instanceof ApiError && isErrorCode(e.code)) {
     return t(ERROR_KEYS[e.code], e.params);
   }
   return t(ERROR_KEYS.unknown);
