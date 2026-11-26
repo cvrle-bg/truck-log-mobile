@@ -1,11 +1,13 @@
 import { NativeTabs } from 'expo-router/native-tabs';
 
+import { usePauseReminderSync } from '@/features/pause/usePauseReminderSync';
 import { icons } from '@/ui/icons';
 import { useTabState } from '@/ui/useTabState';
 
 /** System tab bar (iOS UITabBar, Android Material bottom navigation); each tab holds its own native stack. */
 export default function TabsLayout() {
   const tabs = useTabState();
+  usePauseReminderSync();
   return (
     <NativeTabs>
       <NativeTabs.Trigger name="trip">

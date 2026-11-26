@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 import * as Location from 'expo-location';
+import * as Notifications from 'expo-notifications';
 import { ActionSheetIOS, Linking } from 'react-native';
 
 import { ApiError } from '@/api/errors';
@@ -83,6 +84,14 @@ describe('cabin: on the road', () => {
 });
 
 describe('cabin: next status', () => {
+  it('cancels the pause reminder when the next status is marked', async () => {
+    await renderCabin();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Prošao granicu' }));
+
+    await waitFor(() => expect(Notifications.cancelScheduledNotificationAsync).toHaveBeenCalledWith('pause-reminder'));
+  });
+
   it('a double tap while the call is running advances exactly once, with the next status ulid the server gave', async () => {
     const { api } = await renderCabin();
     const cabin = await api.cabin();

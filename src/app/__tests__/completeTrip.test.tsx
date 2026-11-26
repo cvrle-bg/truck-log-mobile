@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
+import * as Notifications from 'expo-notifications';
 import { ActionSheetIOS, Alert, Linking } from 'react-native';
 
 import { ApiError } from '@/api/errors';
@@ -30,6 +31,24 @@ beforeEach(() => {
 });
 
 describe('complete trip screen', () => {
+  it('cancels the pause reminder once the trip is completed, and not when completing is refused', async () => {
+    const { api, queryClient } = await renderComplete();
+    const cabin = await api.cabin();
+    queryClient.setQueryData(['cabin'], { ...cabin, active: { ...cabin.active!, cmr_required_to_complete: false } });
+    jest.spyOn(api, 'completeTrip').mockRejectedValueOnce(new ApiError('trip.not_active'));
+
+    await screen.findByText('Optional — you can upload it after completing. JPG, JPEG or PDF, up to 10 MB.');
+    await fireEvent.press(screen.getByRole('button', { name: 'Complete' }));
+    pressAlertButton('Complete');
+    await screen.findByText('Trip is not active.');
+    expect(Notifications.cancelScheduledNotificationAsync).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Complete' }));
+    pressAlertButton('Complete');
+
+    await waitFor(() => expect(Notifications.cancelScheduledNotificationAsync).toHaveBeenCalledWith('pause-reminder'));
+  });
+
   it('cannot complete without a CMR when the server requires one', async () => {
     const { api } = await renderComplete();
     const complete = jest.spyOn(api, 'completeTrip');

@@ -9,6 +9,7 @@ import { queryKeys, useApiMutation, useCabin } from '@/api/queries';
 import type { Coords, Trip, TripStatus, TripStop, Ulid } from '@/api/types';
 import { haptic } from '@/device/haptics';
 import { getQuickPosition } from '@/device/location';
+import { cancelPauseReminder } from '@/device/notifications';
 import { openNavigation } from '@/device/maps';
 import { callNumber, openLink } from '@/device/links';
 import { EuCrossingButton } from '@/features/trip/EuCrossingButton';
@@ -85,6 +86,7 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
 
   /** Success handler of „next status”. */
   function onStatusAdvanced(status: TripStatus, variables: AdvanceVariables): void {
+    void cancelPauseReminder();
     void reportPosition(variables.tripUlid, status.ulid);
   }
 

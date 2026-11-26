@@ -7,6 +7,7 @@ import { queryKeys, useApiMutation, useCabin } from '@/api/queries';
 import type { LocalFile, Trip } from '@/api/types';
 import { haptic } from '@/device/haptics';
 import { openLink } from '@/device/links';
+import { cancelPauseReminder } from '@/device/notifications';
 import { pickCmr } from '@/features/trip/CmrPicker';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
@@ -41,6 +42,7 @@ function CompleteForm({ trip }: { trip: Trip }) {
 
   /** Success handler of „Complete trip”. */
   function onTripCompleted(): void {
+    void cancelPauseReminder();
     if (router.canGoBack()) {
       router.back();
     }

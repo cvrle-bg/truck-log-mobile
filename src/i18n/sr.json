@@ -99,5 +99,13 @@
   "Reason": "Razlog",
   "Send": "Pošalji",
   "Trip declined. The owner has been told.": "Tura odbijena. Vlasnik je obavešten.",
-  "Try again": "Pokušaj ponovo"
+  "Try again": "Pokušaj ponovo",
+  "A pause starts on a trip that is on the road.": "Pauza se pokreće na turi koja je na putu.",
+  "What kind of pause?": "Kakva pauza?",
+  "since :time": "od :time",
+  "Pause started.": "Pauza je počela.",
+  "Pause ended.": "Pauza je završena.",
+  "End pause": "Završi pauzu",
+  "Pause ends soon": "Pauza uskoro ističe",
+  ":kind: :minutes minutes left.": ":kind: preostalo još :minutes minuta."
 }

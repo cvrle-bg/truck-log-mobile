@@ -8,6 +8,7 @@ export const icons = {
   truck: { ios: 'truck.box', android: 'local_shipping' },
   calendar: { ios: 'calendar', android: 'event' },
   pause: { ios: 'pause.circle', android: 'pause_circle' },
+  play: { ios: 'play.circle', android: 'play_circle' },
   more: { ios: 'ellipsis.circle', android: 'more_horiz' },
   check: { ios: 'checkmark.circle.fill', android: 'check_circle' },
   phone: { ios: 'phone', android: 'phone' },

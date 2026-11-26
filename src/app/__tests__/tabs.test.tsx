@@ -18,7 +18,7 @@ import PlannedScreen from '../(tabs)/planned/index';
 import TripStack from '../(tabs)/trip/_layout';
 import TripScreen from '../(tabs)/trip/index';
 
-/** The real tab layout, its four stacks (Pause and More are still placeholder screens), in an in-memory router. */
+/** The real tab layout, its four stacks (More is still a placeholder screen), in an in-memory router. */
 async function renderTabs(scenario: ScenarioId) {
   const api = new MockApi({ scenario, latencyMs: 0 });
   const queryClient = createTestQueryClient();
@@ -102,6 +102,6 @@ describe('tab layout', () => {
 
     expect(headerTitles()).toContain('Trip');
     expect((await screen.findAllByText('78/90')).length).toBeGreaterThan(0);
-    expect(screen.getAllByText('This screen is coming soon.')).toHaveLength(2);
+    expect(screen.getAllByText('This screen is coming soon.')).toHaveLength(1);
   });
 });
