@@ -1,4 +1,4 @@
-import { activeTrip, buildBase, buildNotifications, minutesAgo, noviSadBec, OTHER_COMPANIES, requests, suboticaBudimpesta, uid, type ScenarioData } from './base';
+import { activeTrip, buildBase, buildNotifications, COMPANY, crossings, daysAgo, minutesAgo, noviSadBec, OTHER_COMPANIES, requests, suboticaBudimpesta, uid, type ScenarioData } from './base';
 import type { AppNotification, EuCrossing } from '../../types';
 
 export type { ScenarioData } from './base';
@@ -7,11 +7,13 @@ export type ScenarioId = 'on_the_road' | 'no_trip' | 'pause_running' | 'schengen
 
 export const SCENARIO_IDS: ScenarioId[] = ['on_the_road', 'no_trip', 'pause_running', 'schengen_tight', 'no_company'];
 
+/** Nothing on the road: Novi Sad waits for an answer, Subotica (accepted) can start. No trip, so no EU button. */
 function noTrip(now: Date): ScenarioData {
   const data = buildBase(now);
   data.active = null;
   data.planned = [noviSadBec(now), suboticaBudimpesta(now, null)];
-  data.notifications = buildNotifications(now, data.planned[0], activeTrip(now, [], []));
+  data.cabin = { ...data.cabin, can_enter_eu: false };
+  data.notifications = buildNotifications(now, data.planned[0], activeTrip(now, [], [])).filter((notification) => notification.kind !== 'status_check');
   return data;
 }
 
@@ -22,15 +24,18 @@ function pauseRunning(now: Date): ScenarioData {
   return data;
 }
 
+/**
+ * Just crossed into the EU with few days left: (150→121) 30 + (100→71) 30 + (35→10) 26 + today 1 = 87 of 90 days.
+ */
 function schengenTight(now: Date): ScenarioData {
   const data = buildBase(now);
   const trip = activeTrip(now, [600, 480, 25, 5], ['Beograd', 'Srbija', 'Srbija', null]);
   data.active = trip;
-  data.places = { [trip.statuses[4].ulid]: 'München', [trip.statuses[5].ulid]: 'München' };
+  data.places = { ...data.places, [trip.statuses[4].ulid]: 'München', [trip.statuses[5].ulid]: 'München' };
   const entry: EuCrossing = { ulid: uid('EUCR', 7), direction: 'enter', occurred_at: minutesAgo(now, 5), occurred_timezone: 'Europe/Belgrade', can_undo: true };
   data.schengen = {
     ...data.schengen, days_used: 87, days_remaining: 3, level: 'tight', in_eu: true,
-    crossings: [...data.schengen.crossings, entry], add_options: ['stay', 'exit'],
+    crossings: [...crossings(now, [[150, 121], [100, 71], [35, 10]]), entry], add_options: ['stay', 'exit'],
   };
   data.cabin = { ...data.cabin, in_eu: true, can_enter_eu: false };
   return data;
@@ -42,13 +47,19 @@ function noCompany(now: Date): ScenarioData {
   data.vehicles = { truck: null, trailer: null };
   data.active = null;
   data.planned = [];
-  data.cabin = { dispatcher_phone: null, in_eu: false, can_enter_eu: true };
+  data.cabin = { dispatcher_phone: null, in_eu: false, can_enter_eu: false };
   data.requests = requests(now, OTHER_COMPANIES);
-  data.notifications = data.requests.map((request, i): AppNotification => ({
+  const requestNotifications = data.requests.map((request, i): AppNotification => ({
     ulid: uid('NTFC', i + 1), kind: 'driver_requested', title: 'Zahtev prevoznika',
     body: `${request.company.name} želi da vas doda kao vozača.`, target: { screen: 'requests' },
     created_at: minutesAgo(now, 30 + i * 600), read_at: null,
   }));
+  const bondEnded: AppNotification = {
+    ulid: uid('NTFC', 9), kind: 'bond_ended', title: 'Kraj saradnje',
+    body: `${COMPANY.name} vas je uklonio iz firme.`, target: null,
+    created_at: daysAgo(now, 2), read_at: daysAgo(now, 2),
+  };
+  data.notifications = [...requestNotifications, bondEnded];
   return data;
 }
 

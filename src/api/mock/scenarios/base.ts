@@ -10,6 +10,8 @@ export interface ScenarioData {
   planned: Trip[];
   /** place_name a status gets when it is reached, by status ulid */
   places: Record<Ulid, string | null>;
+  /** Entry and exit of a stay added together: undoing either removes both (the server's removal plan). */
+  stays: Array<[entry: Ulid, exit: Ulid]>;
   pauseKinds: PauseKind[];
   schengen: Schengen;
   company: Company | null;
@@ -111,9 +113,9 @@ function plannedTrip(i: TripInput): Trip {
   };
 }
 
-export function noviSadBec(now: Date): Trip {
+export function noviSadBec(now: Date, startBlock: Trip['start_block'] = null): Trip {
   return plannedTrip({
-    key: 'NSBC', n: 1, name: 'Novi Sad → Beč', reference: 'TR-2026-0151', vehicle: TRUCK, trailer: TRAILER, accepted: false, startBlock: null, now,
+    key: 'NSBC', n: 1, name: 'Novi Sad → Beč', reference: 'TR-2026-0151', vehicle: TRUCK, trailer: TRAILER, accepted: false, startBlock, now,
     stops: [
       stop('NSBC', 1, 'pickup', { company: 'Hemofarm a.d.', country: 'Srbija', city: 'Novi Sad', address: 'Industrijska zona bb', appointment_at: tomorrowAt(now, 'Europe/Belgrade', 14), timezone: 'Europe/Belgrade', coords: { lat: 45.2671, lng: 19.8335 } }),
       stop('NSBC', 2, 'dropoff', { company: 'Wiener Logistik GmbH', country: 'Austrija', city: 'Beč', address: 'Donau-City-Straße 7', appointment_at: tomorrowAt(new Date(now.getTime() + DAY), 'Europe/Vienna', 10), timezone: 'Europe/Vienna', coords: { lat: 48.2082, lng: 16.3738 } }),
@@ -168,11 +170,15 @@ export function activeTrip(now: Date, reachedMinutesAgo: number[], places: Array
   };
 }
 
-export function crossings(now: Date): EuCrossing[] {
+/**
+ * Old crossings, one `[enteredDaysAgo, exitedDaysAgo]` pair per stay. Each stay counts every calendar day from
+ * entry to exit, both included: (150→131) 20 + (100→81) 20 + (47→10) 38 = 78 days in the 180-day window.
+ */
+export function crossings(now: Date, stays: Array<[entered: number, exited: number]> = [[150, 131], [100, 81], [47, 10]]): EuCrossing[] {
   const c = (n: number, direction: EuCrossing['direction'], days: number): EuCrossing => ({
     ulid: uid('EUCR', n), direction, occurred_at: daysAgo(now, days), occurred_timezone: 'Europe/Belgrade', can_undo: false,
   });
-  return [c(1, 'enter', 150), c(2, 'exit', 120), c(3, 'enter', 100), c(4, 'exit', 70), c(5, 'enter', 45), c(6, 'exit', 10)];
+  return stays.flatMap(([entered, exited], i) => [c(i * 2 + 1, 'enter', entered), c(i * 2 + 2, 'exit', exited)]);
 }
 
 export function schengen(now: Date): Schengen {
@@ -195,6 +201,11 @@ export function requests(now: Date, companies: Company[]): CompanyRequest[] {
   return companies.map((company, i) => ({ ulid: uid('RQST', i + 1), company, requested_at: hoursAgo(now, 3 + i * 20) }));
 }
 
+/** Where each status of a trip is reached, in status order (the server's reverse geocoding, played back). */
+export function placesFor(trip: Trip, names: Array<string | null>): Record<Ulid, string | null> {
+  return Object.fromEntries(trip.statuses.map((status, i) => [status.ulid, names[i] ?? null]));
+}
+
 export function buildNotifications(now: Date, noviSad: Trip, active: Trip): AppNotification[] {
   return [
     { ulid: uid('NTFC', 1), kind: 'trip_assigned', title: 'Nova tura', body: 'Dodeljena vam je tura Novi Sad → Beč. Potvrdite je u aplikaciji.', target: { screen: 'planned', trip_ulid: noviSad.ulid }, created_at: minutesAgo(now, 25), read_at: null },
@@ -207,16 +218,20 @@ export function buildNotifications(now: Date, noviSad: Trip, active: Trip): AppN
 
 export function buildBase(now: Date): ScenarioData {
   const active = activeTrip(now, [600, 480, 40], ['Beograd', 'Srbija', 'Srbija']);
-  const planned = [noviSadBec(now), suboticaBudimpesta(now, { code: 'trip.already_active', params: {} }), nisSofija(now)];
+  const alreadyActive = { code: 'trip.already_active' as const, params: {} };
+  const planned = [noviSadBec(now, alreadyActive), suboticaBudimpesta(now, alreadyActive), nisSofija(now)];
   const places: Record<Ulid, string | null> = {
     [active.statuses[3].ulid]: null,
     [active.statuses[4].ulid]: 'München',
     [active.statuses[5].ulid]: 'München',
+    ...placesFor(planned[0], ['Novi Sad', 'Srbija', 'Horgoš', 'Mađarska', 'Beč', 'Beč']),
+    ...placesFor(planned[1], ['Subotica', 'Srbija', 'Kelebija', 'Mađarska', 'Budimpešta', 'Budimpešta']),
+    ...placesFor(planned[2], ['Niš', 'Srbija', 'Gradina', 'Bugarska', 'Sofija', 'Sofija']),
   };
   return {
     driver: { ...DRIVER },
     cabin: { dispatcher_phone: COMPANY.phone, in_eu: false, can_enter_eu: true },
-    active, planned, places,
+    active, planned, places, stays: [],
     pauseKinds: PAUSE_KINDS.map((k) => ({ ...k })),
     schengen: schengen(now),
     company: { ...COMPANY },

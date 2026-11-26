@@ -142,10 +142,16 @@ export class MockApi implements Api {
       }
       this.data.planned = this.data.planned.filter((t) => t.ulid !== ulid);
       trip.is_active = true;
+      trip.start_block = null;
       trip.current_status_ulid = null;
       trip.next_status_ulid = trip.statuses[0]?.ulid ?? null;
       trip.cmr_required_to_complete = true;
       this.data.active = trip;
+      // The server's start check, played back: with a trip on the road, no other one can start.
+      for (const other of this.data.planned) {
+        other.start_block ??= { code: 'trip.already_active', params: {} };
+      }
+      this.syncEuPosition();
     });
   }
 
@@ -175,6 +181,12 @@ export class MockApi implements Api {
     return this.act(() => {
       this.activeTripOrFail(ulid);
       this.data.active = null;
+      for (const other of this.data.planned) {
+        if (other.start_block?.code === 'trip.already_active') {
+          other.start_block = null;
+        }
+      }
+      this.syncEuPosition();
     });
   }
 
@@ -204,42 +216,74 @@ export class MockApi implements Api {
     return this.read(() => this.data.schengen);
   }
 
-  private pushCrossing(direction: CrossingDirection, at: string, canUndo: boolean): void {
-    const crossing: EuCrossing = {
-      ulid: this.nextUlid('EUCX'), direction, occurred_at: at, occurred_timezone: 'Europe/Belgrade', can_undo: canUndo,
-    };
+  /**
+   * A crossing the driver just recorded: undoable (the server allows its own fresh crossings). The border button
+   * stamps the phone's zone; a typed-in crossing has none (as on the web).
+   */
+  private pushCrossing(direction: CrossingDirection, at: string, timezone: string | null): Ulid {
+    const crossing: EuCrossing = { ulid: this.nextUlid('EUCX'), direction, occurred_at: at, occurred_timezone: timezone, can_undo: true };
     this.data.schengen.crossings = [...this.data.schengen.crossings, crossing].sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
+    return crossing.ulid;
+  }
+
+  /**
+   * Bookkeeping the server does after any crossing change: inside or outside the EU follows the newest crossing,
+   * and with it the add options and the cabin's EU button (shown only with a trip on the road). `days_used`
+   * stays as it was — the mock does not count days.
+   */
+  private syncEuPosition(): void {
+    const newest = this.data.schengen.crossings.reduce<EuCrossing | null>((latest, c) => (latest === null || c.occurred_at > latest.occurred_at ? c : latest), null);
+    const inEu = newest?.direction === 'enter';
+    this.data.schengen.in_eu = inEu;
+    this.data.schengen.add_options = inEu ? ['stay', 'exit'] : ['stay', 'enter'];
+    this.data.cabin.in_eu = inEu;
+    this.data.cabin.can_enter_eu = !inEu && this.data.active !== null;
   }
 
   recordBorderCrossing(direction: CrossingDirection): Promise<void> {
     return this.act(() => {
-      this.pushCrossing(direction, this.iso(), true);
-      const inEu = direction === 'enter';
-      this.data.schengen.in_eu = inEu;
-      this.data.schengen.add_options = inEu ? ['stay', 'exit'] : ['stay', 'enter'];
-      this.data.cabin.in_eu = inEu;
-      this.data.cabin.can_enter_eu = !inEu;
+      this.pushCrossing(direction, this.iso(), 'Europe/Belgrade');
+      this.syncEuPosition();
     });
   }
 
   addCrossing(input: NewCrossing): Promise<void> {
     return this.act(() => {
       if (input.kind === 'stay') {
-        this.pushCrossing('enter', input.entered_at, false);
-        this.pushCrossing('exit', input.exited_at, false);
+        const entry = this.pushCrossing('enter', input.entered_at, null);
+        const exit = this.pushCrossing('exit', input.exited_at, null);
+        this.data.stays = [...this.data.stays, [entry, exit]];
       } else {
-        this.pushCrossing(input.direction, input.at, false);
+        this.pushCrossing(input.direction, input.at, null);
       }
+      this.syncEuPosition();
     });
   }
 
+  /** The crossings an undo removes: both halves of a stay added together, otherwise the one crossing. */
+  private removalPlan(ulid: Ulid): EuCrossing[] {
+    const stay = this.data.stays.find((pair) => pair.includes(ulid));
+    const ulids = stay ?? [ulid];
+    return this.data.schengen.crossings.filter((c) => ulids.includes(c.ulid));
+  }
+
   crossingRemovalPlan(ulid: Ulid): Promise<EuCrossing[]> {
-    return this.read(() => this.data.schengen.crossings.filter((c) => c.ulid === ulid));
+    return this.read(() => this.removalPlan(ulid));
   }
 
   undoCrossing(ulid: Ulid): Promise<void> {
     return this.act(() => {
-      this.data.schengen.crossings = this.data.schengen.crossings.filter((c) => c.ulid !== ulid);
+      const plan = this.removalPlan(ulid);
+      if (plan.length === 0) {
+        throw new ApiError('unknown');
+      }
+      if (plan.some((c) => !c.can_undo)) {
+        throw new ApiError('crossing.undo_expired');
+      }
+      const removed = plan.map((c) => c.ulid);
+      this.data.schengen.crossings = this.data.schengen.crossings.filter((c) => !removed.includes(c.ulid));
+      this.data.stays = this.data.stays.filter((pair) => !pair.some((id) => removed.includes(id)));
+      this.syncEuPosition();
     });
   }
 
@@ -261,7 +305,11 @@ export class MockApi implements Api {
       if (!request) {
         throw new ApiError('request.unavailable');
       }
+      if (this.data.company) {
+        throw new ApiError('request.leave_company_first');
+      }
       this.data.company = request.company;
+      this.data.cabin.dispatcher_phone = request.company.phone;
       this.data.requests = this.data.requests.filter((r) => r.ulid !== ulid);
     });
   }
@@ -272,9 +320,12 @@ export class MockApi implements Api {
     });
   }
 
+  /** Leaving unassigns the driver's vehicles and takes the dispatcher's phone with the company. */
   leaveCompany(): Promise<void> {
     return this.act(() => {
       this.data.company = null;
+      this.data.vehicles = { truck: null, trailer: null };
+      this.data.cabin.dispatcher_phone = null;
     });
   }
 

@@ -299,3 +299,135 @@ describe('MockApi actions', () => {
     }
   });
 });
+
+describe('MockApi keeps its answers coherent (it plays the server)', () => {
+  const DAY = 24 * 60 * 60_000;
+
+  /** Days in the EU from a crossing list: each stay counts entry and exit day; an open stay counts up to today. */
+  function daysInEu(crossings: Array<{ direction: string; occurred_at: string }>): number {
+    const sorted = [...crossings].sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
+    let days = 0;
+    let entered: number | null = null;
+    for (const c of sorted) {
+      const at = new Date(c.occurred_at).getTime();
+      if (c.direction === 'enter') {
+        entered = at;
+      } else if (entered !== null) {
+        days += Math.round((at - entered) / DAY) + 1;
+        entered = null;
+      }
+    }
+    if (entered !== null) {
+      days += Math.round((NOW.getTime() - entered) / DAY) + 1;
+    }
+    return days;
+  }
+
+  it.each(['on_the_road', 'no_trip', 'pause_running', 'no_company', 'schengen_tight'] as const)('%s: the Schengen days match the crossings listed', async (scenario) => {
+    const schengen = await make(scenario).schengen();
+    expect(daysInEu(schengen.crossings)).toBe(schengen.days_used);
+    expect(schengen.days_used + schengen.days_remaining).toBe(schengen.limit_days);
+  });
+
+  it('on_the_road: accepting Novi Sad does not offer a start while Beograd → München is on the road', async () => {
+    const api = make();
+    const novi = (await api.plannedTrips())[0];
+    expect(novi.start_block).toEqual({ code: 'trip.already_active', params: {} });
+    await api.acceptTrip(novi.ulid);
+    await expect(api.startTrip(novi.ulid)).rejects.toMatchObject({ code: 'trip.already_active' });
+    expect((await api.cabin()).active?.name).toBe('Beograd → München');
+  });
+
+  it('completing the trip on the road lets the others start, but keeps a block of another kind', async () => {
+    const api = make();
+    await api.completeTrip((await api.cabin()).active!.ulid, null);
+    const [novi, subotica, nis] = await api.plannedTrips();
+    expect(novi.start_block).toBeNull();
+    expect(subotica.start_block).toBeNull();
+    expect(nis.start_block).toEqual({ code: 'trip.not_behind_truck', params: { plate: 'BG 9876-CD' } });
+    expect((await api.cabin()).can_enter_eu).toBe(false);
+  });
+
+  it('starting a trip blocks the other planned ones, and the started one can be driven to its places', async () => {
+    const api = make('no_trip');
+    const [novi, subotica] = await api.plannedTrips();
+    await api.startTrip(subotica.ulid);
+    expect((await api.trip(novi.ulid)).start_block).toEqual({ code: 'trip.already_active', params: {} });
+    await api.acceptTrip(novi.ulid);
+    await expect(api.startTrip(novi.ulid)).rejects.toMatchObject({ code: 'trip.already_active' });
+    const cabin = await api.cabin();
+    expect(cabin.active?.ulid).toBe(subotica.ulid);
+    expect(cabin.can_enter_eu).toBe(true);
+    const status = await api.advanceStatus(subotica.ulid, cabin.active!.next_status_ulid!);
+    expect(status.place_name).toBe('Subotica');
+  });
+
+  it('no_trip and no_company: no EU button without a trip; no_trip has no status check for a missing trip', async () => {
+    expect((await make('no_trip').cabin()).can_enter_eu).toBe(false);
+    expect((await make('no_company').cabin()).can_enter_eu).toBe(false);
+    expect((await make('no_trip').notifications()).map((n) => n.kind)).not.toContain('status_check');
+  });
+
+  it('no_company: the end of the bond with the old company is among the notifications', async () => {
+    const ended = (await make('no_company').notifications()).find((n) => n.kind === 'bond_ended');
+    expect(ended).toMatchObject({ title: 'Kraj saradnje', body: 'Petrović Transport d.o.o. vas je uklonio iz firme.', target: null });
+  });
+
+  it('schengen_tight: undoing the fresh entry puts the driver outside again (cabin button, add options)', async () => {
+    const api = make('schengen_tight');
+    const entry = (await api.schengen()).crossings.find((c) => c.can_undo)!;
+    expect(await api.crossingRemovalPlan(entry.ulid)).toHaveLength(1);
+    await api.undoCrossing(entry.ulid);
+    const schengen = await api.schengen();
+    expect(schengen).toMatchObject({ in_eu: false, add_options: ['stay', 'enter'] });
+    expect(await api.cabin()).toMatchObject({ in_eu: false, can_enter_eu: true });
+  });
+
+  it('a single crossing added while outside moves the driver in; added crossings can be undone and carry no zone', async () => {
+    const api = make();
+    await api.addCrossing({ kind: 'single', direction: 'enter', at: '2026-11-26T08:00:00.000Z' });
+    const schengen = await api.schengen();
+    expect(schengen).toMatchObject({ in_eu: true, add_options: ['stay', 'exit'] });
+    expect(await api.cabin()).toMatchObject({ in_eu: true, can_enter_eu: false });
+    const added = schengen.crossings.find((c) => c.occurred_at === '2026-11-26T08:00:00.000Z');
+    expect(added).toMatchObject({ can_undo: true, occurred_timezone: null });
+  });
+
+  it('a whole stay added together is removed together: the plan has both, undo removes both', async () => {
+    const api = make();
+    await api.addCrossing({ kind: 'stay', entered_at: '2026-11-20T08:00:00.000Z', exited_at: '2026-11-22T18:00:00.000Z' });
+    const crossings = (await api.schengen()).crossings;
+    expect(crossings).toHaveLength(8);
+    const entry = crossings.find((c) => c.occurred_at === '2026-11-20T08:00:00.000Z')!;
+    const exit = crossings.find((c) => c.occurred_at === '2026-11-22T18:00:00.000Z')!;
+
+    const plan = await api.crossingRemovalPlan(exit.ulid);
+    expect(plan.map((c) => c.ulid).sort()).toEqual([entry.ulid, exit.ulid].sort());
+
+    await api.undoCrossing(entry.ulid);
+    const after = (await api.schengen()).crossings;
+    expect(after).toHaveLength(6);
+    expect(after.map((c) => c.ulid)).not.toContain(exit.ulid);
+    expect((await api.schengen()).in_eu).toBe(false);
+  });
+
+  it('an old crossing cannot be undone', async () => {
+    const api = make();
+    const old = (await api.schengen()).crossings[0];
+    await expect(api.undoCrossing(old.ulid)).rejects.toMatchObject({ code: 'crossing.undo_expired' });
+  });
+
+  it('accepting a request while in a company is refused; leaving drops the vehicles and the dispatcher phone', async () => {
+    const api = make();
+    const [request] = await api.companyRequests();
+    await expect(api.acceptRequest(request.ulid)).rejects.toMatchObject({ code: 'request.leave_company_first' });
+
+    await api.leaveCompany();
+    expect(await api.myVehicles()).toEqual({ truck: null, trailer: null });
+    expect((await api.cabin()).dispatcher_phone).toBeNull();
+
+    await api.acceptRequest(request.ulid);
+    expect((await api.company())?.name).toBe('Jovanović Logistika d.o.o.');
+    expect((await api.cabin()).dispatcher_phone).toBe('+381 21 555 0182');
+  });
+});

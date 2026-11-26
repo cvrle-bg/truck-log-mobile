@@ -22,6 +22,18 @@ jest.mock('@react-native-community/datetimepicker', () => {
 
 const colors = palette('ios', 'light');
 
+/**
+ * Only the calendar is fixed (26 Nov 2026, 13:00 in Belgrade), so fixed crossing dates read the same in any year;
+ * timers stay real.
+ */
+beforeEach(() => {
+  jest.useFakeTimers({
+    now: new Date('2026-11-26T12:00:00Z'),
+    doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+  });
+});
+afterEach(() => jest.useRealTimers());
+
 function crossing(n: number, direction: EuCrossing['direction'], occurredAt: string, extra: Partial<EuCrossing> = {}): EuCrossing {
   return { ulid: `01KFIXED${String(n).padStart(2, '0')}`.padEnd(26, '0'), direction, occurred_at: occurredAt, occurred_timezone: 'Europe/Belgrade', can_undo: false, ...extra };
 }
@@ -103,6 +115,18 @@ describe('EU crossings modal: list', () => {
     expect(within(exit).getByText('22 Nov, 09:30')).toBeOnTheScreen();
     const enter = screen.getByTestId(`crossing-${crossing(1, 'enter', '').ulid}`);
     expect(within(enter).getByText('20 Nov, 05:00')).toBeOnTheScreen();
+  });
+
+  it('shows the year for a crossing of an earlier year, and only the clock time for today', async () => {
+    await renderCrossingRoutes('on_the_road', '/crossings', (api) => {
+      void withSchengen(api, {
+        crossings: [crossing(1, 'enter', '2025-12-30T10:00:00Z'), crossing(2, 'exit', '2026-11-26T08:30:00Z')],
+      });
+    });
+
+    const enter = await screen.findByTestId(`crossing-${crossing(1, 'enter', '').ulid}`);
+    expect(within(enter).getByText('30 Dec 2025, 11:00')).toBeOnTheScreen();
+    expect(within(screen.getByTestId(`crossing-${crossing(2, 'exit', '').ulid}`)).getByText('09:30')).toBeOnTheScreen();
   });
 
   it('says so when there are no crossings', async () => {
@@ -200,6 +224,27 @@ describe('EU crossings modal: undo', () => {
     expect(lastAlert(alert).message).toBe('This removes the whole stay: entered 20 Nov, 11:00, exited 22 Nov, 09:30.');
     lastAlert(alert).buttons[1].onPress!();
     await waitFor(() => expect(undo).toHaveBeenCalledWith(entered.ulid));
+  });
+
+  it('a whole stay just added (mock as the server): undoing its entry asks once and removes both rows', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const { api } = await renderCrossingRoutes('on_the_road', '/crossings', (mock) => {
+      void mock.addCrossing({ kind: 'stay', entered_at: '2026-11-20T10:00:00.000Z', exited_at: '2026-11-22T08:30:00.000Z' });
+    });
+    const added = (await api.schengen()).crossings.filter((c) => c.can_undo);
+    expect(added).toHaveLength(2);
+    const entry = added.find((c) => c.direction === 'enter')!;
+    const exit = added.find((c) => c.direction === 'exit')!;
+
+    await fireEvent.press(await screen.findByTestId(`undo-${entry.ulid}`));
+
+    await waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
+    expect(lastAlert(alert).message).toBe('This removes the whole stay: entered 20 Nov, 11:00, exited 22 Nov, 09:30.');
+    lastAlert(alert).buttons[1].onPress!();
+
+    await waitFor(() => expect(screen.queryByTestId(`crossing-${entry.ulid}`)).not.toBeOnTheScreen());
+    expect(screen.queryByTestId(`crossing-${exit.ulid}`)).not.toBeOnTheScreen();
+    expect(screen.getAllByTestId(/^crossing-/)).toHaveLength(6);
   });
 
   it('a failed removal plan shows the translated error and no confirm', async () => {
