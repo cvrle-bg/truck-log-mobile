@@ -1,15 +1,22 @@
-import { callNumber } from '@/device/links';
+import { errorText } from '@/api/errors';
 import { useCompany } from '@/api/queries';
+import { callNumber } from '@/device/links';
 import { EmptyMessage, QueryError, QueryLoading } from '@/features/more/QueryMessage';
 import { useT } from '@/i18n/useT';
 import { ListRow } from '@/ui/ListRow';
 import { ListSection } from '@/ui/ListSection';
 import { Screen } from '@/ui/Screen';
+import { toast } from '@/ui/toast';
 
 /** The carrier the driver works for: name, phone (tap to call) and address — or that there is none. */
 export default function CompanyScreen() {
   const t = useT();
   const { data: company, error, isPending, isError, refetch } = useCompany();
+
+  /** Opens the dialer; a phone that cannot dial (a tablet) gets the error toast, as in the cabin. */
+  function call(phone: string): void {
+    callNumber(phone).catch((e: unknown) => toast(errorText(e, t), 'error'));
+  }
 
   return (
     <Screen title={t('Company')}>
@@ -22,7 +29,7 @@ export default function CompanyScreen() {
       ) : (
         <ListSection>
           <ListRow title={t('Name')} value={company.name} />
-          <ListRow testID="company-phone" icon="phone" title={t('Phone')} value={company.phone} onPress={() => void callNumber(company.phone)} />
+          <ListRow testID="company-phone" icon="phone" title={t('Phone')} value={company.phone} onPress={() => call(company.phone)} />
           <ListRow title={t('Address')} value={`${company.address}, ${company.city}, ${company.country}`} />
         </ListSection>
       )}

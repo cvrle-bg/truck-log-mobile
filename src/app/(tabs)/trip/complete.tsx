@@ -49,7 +49,8 @@ function CompleteForm({ trip }: { trip: Trip }) {
   }
 
   const complete = useApiMutation((file: LocalFile | null, api) => api.completeTrip(trip.ulid, file), {
-    invalidate: [queryKeys.cabin, queryKeys.planned, queryKeys.trip(trip.ulid)],
+    // The other trips' start blocks change once this one is done, so all cached trips refresh.
+    invalidate: [queryKeys.cabin, queryKeys.planned, queryKeys.trips],
     success: 'Trip completed.',
     onSuccess: onTripCompleted,
   });
@@ -60,6 +61,15 @@ function CompleteForm({ trip }: { trip: Trip }) {
       if (file) {
         setCmr(file);
       }
+    } catch (e) {
+      toast(errorText(e, t), 'error');
+    }
+  }
+
+  /** Opens the uploaded CMR (an https link from the server); anything else, or a failure, is the error toast. */
+  async function openCmr(url: string | null): Promise<void> {
+    try {
+      await openLink(url ?? '');
     } catch (e) {
       toast(errorText(e, t), 'error');
     }
@@ -79,7 +89,7 @@ function CompleteForm({ trip }: { trip: Trip }) {
         header={t('CMR')}
         footer={t(trip.cmr_required_to_complete ? 'Attach the signed CMR to complete the trip. JPG, JPEG or PDF, up to 10 MB.' : 'Optional — you can upload it after completing. JPG, JPEG or PDF, up to 10 MB.')}
       >
-        {trip.cmr ? <ListRow testID="cmr-uploaded" icon="doc" title={t('CMR uploaded.')} subtitle={trip.cmr.file_name} onPress={() => void openLink(trip.cmr?.url ?? '').catch(() => toast(t('Something went wrong. Try again.'), 'error'))} /> : null}
+        {trip.cmr ? <ListRow testID="cmr-uploaded" icon="doc" title={t('CMR uploaded.')} subtitle={trip.cmr.file_name} onPress={() => void openCmr(trip.cmr?.url ?? null)} /> : null}
         <ListRow testID="pick-cmr" icon="camera" title={t('CMR')} value={cmr?.name ?? t('Not attached')} onPress={() => void chooseCmr()} />
       </ListSection>
       <BigButton testID="confirm-complete" tone="success" icon="check" label={t('Complete')} disabled={missingCmr} loading={complete.isPending} onPress={confirm} />

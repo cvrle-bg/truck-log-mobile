@@ -10,6 +10,8 @@ import { toast } from '@/ui/toast';
 /** Longest edge of an uploaded CMR photo, in pixels: readable, but small enough for a mobile connection. */
 export const CMR_MAX_EDGE = 1600;
 const JPEG_QUALITY = 0.8;
+/** The largest CMR file the server takes (the footer says „up to 10 MB”). */
+export const CMR_MAX_BYTES = 10 * 1024 * 1024;
 
 type CmrSource = 'camera' | 'library' | 'pdf';
 
@@ -39,8 +41,12 @@ function chooseSource(): Promise<CmrSource | null> {
   });
 }
 
-/** A photo shrunk to `CMR_MAX_EDGE` and saved as JPEG; the untouched original when the resize fails. */
-async function shrinkPhoto(asset: ImagePicker.ImagePickerAsset): Promise<LocalFile> {
+/**
+ * A photo shrunk to `CMR_MAX_EDGE` and re-saved as JPEG (which also drops its EXIF: GPS, device). When that fails
+ * the driver sees an error and nothing is attached — the untouched original (HEIC, maybe over 10 MB, with its
+ * location in it) is never uploaded.
+ */
+async function shrinkPhoto(asset: ImagePicker.ImagePickerAsset): Promise<LocalFile | null> {
   const baseName = (asset.fileName ?? 'cmr').replace(/\.[^.]+$/, '');
   try {
     let context = ImageManipulator.manipulate(asset.uri);
@@ -50,7 +56,8 @@ async function shrinkPhoto(asset: ImagePicker.ImagePickerAsset): Promise<LocalFi
     const saved = await (await context.renderAsync()).saveAsync({ format: SaveFormat.JPEG, compress: JPEG_QUALITY });
     return { uri: saved.uri, name: `${baseName}.jpg`, mime: 'image/jpeg' };
   } catch {
-    return { uri: asset.uri, name: asset.fileName ?? 'cmr.jpg', mime: asset.mimeType ?? 'image/jpeg' };
+    toast(t('The photo could not be prepared. Try again.'), 'error');
+    return null;
   }
 }
 
@@ -65,10 +72,18 @@ async function pickPhoto(source: 'camera' | 'library'): Promise<LocalFile | null
   return asset ? shrinkPhoto(asset) : null;
 }
 
+/** A PDF as it is; one over 10 MB is refused here, before a long upload the server would refuse anyway. */
 async function pickPdf(): Promise<LocalFile | null> {
   const result = await DocumentPicker.getDocumentAsync({ type: 'application/pdf', copyToCacheDirectory: true });
   const asset = result.canceled ? null : result.assets[0];
-  return asset ? { uri: asset.uri, name: asset.name, mime: asset.mimeType ?? 'application/pdf' } : null;
+  if (!asset) {
+    return null;
+  }
+  if (asset.size !== undefined && asset.size > CMR_MAX_BYTES) {
+    toast(t('The CMR may not be larger than 10 MB.'), 'error');
+    return null;
+  }
+  return { uri: asset.uri, name: asset.name, mime: asset.mimeType ?? 'application/pdf' };
 }
 
 /**

@@ -3,7 +3,9 @@ import { ImageManipulator } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { ActionSheetIOS, Alert, Platform } from 'react-native';
 
-import { CMR_MAX_EDGE, pickCmr } from '../CmrPicker';
+import * as toastModule from '@/ui/toast';
+
+import { CMR_MAX_BYTES, CMR_MAX_EDGE, pickCmr } from '../CmrPicker';
 
 const photo = (width: number, height: number, fileName = 'IMG_1.heic') => ({ canceled: false, assets: [{ uri: `file:///tmp/${fileName}`, width, height, fileName, mimeType: 'image/heic' }] }) as never;
 
@@ -53,14 +55,16 @@ describe('pickCmr on iOS', () => {
     expect(manipulation().resize).not.toHaveBeenCalled();
   });
 
-  it('falls back to the original photo when shrinking fails', async () => {
+  it('never attaches the original photo (HEIC, EXIF location) when shrinking fails: an error instead', async () => {
+    const toast = jest.spyOn(toastModule, 'toast').mockImplementation(() => undefined);
     chooseSheetButton(0);
     jest.mocked(ImageManipulator.manipulate).mockImplementationOnce(() => {
       throw new Error('out of memory');
     });
     jest.mocked(ImagePicker.launchCameraAsync).mockResolvedValueOnce(photo(4032, 3024, 'IMG_2.jpg'));
 
-    expect(await pickCmr()).toEqual({ uri: 'file:///tmp/IMG_2.jpg', name: 'IMG_2.jpg', mime: 'image/heic' });
+    expect(await pickCmr()).toBeNull();
+    expect(toast).toHaveBeenCalledWith('The photo could not be prepared. Try again.', 'error');
   });
 
   it('returns null when the camera is cancelled', async () => {
@@ -90,6 +94,22 @@ describe('pickCmr on iOS', () => {
 
     expect(await pickCmr()).toEqual({ uri: 'file:///cache/c.pdf', name: 'c.pdf', mime: 'application/pdf' });
     expect(DocumentPicker.getDocumentAsync).toHaveBeenCalledWith(expect.objectContaining({ type: 'application/pdf' }));
+  });
+
+  it('refuses a PDF over 10 MB before uploading, and says why', async () => {
+    const toast = jest.spyOn(toastModule, 'toast').mockImplementation(() => undefined);
+    chooseSheetButton(2);
+    jest.mocked(DocumentPicker.getDocumentAsync).mockResolvedValueOnce({ canceled: false, assets: [{ uri: 'file:///cache/big.pdf', name: 'big.pdf', mimeType: 'application/pdf', size: CMR_MAX_BYTES + 1, lastModified: 0 }] });
+
+    expect(await pickCmr()).toBeNull();
+    expect(toast).toHaveBeenCalledWith('The CMR may not be larger than 10 MB.', 'error');
+  });
+
+  it('takes a PDF of exactly 10 MB', async () => {
+    chooseSheetButton(2);
+    jest.mocked(DocumentPicker.getDocumentAsync).mockResolvedValueOnce({ canceled: false, assets: [{ uri: 'file:///cache/ok.pdf', name: 'ok.pdf', mimeType: 'application/pdf', size: CMR_MAX_BYTES, lastModified: 0 }] });
+
+    expect(await pickCmr()).toEqual({ uri: 'file:///cache/ok.pdf', name: 'ok.pdf', mime: 'application/pdf' });
   });
 
   it('returns null when the PDF picker is cancelled', async () => {

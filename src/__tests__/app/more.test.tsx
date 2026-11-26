@@ -166,6 +166,16 @@ describe('Company', () => {
     expect(Linking.openURL).toHaveBeenCalledWith('tel:+381111234567');
   });
 
+  it('a phone that cannot dial shows the error instead of failing silently', async () => {
+    const { getPathname } = await renderMoreRoutes('on_the_road');
+    await openFromMore('more-company', '/more/company', getPathname);
+    jest.mocked(Linking.openURL).mockRejectedValueOnce(new Error('no dialer'));
+
+    await fireEvent.press(await screen.findByTestId('company-phone'));
+
+    expect(await screen.findByText('Something went wrong. Try again.')).toBeOnTheScreen();
+  });
+
   it('no_company: says there is none', async () => {
     const { getPathname } = await renderMoreRoutes('no_company');
     await openFromMore('more-company', '/more/company', getPathname);
@@ -649,7 +659,7 @@ describe('Settings', () => {
       await openSettings('on_the_road', api);
 
       expect(within(await screen.findByTestId('scenario-no_company')).getByText('Bez firme')).toBeOnTheScreen();
-      expect(within(screen.getByTestId('scenario-schengen_tight')).getByText('Schengen na granici')).toBeOnTheScreen();
+      expect(within(screen.getByTestId('scenario-schengen_tight')).getByText('Šengen pri kraju')).toBeOnTheScreen();
     });
 
     it('choosing one resets the mock, saves it and every tab shows the new state', async () => {

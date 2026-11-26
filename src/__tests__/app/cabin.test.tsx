@@ -96,6 +96,22 @@ describe('cabin: on the road', () => {
   });
 });
 
+describe('cabin: CMR link from the server', () => {
+  it('refuses a CMR link that is not https: error toast, nothing opened', async () => {
+    const { api, queryClient } = await renderCabin();
+    const cabin = await api.cabin();
+    queryClient.setQueryData(['cabin'], {
+      ...cabin,
+      active: { ...cabin.active!, cmr: { ulid: 'D1', type: 'cmr', file_name: 'cmr-0142.pdf', url: 'trucklog://planned/reject?trip=x', mime: 'application/pdf', uploaded_at: '2026-11-26T08:00:00Z' } },
+    });
+
+    await fireEvent.press(await screen.findByTestId('cmr-uploaded'));
+
+    expect(await screen.findByText('Something went wrong. Try again.')).toBeOnTheScreen();
+    expect(Linking.openURL).not.toHaveBeenCalled();
+  });
+});
+
 describe('cabin: next status', () => {
   it('cancels the pause reminder when the next status is marked', async () => {
     await renderCabin();
@@ -132,6 +148,17 @@ describe('cabin: next status', () => {
 
     await waitFor(() => expect(send).toHaveBeenCalledWith(expect.any(String), next, { lat: 44.8125, lng: 20.4012 }));
     expect(screen.getByText('Status updated to Prošao granicu')).toBeOnTheScreen();
+  });
+
+  it('refetches the cabin once the position is sent, so the status shows the place the server named', async () => {
+    const { api, queryClient } = await renderCabin();
+    const send = jest.spyOn(api, 'sendStatusLocation');
+    const invalidate = jest.spyOn(queryClient, 'invalidateQueries');
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Prošao granicu' }));
+
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(invalidate.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["cabin"]').length).toBeGreaterThanOrEqual(2));
   });
 
   it('still advances when location permission is denied, and sends no position', async () => {
@@ -182,6 +209,25 @@ describe('cabin: EU crossing', () => {
     await waitFor(() => expect(record).toHaveBeenCalledWith('enter'));
     expect(await screen.findByRole('button', { name: 'Exited the EU' })).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'Entered the EU' })).toBeNull();
+    expect(screen.getByText('Entered the EU.')).toBeOnTheScreen();
+  });
+
+  it('two quick taps record one crossing', async () => {
+    const { api } = await renderCabin();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const record = jest.spyOn(api, 'recordBorderCrossing').mockImplementationOnce(async (direction) => {
+      await held;
+      return MockApi.prototype.recordBorderCrossing.call(api, direction);
+    });
+    const button = screen.getByRole('button', { name: 'Entered the EU' });
+
+    await fireEvent.press(button);
+    await fireEvent.press(button);
+    release();
+
+    expect(await screen.findByRole('button', { name: 'Exited the EU' })).toBeOnTheScreen();
+    expect(record).toHaveBeenCalledTimes(1);
   });
 
   it('offers "Exited the EU" inside the EU and records an exit', async () => {
@@ -192,6 +238,7 @@ describe('cabin: EU crossing', () => {
 
     await waitFor(() => expect(record).toHaveBeenCalledWith('exit'));
     expect(await screen.findByRole('button', { name: 'Entered the EU' })).toBeOnTheScreen();
+    expect(screen.getByText('Exited the EU.')).toBeOnTheScreen();
   });
 
   it('shows no EU button when the server allows neither', async () => {

@@ -186,6 +186,17 @@ describe('planned trip detail', () => {
     await waitFor(() => expect(plannedBadge()).toBe('1'));
   });
 
+  it('Start says so, and refreshes every cached trip (their start blocks change)', async () => {
+    const { getPathname, queryClient } = await renderPlannedRoutes('no_trip', `/planned/${SUBOTICA}`);
+    const invalidate = jest.spyOn(queryClient, 'invalidateQueries');
+
+    await fireEvent.press(await screen.findByTestId('start-trip'));
+
+    await waitFor(() => expect(getPathname()).toBe('/trip'));
+    expect(await screen.findByText('Trip started.')).toBeOnTheScreen();
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['trip'] }));
+  });
+
   it('after Start the Planned list no longer holds the trip', async () => {
     const { getPathname } = await renderPlannedRoutes('no_trip', `/planned/${SUBOTICA}`);
     await fireEvent.press(await screen.findByTestId('start-trip'));
@@ -198,11 +209,11 @@ describe('planned trip detail', () => {
     expect(screen.queryByTestId(`planned-${SUBOTICA}`)).not.toBeOnTheScreen();
   });
 
-  it('shows why a trip cannot start, in place of the button, while another trip is on the road', async () => {
+  it('shows why a trip cannot start, in place of the button, while another trip is on the road (the web’s hint)', async () => {
     const { api } = await renderPlannedRoutes('on_the_road', `/planned/${SUBOTICA}`);
     const start = jest.spyOn(api, 'startTrip');
 
-    expect(await screen.findByTestId('start-block')).toHaveTextContent('You already have an active trip.');
+    expect(await screen.findByTestId('start-block')).toHaveTextContent('You can start it once the current trip is completed.');
     expect(screen.queryByTestId('start-trip')).not.toBeOnTheScreen();
     expect(start).not.toHaveBeenCalled();
   });

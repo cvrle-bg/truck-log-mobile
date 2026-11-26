@@ -14,6 +14,8 @@ export const queryKeys = {
   cabin: ['cabin'],
   planned: ['planned'],
   trip: (ulid: Ulid) => ['trip', ulid],
+  /** Every cached trip (prefix of `trip(ulid)`). */
+  trips: ['trip'],
   pauseKinds: ['pauseKinds'],
   schengen: ['schengen'],
   company: ['company'],

@@ -38,7 +38,7 @@ const CABIN_KEYS: Record<string, string> = {
   'Border crossing': 'Granični prelaz',
   Instructions: 'Instrukcije',
   'Trip completed.': 'Tura je završena.',
-  'Try again': 'Pokušaj ponovo',
+  'Try again': 'Pokušajte ponovo',
 };
 
 describe('cabin Serbian strings', () => {

@@ -2,12 +2,13 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useRef } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
-import { ApiError, errorText } from '@/api/errors';
+import { errorText } from '@/api/errors';
 import { isUlid } from '@/api/ids';
 import { queryKeys, useApiMutation, useTrip } from '@/api/queries';
 import type { Trip, TripStop, Ulid } from '@/api/types';
 import { haptic } from '@/device/haptics';
 import { BackToDrive } from '@/features/planned/BackToDrive';
+import { startBlockText } from '@/features/planned/startBlockText';
 import { CargoSections } from '@/features/trip/CargoSections';
 import { dayAndTime } from '@/format/time';
 import { useT } from '@/i18n/useT';
@@ -74,8 +75,10 @@ function PlannedTrip({ trip }: { trip: Trip }) {
     router.navigate('/trip');
   }
 
+  // Every trip's start block may change once one starts, so all cached trips refresh (the ['trip'] prefix).
   const start = useApiMutation((ulid: Ulid, api) => api.startTrip(ulid), {
-    invalidate: [queryKeys.cabin, queryKeys.planned, queryKeys.trip(trip.ulid)],
+    invalidate: [queryKeys.cabin, queryKeys.planned, queryKeys.trips],
+    success: 'Trip started.',
     onSuccess: onTripStarted,
   });
 
@@ -119,7 +122,7 @@ function PlannedTrip({ trip }: { trip: Trip }) {
               </Text>
               {trip.start_block ? (
                 <Text testID="start-block" style={[styles.message, { color: colors.secondaryText }]}>
-                  {errorText(new ApiError(trip.start_block.code, trip.start_block.params), t)}
+                  {startBlockText(trip.start_block, t)}
                 </Text>
               ) : (
                 <BigButton testID="start-trip" tone="primary" icon="truck" label={t('Start')} loading={start.isPending} onPress={pressStart} />

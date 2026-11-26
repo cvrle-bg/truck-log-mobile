@@ -3,6 +3,9 @@ import * as Location from 'expo-location';
 import type { Coords } from '@/api/types';
 
 const POSITION_TIMEOUT_MS = 10_000;
+/** A last known fix older than this, or vaguer, is not where the driver is now (it may be this morning's city). */
+const LAST_KNOWN_MAX_AGE_MS = 5 * 60_000;
+const LAST_KNOWN_REQUIRED_ACCURACY_M = 1000;
 
 let permissionAsked = false;
 
@@ -22,8 +25,17 @@ async function hasForegroundPermission(): Promise<boolean> {
 const toCoords = (position: Location.LocationObject | null): Coords | null =>
   position ? { lat: position.coords.latitude, lng: position.coords.longitude } : null;
 
+/** The system's last fix, only when it is recent (≤ 5 min) and precise enough (≤ 1 km). */
+async function recentLastKnown(): Promise<Coords | null> {
+  const position = await Location.getLastKnownPositionAsync({ maxAge: LAST_KNOWN_MAX_AGE_MS, requiredAccuracy: LAST_KNOWN_REQUIRED_ACCURACY_M });
+  if (!position || Date.now() - position.timestamp > LAST_KNOWN_MAX_AGE_MS) {
+    return null;
+  }
+  return toCoords(position);
+}
+
 /**
- * One position reading, never a track: the last known fix when the system has one, otherwise a single
+ * One position reading, never a track: a recent last known fix when the system has one, otherwise a single
  * balanced-accuracy reading that gives up after 10 s. Returns `null` (and never throws) when permission is
  * denied, location is off or the reading fails — callers treat the position as a bonus.
  */
@@ -32,7 +44,7 @@ export async function getQuickPosition(): Promise<Coords | null> {
     if (!(await hasForegroundPermission())) {
       return null;
     }
-    const lastKnown = toCoords(await Location.getLastKnownPositionAsync());
+    const lastKnown = await recentLastKnown();
     if (lastKnown) {
       return lastKnown;
     }

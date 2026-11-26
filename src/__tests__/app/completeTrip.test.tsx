@@ -161,8 +161,9 @@ describe('complete trip screen', () => {
     expect(getPathname()).toBe('/trip/complete');
   });
 
-  it('goes back to the cabin after completing, which now has no trip', async () => {
-    const { api, getPathname } = await renderTripRoutes('on_the_road', '/trip');
+  it('goes back to the cabin after completing, which now has no trip, and refreshes every cached trip', async () => {
+    const { api, getPathname, queryClient } = await renderTripRoutes('on_the_road', '/trip');
+    const invalidate = jest.spyOn(queryClient, 'invalidateQueries');
     chooseSheetButton(2);
     jest.mocked(DocumentPicker.getDocumentAsync).mockResolvedValueOnce({
       canceled: false,
@@ -178,6 +179,7 @@ describe('complete trip screen', () => {
 
     await waitFor(() => expect(getPathname()).toBe('/trip'));
     expect(await screen.findByText('No trips to drive.')).toBeOnTheScreen();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['trip'] });
   });
 
   it('shows the uploaded CMR and opens it', async () => {
@@ -191,6 +193,20 @@ describe('complete trip screen', () => {
     await fireEvent.press(await screen.findByTestId('cmr-uploaded'));
 
     expect(Linking.openURL).toHaveBeenCalledWith('https://example.com/cmr-0142.pdf');
+  });
+
+  it('refuses an uploaded CMR whose link is not https', async () => {
+    const { api, queryClient } = await renderComplete();
+    const cabin = await api.cabin();
+    queryClient.setQueryData(['cabin'], {
+      ...cabin,
+      active: { ...cabin.active!, cmr_required_to_complete: false, cmr: { ulid: 'D1', type: 'cmr', file_name: 'cmr-0142.pdf', url: 'sms:+381601234567', mime: 'application/pdf', uploaded_at: '2026-11-26T08:00:00Z' } },
+    });
+
+    await fireEvent.press(await screen.findByTestId('cmr-uploaded'));
+
+    expect(await screen.findByText('Something went wrong. Try again.')).toBeOnTheScreen();
+    expect(Linking.openURL).not.toHaveBeenCalled();
   });
 
   it('says there is no trip when none is active', async () => {

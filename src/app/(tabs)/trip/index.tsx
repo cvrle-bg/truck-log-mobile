@@ -77,6 +77,8 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
       const coords: Coords | null = await getQuickPosition();
       if (coords) {
         await api.sendStatusLocation(tripUlid, statusUlid, coords);
+        // The server names the place from these coordinates: refetch so the status shows it now.
+        void queryClient.invalidateQueries({ queryKey: queryKeys.cabin });
         void queryClient.invalidateQueries({ queryKey: lastKnownPositionKey });
       }
     } catch {

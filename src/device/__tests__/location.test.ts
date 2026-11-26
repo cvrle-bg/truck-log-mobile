@@ -5,7 +5,7 @@ import { getLastKnownCoords, getQuickPosition, resetLocationPermissionMemory } f
 const granted = { status: 'granted', granted: true, canAskAgain: true, expires: 'never' } as never;
 const undetermined = { status: 'undetermined', granted: false, canAskAgain: true, expires: 'never' } as never;
 const denied = { status: 'denied', granted: false, canAskAgain: false, expires: 'never' } as never;
-const fix = (lat: number, lng: number) => ({ coords: { latitude: lat, longitude: lng, accuracy: 10 }, timestamp: 0 }) as never;
+const fix = (lat: number, lng: number, ageMs = 0) => ({ coords: { latitude: lat, longitude: lng, accuracy: 10 }, timestamp: Date.now() - ageMs }) as never;
 
 beforeEach(() => {
   resetLocationPermissionMemory();
@@ -14,11 +14,20 @@ beforeEach(() => {
 });
 
 describe('getQuickPosition', () => {
-  it('returns the last known fix without a fresh reading', async () => {
+  it('returns a recent last known fix without a fresh reading, asking the system for one at most 5 min old and 1 km vague', async () => {
     jest.mocked(Location.getLastKnownPositionAsync).mockResolvedValueOnce(fix(45.2671, 19.8335));
 
     expect(await getQuickPosition()).toEqual({ lat: 45.2671, lng: 19.8335 });
+    expect(Location.getLastKnownPositionAsync).toHaveBeenCalledWith({ maxAge: 5 * 60_000, requiredAccuracy: 1000 });
     expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled();
+  });
+
+  it('never sends an old fix (this morning in Belgrade) as the status place: it takes a fresh reading', async () => {
+    jest.mocked(Location.getLastKnownPositionAsync).mockResolvedValueOnce(fix(44.8125, 20.4612, 6 * 60 * 60_000));
+    jest.mocked(Location.getCurrentPositionAsync).mockResolvedValueOnce(fix(48.19, 11.59));
+
+    expect(await getQuickPosition()).toEqual({ lat: 48.19, lng: 11.59 });
+    expect(Location.getCurrentPositionAsync).toHaveBeenCalledTimes(1);
   });
 
   it('takes one balanced reading when there is no last known fix', async () => {

@@ -27,8 +27,8 @@ jest.mock('expo-location', () => ({
   ...jest.requireActual('expo-location'),
   requestForegroundPermissionsAsync: jest.fn(() => Promise.resolve(mockGranted)),
   getForegroundPermissionsAsync: jest.fn(() => Promise.resolve(mockGranted)),
-  getLastKnownPositionAsync: jest.fn(() => Promise.resolve({ coords: { latitude: 44.8125, longitude: 20.4012, accuracy: 20 }, timestamp: 0 })),
-  getCurrentPositionAsync: jest.fn(() => Promise.resolve({ coords: { latitude: 44.8125, longitude: 20.4012, accuracy: 20 }, timestamp: 0 })),
+  getLastKnownPositionAsync: jest.fn(() => Promise.resolve({ coords: { latitude: 44.8125, longitude: 20.4012, accuracy: 20 }, timestamp: Date.now() })),
+  getCurrentPositionAsync: jest.fn(() => Promise.resolve({ coords: { latitude: 44.8125, longitude: 20.4012, accuracy: 20 }, timestamp: Date.now() })),
 }));
 
 jest.mock('expo-notifications', () => ({
