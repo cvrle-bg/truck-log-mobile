@@ -55,3 +55,29 @@ describe('cabin Serbian strings', () => {
     expect(sr[':volume m³']).toContain(':volume');
   });
 });
+
+/** Every UI key the planned trips use. */
+const PLANNED_KEYS: Record<string, string> = {
+  Accepted: 'Prihvaćeno',
+  'Awaiting your answer': 'Čeka vaš odgovor',
+  'Back to the drive': 'Nazad na vožnju',
+  Stops: 'Stanice',
+  Appointment: 'Termin',
+  Start: 'Pokreni',
+  Accept: 'Prihvati',
+  Decline: 'Odbij',
+  'Decline this trip?': 'Odbiti ovu turu?',
+  'The owner will be told and the trip goes back to them. This cannot be undone.': 'Vlasnik će biti obavešten i tura se vraća njemu. Ovo se ne može opozvati.',
+  Reason: 'Razlog',
+  Send: 'Pošalji',
+  'Trip accepted.': 'Tura prihvaćena.',
+  'Trip declined. The owner has been told.': 'Tura odbijena. Vlasnik je obavešten.',
+};
+
+describe('planned trips Serbian strings', () => {
+  it.each(Object.entries(PLANNED_KEYS))('translates „%s”', (key, serbian) => {
+    expect(sr).toHaveProperty([key], serbian);
+    setLocale('sr');
+    expect(t(key)).toBe(serbian);
+  });
+});

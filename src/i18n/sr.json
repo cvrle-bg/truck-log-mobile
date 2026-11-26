@@ -86,5 +86,18 @@
   "~:km km": "~:km km",
   ":weight kg": ":weight kg",
   ":volume m³": ":volume m³",
+  "Accepted": "Prihvaćeno",
+  "Awaiting your answer": "Čeka vaš odgovor",
+  "Back to the drive": "Nazad na vožnju",
+  "Stops": "Stanice",
+  "Appointment": "Termin",
+  "Start": "Pokreni",
+  "Accept": "Prihvati",
+  "Decline": "Odbij",
+  "Decline this trip?": "Odbiti ovu turu?",
+  "The owner will be told and the trip goes back to them. This cannot be undone.": "Vlasnik će biti obavešten i tura se vraća njemu. Ovo se ne može opozvati.",
+  "Reason": "Razlog",
+  "Send": "Pošalji",
+  "Trip declined. The owner has been told.": "Tura odbijena. Vlasnik je obavešten.",
   "Try again": "Pokušaj ponovo"
 }

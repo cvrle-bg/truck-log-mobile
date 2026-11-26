@@ -1,5 +1,5 @@
 import { numberLabel } from '../number';
-import { clockTime } from '../time';
+import { clockTime, dayAndTime } from '../time';
 import { setLocale } from '@/i18n/t';
 
 describe('clockTime', () => {
@@ -10,6 +10,19 @@ describe('clockTime', () => {
 
   it('uses the phone zone (Europe/Belgrade in tests) when the zone is unknown', () => {
     expect(clockTime('2026-11-26T12:05:00Z', null)).toBe('13:05');
+  });
+});
+
+describe('dayAndTime', () => {
+  it('shows the day and the clock time in the zone of the stop', () => {
+    expect(dayAndTime('2026-11-27T13:00:00Z', 'Europe/Belgrade')).toBe('27 Nov, 14:00');
+    expect(dayAndTime('2026-11-27T22:30:00Z', 'Europe/Sofia')).toBe('28 Nov, 00:30');
+  });
+
+  it('uses the phone zone when the stop has none, and the app language for the month', () => {
+    expect(dayAndTime('2026-11-27T13:00:00Z', null)).toBe('27 Nov, 14:00');
+    setLocale('sr');
+    expect(dayAndTime('2026-11-27T13:00:00Z', 'Europe/Belgrade')).toMatch(/^27\. nov\w*,? 14:00$/);
   });
 });
 

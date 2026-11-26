@@ -87,9 +87,9 @@ describe('root layout', () => {
     const app = await renderApp();
 
     await waitFor(() => expect(app.getPathname()).toBe('/trip'), SLOW);
-    expect(await screen.findByText('Beograd → München', {}, SLOW)).toBeOnTheScreen();
+    expect((await screen.findAllByText('Beograd → München', {}, SLOW)).length).toBeGreaterThan(0);
     expect(screen.getByText('Sledeći status')).toBeOnTheScreen();
-    expect(screen.getAllByText('Ovaj ekran stiže uskoro.')).toHaveLength(3);
+    expect(screen.getAllByText('Ovaj ekran stiže uskoro.')).toHaveLength(2);
   });
 
   it('sends a logged-out driver to login, in the phone’s language, and to the tabs after logging in', async () => {
