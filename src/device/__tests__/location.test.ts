@@ -1,0 +1,86 @@
+import * as Location from 'expo-location';
+
+import { getLastKnownCoords, getQuickPosition, resetLocationPermissionMemory } from '../location';
+
+const granted = { status: 'granted', granted: true, canAskAgain: true, expires: 'never' } as never;
+const undetermined = { status: 'undetermined', granted: false, canAskAgain: true, expires: 'never' } as never;
+const denied = { status: 'denied', granted: false, canAskAgain: false, expires: 'never' } as never;
+const fix = (lat: number, lng: number) => ({ coords: { latitude: lat, longitude: lng, accuracy: 10 }, timestamp: 0 }) as never;
+
+beforeEach(() => {
+  resetLocationPermissionMemory();
+  jest.mocked(Location.getForegroundPermissionsAsync).mockResolvedValue(granted);
+  jest.mocked(Location.requestForegroundPermissionsAsync).mockResolvedValue(granted);
+});
+
+describe('getQuickPosition', () => {
+  it('returns the last known fix without a fresh reading', async () => {
+    jest.mocked(Location.getLastKnownPositionAsync).mockResolvedValueOnce(fix(45.2671, 19.8335));
+
+    expect(await getQuickPosition()).toEqual({ lat: 45.2671, lng: 19.8335 });
+    expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled();
+  });
+
+  it('takes one balanced reading when there is no last known fix', async () => {
+    jest.mocked(Location.getLastKnownPositionAsync).mockResolvedValueOnce(null);
+    jest.mocked(Location.getCurrentPositionAsync).mockResolvedValueOnce(fix(46.1, 19.6676));
+
+    expect(await getQuickPosition()).toEqual({ lat: 46.1, lng: 19.6676 });
+    expect(Location.getCurrentPositionAsync).toHaveBeenCalledWith({ accuracy: Location.Accuracy.Balanced });
+  });
+
+  it('gives up after 10 seconds without a reading', async () => {
+    jest.useFakeTimers();
+    jest.mocked(Location.getLastKnownPositionAsync).mockResolvedValueOnce(null);
+    jest.mocked(Location.getCurrentPositionAsync).mockReturnValueOnce(new Promise(() => undefined));
+
+    const position = getQuickPosition();
+    await jest.advanceTimersByTimeAsync(10_000);
+
+    expect(await position).toBeNull();
+    jest.useRealTimers();
+  });
+
+  it('asks the permission once and returns null when it is refused, and does not ask again', async () => {
+    jest.mocked(Location.getForegroundPermissionsAsync).mockResolvedValue(undetermined);
+    jest.mocked(Location.requestForegroundPermissionsAsync).mockResolvedValue(denied);
+
+    expect(await getQuickPosition()).toBeNull();
+    expect(await getQuickPosition()).toBeNull();
+
+    expect(Location.requestForegroundPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(Location.getLastKnownPositionAsync).not.toHaveBeenCalled();
+  });
+
+  it('does not ask when the system will not show the prompt again', async () => {
+    jest.mocked(Location.getForegroundPermissionsAsync).mockResolvedValue(denied);
+
+    expect(await getQuickPosition()).toBeNull();
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+  });
+
+  it('never throws: a failing reading is null', async () => {
+    jest.mocked(Location.getLastKnownPositionAsync).mockRejectedValueOnce(new Error('location services off'));
+
+    expect(await getQuickPosition()).toBeNull();
+  });
+});
+
+describe('getLastKnownCoords', () => {
+  it('returns the last fix when permission is already granted', async () => {
+    expect(await getLastKnownCoords()).toEqual({ lat: 44.8125, lng: 20.4012 });
+  });
+
+  it('never prompts: denied or undetermined permission is null', async () => {
+    jest.mocked(Location.getForegroundPermissionsAsync).mockResolvedValue(undetermined);
+
+    expect(await getLastKnownCoords()).toBeNull();
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+  });
+
+  it('is null when the read fails', async () => {
+    jest.mocked(Location.getLastKnownPositionAsync).mockRejectedValueOnce(new Error('off'));
+
+    expect(await getLastKnownCoords()).toBeNull();
+  });
+});

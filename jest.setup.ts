@@ -53,6 +53,18 @@ jest.mock('expo-image-picker', () => ({
   launchImageLibraryAsync: jest.fn(() => Promise.resolve({ canceled: true, assets: null })),
 }));
 
+/** Pretends to shrink: saves a `…-small.jpg` next to the source; `manipulate` and `resize` can be spied on. */
+jest.mock('expo-image-manipulator', () => {
+  const manipulate = jest.fn((uri: string) => {
+    const context: { resize: jest.Mock; renderAsync: jest.Mock } = {
+      resize: jest.fn(() => context),
+      renderAsync: jest.fn(() => Promise.resolve({ saveAsync: jest.fn(() => Promise.resolve({ uri: uri.replace(/\.[^./]+$/, '-small.jpg'), width: 1600, height: 1200 })) })),
+    };
+    return context;
+  });
+  return { ImageManipulator: { manipulate }, SaveFormat: { JPEG: 'jpeg', PNG: 'png' } };
+});
+
 jest.mock('expo-document-picker', () => ({
   ...jest.requireActual('expo-document-picker'),
   getDocumentAsync: jest.fn(() => Promise.resolve({ canceled: true, assets: null })),

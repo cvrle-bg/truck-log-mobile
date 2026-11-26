@@ -1,0 +1,90 @@
+import { useRouter } from 'expo-router';
+import { useState } from 'react';
+import { Alert, StyleSheet, Text } from 'react-native';
+
+import { errorText } from '@/api/errors';
+import { queryKeys, useApiMutation, useCabin } from '@/api/queries';
+import type { LocalFile, Trip } from '@/api/types';
+import { haptic } from '@/device/haptics';
+import { openLink } from '@/device/links';
+import { pickCmr } from '@/features/trip/CmrPicker';
+import { useT } from '@/i18n/useT';
+import { BigButton } from '@/ui/BigButton';
+import { ListRow } from '@/ui/ListRow';
+import { ListSection } from '@/ui/ListSection';
+import { Screen } from '@/ui/Screen';
+import { useColors } from '@/ui/theme';
+import { toast } from '@/ui/toast';
+
+/** Completing the active trip: attach the signed CMR (required or optional, as the server says), then confirm. */
+export default function CompleteTripScreen() {
+  const t = useT();
+  const colors = useColors();
+  const { data: cabin } = useCabin();
+  const trip = cabin?.active ?? null;
+
+  if (!trip) {
+    return (
+      <Screen title={t('Complete trip')}>
+        <Text style={[styles.empty, { color: colors.secondaryText }]}>{t('No trips to drive.')}</Text>
+      </Screen>
+    );
+  }
+  return <CompleteForm trip={trip} />;
+}
+
+function CompleteForm({ trip }: { trip: Trip }) {
+  const t = useT();
+  const router = useRouter();
+  const [cmr, setCmr] = useState<LocalFile | null>(null);
+  const missingCmr = trip.cmr_required_to_complete && cmr === null;
+
+  /** Success handler of „Complete trip”. */
+  function onTripCompleted(): void {
+    if (router.canGoBack()) {
+      router.back();
+    }
+  }
+
+  const complete = useApiMutation((file: LocalFile | null, api) => api.completeTrip(trip.ulid, file), {
+    invalidate: [queryKeys.cabin, queryKeys.planned, queryKeys.trip(trip.ulid)],
+    success: 'Trip completed.',
+    onSuccess: onTripCompleted,
+  });
+
+  async function chooseCmr(): Promise<void> {
+    try {
+      const file = await pickCmr();
+      if (file) {
+        setCmr(file);
+      }
+    } catch (e) {
+      toast(errorText(e, t), 'error');
+    }
+  }
+
+  function confirm(): void {
+    haptic('select');
+    Alert.alert(t('Complete trip'), t('Mark :reference (:route) as completed?', { reference: trip.reference, route: trip.name }), [
+      { text: t('Cancel'), style: 'cancel' },
+      { text: t('Complete'), onPress: () => complete.mutate(cmr) },
+    ]);
+  }
+
+  return (
+    <Screen title={t('Complete trip')}>
+      <ListSection
+        header={t('CMR')}
+        footer={t(trip.cmr_required_to_complete ? 'Attach the signed CMR to complete the trip. JPG, JPEG or PDF, up to 10 MB.' : 'Optional — you can upload it after completing. JPG, JPEG or PDF, up to 10 MB.')}
+      >
+        {trip.cmr ? <ListRow testID="cmr-uploaded" icon="doc" title={t('CMR uploaded.')} subtitle={trip.cmr.file_name} onPress={() => void openLink(trip.cmr?.url ?? '').catch(() => toast(t('Something went wrong. Try again.'), 'error'))} /> : null}
+        <ListRow testID="pick-cmr" icon="camera" title={t('CMR')} value={cmr?.name ?? t('Not attached')} onPress={() => void chooseCmr()} />
+      </ListSection>
+      <BigButton testID="confirm-complete" tone="success" icon="check" label={t('Complete')} disabled={missingCmr} loading={complete.isPending} onPress={confirm} />
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  empty: { marginHorizontal: 16, fontSize: 17 },
+});

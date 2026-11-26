@@ -9,7 +9,13 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": "./assets/expo.icon",
-      "supportsTablet": false
+      "supportsTablet": false,
+      "infoPlist": {
+        "LSApplicationQueriesSchemes": [
+          "comgooglemaps",
+          "waze"
+        ]
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -36,7 +42,20 @@
       ],
       "expo-secure-store",
       "expo-localization",
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Truck Log reads your position once when you mark a status, so your carrier sees where you are."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Truck Log uses the camera to photograph the signed CMR.",
+          "photosPermission": "Truck Log reads a photo of the signed CMR from your library."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

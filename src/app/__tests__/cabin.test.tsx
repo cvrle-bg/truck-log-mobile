@@ -1,0 +1,295 @@
+import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import * as Location from 'expo-location';
+import { ActionSheetIOS, Linking } from 'react-native';
+
+import { ApiError } from '@/api/errors';
+import { headerTitles } from '@/test/renderWithProviders';
+import { renderTripRoutes } from '@/test/renderTripRoutes';
+import { resetLocationPermissionMemory } from '@/device/location';
+import { setLocale } from '@/i18n/t';
+
+const denied = { status: 'denied', granted: false, canAskAgain: false, expires: 'never' };
+const granted = { status: 'granted', granted: true, canAskAgain: true, expires: 'never' };
+
+beforeEach(() => {
+  resetLocationPermissionMemory();
+  jest.mocked(Location.getForegroundPermissionsAsync).mockResolvedValue(granted as never);
+});
+
+async function renderCabin(scenario: Parameters<typeof renderTripRoutes>[0] = 'on_the_road') {
+  const view = await renderTripRoutes(scenario);
+  await waitFor(() => expect(screen.queryByTestId('cabin-loading')).toBeNull());
+  return view;
+}
+
+describe('cabin: on the road', () => {
+  it('shows the trip, plates, ticked statuses with time and place, the next one as a button and the rest dimmed', async () => {
+    await renderCabin();
+
+    expect(headerTitles()).toContain('Trip');
+    expect(screen.getByText('Beograd → München')).toBeOnTheScreen();
+    expect(screen.getByText('TR-2026-0142')).toBeOnTheScreen();
+    expect(screen.getByText('Vehicle: BG 1234-AB · Trailer: BG 567-PR')).toBeOnTheScreen();
+    expect(screen.getAllByTestId(/^status-reached-/)).toHaveLength(3);
+    expect(screen.getByText('Utovar')).toBeOnTheScreen();
+    expect(screen.getByText(/ · Beograd$/)).toBeOnTheScreen();
+    expect(screen.getByText('Next status')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Prošao granicu' })).toBeOnTheScreen();
+    expect(screen.getAllByTestId(/^status-later-/)).toHaveLength(2);
+  });
+
+  it('shows the hint to attach the CMR when completing, and the Planned row with the awaiting count', async () => {
+    await renderCabin();
+
+    expect(screen.getByText('You attach the signed CMR when completing.')).toBeOnTheScreen();
+    expect(screen.getByText('Waiting for an answer: 1')).toBeOnTheScreen();
+  });
+
+  it('opens the planned list from the Planned row', async () => {
+    const { getPathname } = await renderCabin();
+
+    await fireEvent.press(screen.getByTestId('planned-link'));
+
+    await waitFor(() => expect(getPathname()).toBe('/planned'));
+  });
+
+  it('opens the trip details screen', async () => {
+    const { getPathname } = await renderCabin();
+
+    await fireEvent.press(screen.getByTestId('trip-details'));
+    await waitFor(() => expect(getPathname()).toBe('/trip/details'));
+  });
+
+  it('goes to the complete screen from Complete trip', async () => {
+    const { getPathname } = await renderCabin();
+
+    await fireEvent.press(screen.getByTestId('complete-trip'));
+
+    await waitFor(() => expect(getPathname()).toBe('/trip/complete'));
+  });
+
+  it('shows the CMR-uploaded row when the trip already has one, and opens it', async () => {
+    const { api, queryClient } = await renderCabin();
+    const cabin = await api.cabin();
+    queryClient.setQueryData(['cabin'], {
+      ...cabin,
+      active: { ...cabin.active!, cmr: { ulid: 'D1', type: 'cmr', file_name: 'cmr-0142.pdf', url: 'https://example.com/cmr-0142.pdf', mime: 'application/pdf', uploaded_at: '2026-11-26T08:00:00Z' } },
+    });
+
+    await fireEvent.press(await screen.findByTestId('cmr-uploaded'));
+    expect(screen.getByText('CMR uploaded.')).toBeOnTheScreen();
+    expect(Linking.openURL).toHaveBeenCalledWith('https://example.com/cmr-0142.pdf');
+  });
+});
+
+describe('cabin: next status', () => {
+  it('a double tap while the call is running advances exactly once, with the next status ulid the server gave', async () => {
+    const { api } = await renderCabin();
+    const cabin = await api.cabin();
+    const next = cabin.active!.next_status_ulid!;
+    const advance = jest.spyOn(api, 'advanceStatus').mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return cabin.active!.statuses.find((status) => status.ulid === next)!;
+    });
+    const button = screen.getByRole('button', { name: 'Prošao granicu' });
+
+    await fireEvent.press(button);
+    await fireEvent.press(button);
+
+    await waitFor(() => expect(screen.getByText('Status updated to Prošao granicu')).toBeOnTheScreen());
+    expect(advance).toHaveBeenCalledTimes(1);
+    expect(advance).toHaveBeenCalledWith(cabin.active!.ulid, next);
+  });
+
+  it('marks the status at once and then sends the one position reading', async () => {
+    const { api } = await renderCabin();
+    const send = jest.spyOn(api, 'sendStatusLocation');
+    const next = (await api.cabin()).active!.next_status_ulid!;
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Prošao granicu' }));
+
+    await waitFor(() => expect(send).toHaveBeenCalledWith(expect.any(String), next, { lat: 44.8125, lng: 20.4012 }));
+    expect(screen.getByText('Status updated to Prošao granicu')).toBeOnTheScreen();
+  });
+
+  it('still advances when location permission is denied, and sends no position', async () => {
+    jest.mocked(Location.getForegroundPermissionsAsync).mockResolvedValue(denied as never);
+    const { api } = await renderCabin();
+    const advance = jest.spyOn(api, 'advanceStatus');
+    const send = jest.spyOn(api, 'sendStatusLocation');
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Prošao granicu' }));
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Istovar' })).toBeOnTheScreen());
+    expect(advance).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+  });
+
+  it('swallows a failing position upload: the status stays marked and no error is shown', async () => {
+    const { api } = await renderCabin();
+    const send = jest.spyOn(api, 'sendStatusLocation').mockRejectedValue(new ApiError('network'));
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Prošao granicu' }));
+
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Istovar' })).toBeOnTheScreen());
+    expect(screen.queryByText('No connection. Try again.')).toBeNull();
+  });
+
+  it('shows "This status is already marked." and refreshes the cabin when the server says it was reached', async () => {
+    const { api } = await renderCabin();
+    // Another device marks the status first; this screen is stale.
+    const stale = (await api.cabin()).active!;
+    await api.advanceStatus(stale.ulid, stale.next_status_ulid!);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Prošao granicu' }));
+
+    expect(await screen.findByText('This status is already marked.')).toBeOnTheScreen();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Istovar' })).toBeOnTheScreen());
+  });
+});
+
+describe('cabin: EU crossing', () => {
+  it('offers "Entered the EU" outside the EU and records an entry', async () => {
+    const { api } = await renderCabin();
+    const record = jest.spyOn(api, 'recordBorderCrossing');
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Entered the EU' }));
+
+    await waitFor(() => expect(record).toHaveBeenCalledWith('enter'));
+    expect(await screen.findByRole('button', { name: 'Exited the EU' })).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Entered the EU' })).toBeNull();
+  });
+
+  it('offers "Exited the EU" inside the EU and records an exit', async () => {
+    const { api } = await renderCabin('schengen_tight');
+    const record = jest.spyOn(api, 'recordBorderCrossing');
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Exited the EU' }));
+
+    await waitFor(() => expect(record).toHaveBeenCalledWith('exit'));
+    expect(await screen.findByRole('button', { name: 'Entered the EU' })).toBeOnTheScreen();
+  });
+
+  it('shows no EU button when the server allows neither', async () => {
+    const { api, queryClient } = await renderCabin();
+    queryClient.setQueryData(['cabin'], { ...(await api.cabin()), in_eu: false, can_enter_eu: false });
+
+    await waitFor(() => expect(screen.queryByTestId('eu-crossing')).toBeNull());
+  });
+});
+
+describe('cabin: navigation and call', () => {
+  it('lists every stop with its address, and the air distance from the last known position', async () => {
+    await renderCabin();
+
+    expect(await screen.findByText('Beograd — Auto Delovi Srbija d.o.o.')).toBeOnTheScreen();
+    expect(screen.getByText('Dropoff · Lilienthalallee 40')).toBeOnTheScreen();
+    expect(await screen.findByText('~0 km')).toBeOnTheScreen();
+    expect(screen.getByText(/^~7\d\d km$/)).toBeOnTheScreen();
+  });
+
+  it('opens navigation for the pressed stop (iOS: the Apple Maps / Google Maps / Waze sheet)', async () => {
+    const sheet = jest.spyOn(ActionSheetIOS, 'showActionSheetWithOptions').mockImplementation((_options, callback) => callback(0));
+    const { api } = await renderCabin();
+    const dropoff = (await api.cabin()).active!.stops[1];
+
+    await fireEvent.press(screen.getByTestId(`navigate-${dropoff.ulid}`));
+
+    await waitFor(() => expect(Linking.openURL).toHaveBeenCalledWith('https://maps.apple.com/?daddr=48.19,11.59&dirflg=d'));
+    expect(sheet).toHaveBeenCalledTimes(1);
+  });
+
+  it('turns a failing maps app into an error toast', async () => {
+    jest.spyOn(ActionSheetIOS, 'showActionSheetWithOptions').mockImplementation((_options, callback) => callback(0));
+    jest.mocked(Linking.openURL).mockRejectedValueOnce(new Error('no app'));
+    const { api } = await renderCabin();
+    const pickup = (await api.cabin()).active!.stops[0];
+
+    await fireEvent.press(screen.getByTestId(`navigate-${pickup.ulid}`));
+
+    expect(await screen.findByText('Something went wrong. Try again.')).toBeOnTheScreen();
+  });
+
+  it('calls the dispatcher through tel:', async () => {
+    await renderCabin();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Call dispatcher' }));
+
+    expect(Linking.openURL).toHaveBeenCalledWith('tel:+381111234567');
+  });
+
+  it('turns a failing dialer into an error toast', async () => {
+    jest.mocked(Linking.openURL).mockRejectedValueOnce(new Error('no dialer'));
+    await renderCabin();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Call dispatcher' }));
+
+    expect(await screen.findByText('Something went wrong. Try again.')).toBeOnTheScreen();
+  });
+});
+
+describe('cabin: other scenarios', () => {
+  it('no_trip: says there is no trip, links to Planned with the awaiting count, offers the call', async () => {
+    const { getPathname } = await renderCabin('no_trip');
+
+    expect(screen.getByText('No trips to drive.')).toBeOnTheScreen();
+    expect(screen.getByText('Waiting for an answer: 1')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Call dispatcher' })).toBeOnTheScreen();
+    expect(screen.queryByTestId('next-status')).toBeNull();
+    expect(screen.queryByTestId('complete-trip')).toBeNull();
+    expect(screen.queryByTestId('eu-crossing')).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('planned-link'));
+    await waitFor(() => expect(getPathname()).toBe('/planned'));
+  });
+
+  it('no_company: only the empty message — no Planned link, no call', async () => {
+    await renderCabin('no_company');
+
+    expect(await screen.findByText('No trips to drive.')).toBeOnTheScreen();
+    expect(screen.queryByTestId('planned-link')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Call dispatcher' })).toBeNull();
+  });
+
+  it('pause_running: the cabin looks the same and advancing a status still works', async () => {
+    const { api } = await renderCabin('pause_running');
+    const advance = jest.spyOn(api, 'advanceStatus');
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Prošao granicu' }));
+
+    await waitFor(() => expect(advance).toHaveBeenCalledTimes(1));
+  });
+
+  it('schengen_tight: five statuses are reached, the next is „Istovar”', async () => {
+    await renderCabin('schengen_tight');
+
+    expect(screen.getAllByTestId(/^status-reached-/)).toHaveLength(4);
+    expect(screen.getByRole('button', { name: 'Istovar' })).toBeOnTheScreen();
+  });
+
+  it('shows the translated error and a retry when the cabin cannot load', async () => {
+    const { api, queryClient } = await renderTripRoutes('on_the_road', '/trip');
+    jest.spyOn(api, 'cabin').mockRejectedValue(new ApiError('network'));
+    queryClient.clear();
+    await queryClient.invalidateQueries({ queryKey: ['cabin'] });
+
+    expect(await screen.findByText('No connection. Try again.')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeOnTheScreen();
+  });
+
+  it('is in Serbian when the locale is sr', async () => {
+    setLocale('sr');
+    await renderCabin();
+
+    expect(screen.getByText('Vozilo: BG 1234-AB · Prikolica: BG 567-PR')).toBeOnTheScreen();
+    expect(screen.getByText('Sledeći status')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Završi turu' })).toBeOnTheScreen();
+    expect(screen.getByText('Potpisani CMR prilažeš pri završetku.')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Pozovi dispečera' })).toBeOnTheScreen();
+    expect(screen.getByText('NAVIGACIJA')).toBeOnTheScreen();
+    expect(screen.getByText('Detalji ture')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Ušao u EU' })).toBeOnTheScreen();
+  });
+});
