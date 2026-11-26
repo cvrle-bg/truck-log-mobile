@@ -1,0 +1,60 @@
+import { activeTrip, buildBase, buildNotifications, minutesAgo, noviSadBec, OTHER_COMPANIES, requests, suboticaBudimpesta, uid, type ScenarioData } from './base';
+import type { AppNotification, EuCrossing } from '../../types';
+
+export type { ScenarioData } from './base';
+
+export type ScenarioId = 'on_the_road' | 'no_trip' | 'pause_running' | 'schengen_tight' | 'no_company';
+
+export const SCENARIO_IDS: ScenarioId[] = ['on_the_road', 'no_trip', 'pause_running', 'schengen_tight', 'no_company'];
+
+function noTrip(now: Date): ScenarioData {
+  const data = buildBase(now);
+  data.active = null;
+  data.planned = [noviSadBec(now), suboticaBudimpesta(now, null)];
+  data.notifications = buildNotifications(now, data.planned[0], activeTrip(now, [], []));
+  return data;
+}
+
+function pauseRunning(now: Date): ScenarioData {
+  const data = buildBase(now);
+  data.active!.open_pause = { ulid: uid('PAUS', 1), kind_code: 'break', started_at: minutesAgo(now, 38), ended_at: null, limit_minutes: 45 };
+  return data;
+}
+
+function schengenTight(now: Date): ScenarioData {
+  const data = buildBase(now);
+  const trip = activeTrip(now, [600, 480, 25, 5], ['Beograd', 'Srbija', 'Srbija', null]);
+  data.active = trip;
+  data.places = { [trip.statuses[4].ulid]: 'München', [trip.statuses[5].ulid]: 'München' };
+  const entry: EuCrossing = { ulid: uid('EUCR', 7), direction: 'enter', occurred_at: minutesAgo(now, 5), occurred_timezone: 'Europe/Belgrade', can_undo: true };
+  data.schengen = {
+    ...data.schengen, days_used: 87, days_remaining: 3, level: 'tight', in_eu: true,
+    crossings: [...data.schengen.crossings, entry], add_options: ['stay', 'exit'],
+  };
+  data.cabin = { ...data.cabin, in_eu: true, can_enter_eu: false };
+  return data;
+}
+
+function noCompany(now: Date): ScenarioData {
+  const data = buildBase(now);
+  data.company = null;
+  data.vehicles = { truck: null, trailer: null };
+  data.active = null;
+  data.planned = [];
+  data.cabin = { dispatcher_phone: null, in_eu: false, can_enter_eu: true };
+  data.requests = requests(now, OTHER_COMPANIES);
+  data.notifications = data.requests.map((request, i): AppNotification => ({
+    ulid: uid('NTFC', i + 1), kind: 'driver_requested', title: 'Zahtev prevoznika',
+    body: `${request.company.name} želi da vas doda kao vozača.`, target: { screen: 'requests' },
+    created_at: minutesAgo(now, 30 + i * 600), read_at: null,
+  }));
+  return data;
+}
+
+export const SCENARIOS: Record<ScenarioId, { label: string; build(now: Date): ScenarioData }> = {
+  on_the_road: { label: 'On the road', build: buildBase },
+  no_trip: { label: 'No trip', build: noTrip },
+  pause_running: { label: 'Pause running', build: pauseRunning },
+  schengen_tight: { label: 'Schengen tight', build: schengenTight },
+  no_company: { label: 'No company', build: noCompany },
+};

@@ -1,0 +1,38 @@
+import type {
+  AppNotification, Cabin, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
+  MyVehicles, NewCrossing, NotificationPrefs, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, Ulid,
+} from './types';
+
+export interface Api {
+  login(email: string, password: string): Promise<Driver>;
+  logout(): Promise<void>;
+  me(): Promise<Driver | null>;
+  updateMe(input: { name: string; locale: 'sr' | 'en' | null }): Promise<Driver>;
+  cabin(): Promise<Cabin>;
+  plannedTrips(): Promise<Trip[]>;
+  trip(ulid: Ulid): Promise<Trip>;
+  acceptTrip(ulid: Ulid): Promise<void>;
+  rejectTrip(ulid: Ulid, reason: string): Promise<void>;
+  startTrip(ulid: Ulid): Promise<void>;
+  advanceStatus(tripUlid: Ulid, expectedStatusUlid: Ulid): Promise<TripStatus>;
+  sendStatusLocation(tripUlid: Ulid, statusUlid: Ulid, coords: Coords): Promise<void>;
+  completeTrip(ulid: Ulid, cmr: LocalFile | null): Promise<void>;
+  pauseKinds(): Promise<PauseKind[]>;
+  startPause(tripUlid: Ulid, kind: PauseKindCode): Promise<TripPause>;
+  endPause(tripUlid: Ulid): Promise<void>;
+  schengen(): Promise<Schengen>;
+  recordBorderCrossing(direction: CrossingDirection): Promise<void>;
+  addCrossing(input: NewCrossing): Promise<void>;
+  crossingRemovalPlan(ulid: Ulid): Promise<EuCrossing[]>;
+  undoCrossing(ulid: Ulid): Promise<void>;
+  company(): Promise<Company | null>;
+  myVehicles(): Promise<MyVehicles>;
+  companyRequests(): Promise<CompanyRequest[]>;
+  acceptRequest(ulid: Ulid): Promise<void>;
+  declineRequest(ulid: Ulid): Promise<void>;
+  leaveCompany(): Promise<void>;
+  notifications(): Promise<AppNotification[]>;
+  markNotificationRead(ulid: Ulid): Promise<void>;
+  notificationPrefs(): Promise<NotificationPrefs>;
+  setNotificationPrefs(p: NotificationPrefs): Promise<void>;
+}
