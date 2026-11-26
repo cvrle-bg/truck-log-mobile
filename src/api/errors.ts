@@ -1,0 +1,54 @@
+import type { T } from '@/i18n/t';
+
+export type ErrorCode =
+  | 'trip.not_planned' | 'trip.already_active' | 'trip.truck_busy' | 'trip.not_behind_truck'
+  | 'trip.not_active' | 'trip.all_statuses_done' | 'trip.status_already_reached' | 'trip.cmr_required'
+  | 'validation.reason_length' | 'pause.not_allowed' | 'pause.none_running'
+  | 'crossing.in_future' | 'crossing.before_also_exit' | 'crossing.before_also_entry' | 'crossing.after_also_exit' | 'crossing.after_also_entry'
+  | 'crossing.exit_before_entry' | 'crossing.stay_overlaps' | 'crossing.undo_expired'
+  | 'request.unavailable' | 'request.leave_company_first'
+  | 'auth.invalid' | 'network' | 'unknown';
+
+export class ApiError extends Error {
+  constructor(
+    public readonly code: ErrorCode,
+    public readonly params: Record<string, string> = {},
+  ) {
+    super(code);
+    this.name = 'ApiError';
+  }
+}
+
+export const ERROR_KEYS: Record<ErrorCode, string> = {
+  'trip.not_planned': 'Trip is not planned anymore.',
+  'trip.already_active': 'You already have an active trip.',
+  'trip.truck_busy': 'This truck is on another trip right now.',
+  'trip.not_behind_truck': 'This trip is on truck :plate, which you are not driving right now. Ask your carrier.',
+  'trip.not_active': 'Trip is not active.',
+  'trip.all_statuses_done': 'All statuses are already done.',
+  'trip.status_already_reached': 'This status is already marked.',
+  'trip.cmr_required': 'Attach the signed CMR.',
+  'validation.reason_length': 'The reason must be between 3 and 500 characters.',
+  'pause.not_allowed': 'A pause is already running, or the trip is not on the road.',
+  'pause.none_running': 'No pause is running.',
+  'crossing.in_future': 'The time cannot be in the future.',
+  'crossing.before_also_exit': 'The crossing before this one is also an exit.',
+  'crossing.before_also_entry': 'The crossing before this one is also an entry.',
+  'crossing.after_also_exit': 'The crossing after this one is also an exit.',
+  'crossing.after_also_entry': 'The crossing after this one is also an entry.',
+  'crossing.exit_before_entry': 'The exit has to come after the entry.',
+  'crossing.stay_overlaps': 'The stay has to fall between an exit and the next entry, with no other crossing inside it.',
+  'crossing.undo_expired': 'This crossing can no longer be undone. Ask your carrier to correct it.',
+  'request.unavailable': 'This request is no longer available.',
+  'request.leave_company_first': 'Leave your current company before accepting.',
+  'auth.invalid': 'These credentials do not match our records.',
+  network: 'No connection. Try again.',
+  unknown: 'Something went wrong. Try again.',
+};
+
+export function errorText(e: unknown, t: T): string {
+  if (e instanceof ApiError) {
+    return t(ERROR_KEYS[e.code], e.params);
+  }
+  return t(ERROR_KEYS.unknown);
+}

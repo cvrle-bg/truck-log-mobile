@@ -1,0 +1,36 @@
+import type { ErrorCode } from './errors';
+
+export type Ulid = string;
+export type Iso = string; // ISO-8601 UTC
+export type Coords = { lat: number; lng: number };
+export type StatusKindCode = 'awaiting_loading' | 'loading' | 'loaded' | 'in_transit' | 'at_border' | 'awaiting_unloading' | 'unloading' | 'unloaded';
+export interface TripStatus { ulid: Ulid; name: string; position: number; kind_code: StatusKindCode | null; reached_at: Iso | null; reached_timezone: string | null; place_name: string | null }
+export interface TripStop { ulid: Ulid; type: 'pickup' | 'waypoint' | 'dropoff'; sequence: number; company: string; country: string; city: string; address: string; appointment_at: Iso | null; timezone: string | null; coords: Coords | null }
+export interface Vehicle { ulid: Ulid; name: string; registration_plate: string }
+export interface DocumentFile { ulid: Ulid; type: 'cmr'; file_name: string; url: string; mime: string; uploaded_at: Iso }
+export type PauseKindCode = 'break' | 'daily_rest' | 'weekly_rest' | 'fuel_food' | 'breakdown';
+export interface PauseKind { code: PauseKindCode; name: string; limit_minutes: number | null }
+export interface TripPause { ulid: Ulid; kind_code: PauseKindCode; started_at: Iso; ended_at: Iso | null; limit_minutes: number | null }
+export interface Cargo { goods_description: string | null; package_count: number | null; package_type: string | null; gross_weight_kg: number | null; volume_m3: number | null; export_customs: string | null; import_customs: string | null; border_crossing: string | null; instructions: string | null }
+export interface ApiErrorBody { code: ErrorCode; params: Record<string, string> }
+export interface Trip {
+  ulid: Ulid; name: string; reference: string; vehicle: Vehicle; trailer: Vehicle | null;
+  is_active: boolean; completed_at: Iso | null; accepted_at: Iso | null;
+  statuses: TripStatus[]; stops: TripStop[]; cargo: Cargo; cmr: DocumentFile | null; open_pause: TripPause | null;
+  next_status_ulid: Ulid | null; current_status_ulid: Ulid | null; // computed by the server
+  cmr_required_to_complete: boolean; start_block: ApiErrorBody | null; // computed by the server
+}
+export interface Cabin { active: Trip | null; planned_total: number; awaiting_answer: number; dispatcher_phone: string | null; in_eu: boolean; can_enter_eu: boolean }
+export type CrossingDirection = 'enter' | 'exit';
+export interface EuCrossing { ulid: Ulid; direction: CrossingDirection; occurred_at: Iso; occurred_timezone: string | null; can_undo: boolean }
+export type SchengenLevel = 'clear' | 'watch' | 'tight' | 'over';
+export interface Schengen { days_used: number; days_remaining: number; limit_days: number; level: SchengenLevel; in_eu: boolean; window_start: string; window_end: string; crossings: EuCrossing[]; add_options: Array<'stay' | CrossingDirection> }
+export type NewCrossing = { kind: 'stay'; entered_at: Iso; exited_at: Iso } | { kind: 'single'; direction: CrossingDirection; at: Iso };
+export interface Company { ulid: Ulid; name: string; phone: string; address: string; city: string; country: string }
+export interface MyVehicles { truck: Vehicle | null; trailer: Vehicle | null }
+export interface Driver { ulid: Ulid; name: string; email: string; locale: 'sr' | 'en' | null }
+export interface CompanyRequest { ulid: Ulid; company: Company; requested_at: Iso }
+export type NotificationKind = 'trip_assigned' | 'trip_cancelled' | 'vehicle_assigned' | 'status_check' | 'driver_requested' | 'bond_ended';
+export interface AppNotification { ulid: Ulid; kind: NotificationKind; title: string; body: string; target: { screen: 'trip' | 'planned' | 'requests' | 'vehicles'; trip_ulid?: Ulid } | null; created_at: Iso; read_at: Iso | null }
+export interface NotificationPrefs { trips: boolean; status_checks: boolean; company: boolean }
+export interface LocalFile { uri: string; name: string; mime: string }
