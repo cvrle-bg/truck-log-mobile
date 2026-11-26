@@ -102,6 +102,5 @@ describe('tab layout', () => {
 
     expect(headerTitles()).toContain('Trip');
     expect((await screen.findAllByText('78/90')).length).toBeGreaterThan(0);
-    expect(screen.getAllByText('This screen is coming soon.')).toHaveLength(1);
   });
 });

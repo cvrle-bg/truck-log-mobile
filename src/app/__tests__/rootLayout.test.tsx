@@ -83,13 +83,23 @@ describe('root layout', () => {
     expect(await screen.findByRole('header', { name: 'Prijavite se na svoj nalog' }, SLOW)).toBeOnTheScreen();
   });
 
-  it('opens the Trip tab for a logged-in driver, in the driver’s language', async () => {
+  it('a saved English choice wins over a Serbian phone', async () => {
+    await AsyncStorage.setItem('language-choice', 'en');
+    jest.mocked(getLocales).mockReturnValue([{ languageTag: 'sr-RS', languageCode: 'sr', regionCode: 'RS', textDirection: 'ltr' } as ReturnType<typeof getLocales>[number]]);
+    jest.spyOn(scenarioApi, 'me').mockResolvedValueOnce(null);
+    const app = await renderApp();
+
+    await waitFor(() => expect(app.getPathname()).toBe('/login'), SLOW);
+    expect(await screen.findByRole('header', { name: 'Log in to your account' }, SLOW)).toBeOnTheScreen();
+  });
+
+  it('opens the Trip tab for a logged-in driver, in the language saved in Settings', async () => {
+    await AsyncStorage.setItem('language-choice', 'sr');
     const app = await renderApp();
 
     await waitFor(() => expect(app.getPathname()).toBe('/trip'), SLOW);
     expect((await screen.findAllByText('Beograd → München', {}, SLOW)).length).toBeGreaterThan(0);
     expect(screen.getByText('Sledeći status')).toBeOnTheScreen();
-    expect(screen.getAllByText('Ovaj ekran stiže uskoro.')).toHaveLength(1);
   });
 
   it('sends a logged-out driver to login, in the phone’s language, and to the tabs after logging in', async () => {

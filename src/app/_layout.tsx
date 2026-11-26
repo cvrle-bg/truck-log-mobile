@@ -6,7 +6,7 @@ import { api, loadSavedScenario, mock } from '@/api';
 import { ApiProvider } from '@/api/ApiContext';
 import { useMe } from '@/api/queries';
 import { appQueryClient, useRefetchOnAppFocus } from '@/api/queryClient';
-import { deviceLocale } from '@/device/locale';
+import { loadLanguageChoice, resolveLocale } from '@/i18n/languagePreference';
 import { setLocale } from '@/i18n/t';
 import { useScheme } from '@/ui/theme';
 import { ToastHost } from '@/ui/toast';
@@ -35,13 +35,27 @@ function useMockScenarioReady(): boolean {
   return ready;
 }
 
-/** Logged in → the tabs (and the crossings modal); logged out → only the login screen. */
-function RootNavigator() {
-  const { data: me, isPending } = useMe();
-
+/** The language picked in Settings (or the phone's, for "System") is applied before anything renders. */
+function useLanguageReady(): boolean {
+  const [ready, setReady] = useState(false);
   useEffect(() => {
-    setLocale(me?.locale ?? deviceLocale());
-  }, [me]);
+    let cancelled = false;
+    loadLanguageChoice().then((choice) => {
+      if (!cancelled) {
+        setLocale(resolveLocale(choice));
+        setReady(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return ready;
+}
+
+/** Logged in → the tabs (and the crossings modal); logged out → only the login screen. */
+export function RootNavigator() {
+  const { data: me, isPending } = useMe();
 
   useEffect(() => {
     if (!isPending) {
@@ -70,7 +84,9 @@ function RootNavigator() {
 }
 
 export default function RootLayout() {
-  const ready = useMockScenarioReady();
+  const scenarioReady = useMockScenarioReady();
+  const languageReady = useLanguageReady();
+  const ready = scenarioReady && languageReady;
   const scheme = useScheme();
   useRefetchOnAppFocus();
 
