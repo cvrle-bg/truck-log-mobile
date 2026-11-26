@@ -56,16 +56,5 @@
     "test": "jest",
     "typecheck": "tsc --noEmit"
   },
-  "private": true,
-  "jest": {
-    "preset": "jest-expo",
-    "moduleNameMapper": {
-      "^@/(.*)$": "<rootDir>/src/$1"
-    },
-    "setupFilesAfterEnv": [
-      "<rootDir>/jest.setup.ts"
-    ],
-    "clearMocks": true,
-    "restoreMocks": true
-  }
+  "private": true
 }

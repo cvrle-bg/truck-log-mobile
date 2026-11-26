@@ -129,7 +129,7 @@ function PlannedTrip({ trip }: { trip: Trip }) {
             key={stop.ulid}
             testID={`stop-${stop.ulid}`}
             title={`${stop.city} — ${stop.company}`}
-            subtitle={`${t(STOP_TYPE_LABELS[stop.type])} · ${stop.address}${stop.appointment_at ? `\n${t('Appointment')}: ${dayAndTime(stop.appointment_at, stop.timezone)}` : ''}`}
+            subtitle={`${t(STOP_TYPE_LABELS[stop.type])} · ${stop.address}${stop.appointment_at ? `\n${t('Appointment')}: ${dayAndTime(stop.appointment_at, stop.timezone, t.locale)}` : ''}`}
           />
         ))}
       </ListSection>

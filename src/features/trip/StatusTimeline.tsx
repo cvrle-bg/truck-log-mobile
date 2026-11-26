@@ -1,7 +1,7 @@
 import { StyleSheet, Text, View } from 'react-native';
 
 import type { TripStatus, Ulid } from '@/api/types';
-import { clockTime } from '@/format/time';
+import { happenedAt } from '@/format/time';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
 import { ListRow } from '@/ui/ListRow';
@@ -35,7 +35,7 @@ export function StatusTimeline({ statuses, nextStatusUlid, onAdvance, advancing 
               testID={`status-reached-${status.ulid}`}
               icon="check"
               title={t(status.name)}
-              subtitle={[clockTime(status.reached_at ?? '', status.reached_timezone), status.place_name].filter(Boolean).join(' · ')}
+              subtitle={[happenedAt(status.reached_at ?? '', status.reached_timezone, t.locale), status.place_name].filter(Boolean).join(' · ')}
             />
           ))}
         </ListSection>

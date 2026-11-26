@@ -59,7 +59,7 @@ export default function NotificationsScreen() {
               <View style={styles.texts}>
                 <Text style={[styles.title, { color: colors.text, fontWeight: unread ? '700' : '400' }]}>{item.title}</Text>
                 <Text style={[styles.body, { color: colors.secondaryText }]}>{item.body}</Text>
-                <Text style={[styles.time, { color: colors.secondaryText }]}>{dayAndTime(item.created_at, null)}</Text>
+                <Text style={[styles.time, { color: colors.secondaryText }]}>{dayAndTime(item.created_at, null, t.locale)}</Text>
               </View>
             </Pressable>
           );

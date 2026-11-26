@@ -78,7 +78,7 @@ export default function RequestsScreen() {
         requests.map((request) => (
           <View key={request.ulid} testID={`request-${request.ulid}`} style={styles.request}>
             <ListSection>
-              <ListRow title={request.company.name} subtitle={`${request.company.city}, ${request.company.country}`} value={dayAndTime(request.requested_at, null)} />
+              <ListRow title={request.company.name} subtitle={`${request.company.city}, ${request.company.country}`} value={dayAndTime(request.requested_at, null, t.locale)} />
             </ListSection>
             <BigButton testID={`accept-${request.ulid}`} label={t('Accept')} disabled={busy} onPress={() => askAccept(request)} />
             <BigButton testID={`decline-${request.ulid}`} label={t('Decline')} tone="danger" disabled={busy} onPress={() => askDecline(request)} />

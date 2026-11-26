@@ -101,7 +101,7 @@ function PickKind({ trip }: { trip: Trip }) {
           key={kind.code}
           testID={`pause-kind-${kind.code}`}
           icon="pause"
-          title={kind.limit_minutes === null ? kind.name : `${kind.name} (${durationLabel(kind.limit_minutes)})`}
+          title={kind.limit_minutes === null ? kind.name : `${kind.name} (${durationLabel(kind.limit_minutes, t)})`}
           disabled={start.isPending}
           onPress={() => pressKind(kind)}
         />
@@ -142,7 +142,7 @@ function RunningPause({ trip, pause }: { trip: Trip; pause: TripPause }) {
   return (
     <>
       <ListSection>
-        <ListRow testID="pause-running" icon="pause" title={kindName} subtitle={`${t('since :time', { time: clockTime(pause.started_at, null) })} · ${durationLabel(elapsedMinutes)}`} />
+        <ListRow testID="pause-running" icon="pause" title={kindName} subtitle={`${t('since :time', { time: clockTime(pause.started_at, null) })} · ${durationLabel(elapsedMinutes, t)}`} />
       </ListSection>
       <BigButton testID="end-pause" tone="primary" icon="play" label={t('End pause')} loading={end.isPending} onPress={pressEnd} />
     </>

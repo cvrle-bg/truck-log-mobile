@@ -54,7 +54,7 @@ export function DateTimeField({ label, value, onChange, maximumDate, testID }: D
         style={[styles.row, { backgroundColor: colors.card, borderColor: colors.border }]}
       >
         <Text style={[styles.label, { color: colors.secondaryText }]}>{label}</Text>
-        <Text style={[styles.value, { color: colors.text }]}>{value ? dayAndTime(value.toISOString(), null) : t('Not set')}</Text>
+        <Text style={[styles.value, { color: colors.text }]}>{value ? dayAndTime(value.toISOString(), null, t.locale) : t('Not set')}</Text>
       </Pressable>
       {open && Platform.OS === 'ios' ? (
         <DateTimePicker

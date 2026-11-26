@@ -1,4 +1,5 @@
 import { airDistanceLabel, haversineKm } from '../distance';
+import { translatorFor } from '@/i18n/t';
 
 describe('haversineKm', () => {
   it('measures Beograd to München as about 770 km through the air', () => {
@@ -19,10 +20,10 @@ describe('haversineKm', () => {
 
 describe('airDistanceLabel', () => {
   it('rounds to whole kilometres behind a tilde', () => {
-    expect(airDistanceLabel(419.6)).toBe('~420 km');
+    expect(airDistanceLabel(419.6, translatorFor('en'))).toBe('~420 km');
   });
 
   it('shows a short distance as ~0 km', () => {
-    expect(airDistanceLabel(0.37)).toBe('~0 km');
+    expect(airDistanceLabel(0.37, translatorFor('en'))).toBe('~0 km');
   });
 });

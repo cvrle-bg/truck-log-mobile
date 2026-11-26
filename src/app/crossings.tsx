@@ -5,7 +5,7 @@ import { errorText } from '@/api/errors';
 import { queryKeys, useApiMutation, useSchengen } from '@/api/queries';
 import type { EuCrossing, Schengen, SchengenLevel, Ulid } from '@/api/types';
 import { haptic } from '@/device/haptics';
-import { calendarDay, dayAndTime } from '@/format/time';
+import { calendarDay, happenedAt } from '@/format/time';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
 import { useColors } from '@/ui/theme';
@@ -35,7 +35,7 @@ function UsageCard({ schengen }: { schengen: Schengen }) {
         {t(':used of :limit days used, :left left.', { used: schengen.days_used, limit: schengen.limit_days, left: schengen.days_remaining })}
       </Text>
       <Text testID="usage-window" style={[styles.detail, { color: colors.secondaryText }]}>
-        {t('Counting window: :from – :to', { from: calendarDay(schengen.window_start), to: calendarDay(schengen.window_end) })}
+        {t('Counting window: :from – :to', { from: calendarDay(schengen.window_start, t.locale), to: calendarDay(schengen.window_end, t.locale) })}
       </Text>
     </View>
   );
@@ -54,7 +54,7 @@ function CrossingRow({ crossing, onUndo, busy }: CrossingRowProps) {
     <View testID={`crossing-${crossing.ulid}`} style={[styles.row, { backgroundColor: colors.card, borderColor: colors.separator }]}>
       <View style={styles.rowTexts}>
         <Text style={[styles.rowTitle, { color: colors.text }]}>{crossing.direction === 'enter' ? t('Entered') : t('Exited')}</Text>
-        <Text style={[styles.rowTime, { color: colors.secondaryText }]}>{dayAndTime(crossing.occurred_at, crossing.occurred_timezone)}</Text>
+        <Text style={[styles.rowTime, { color: colors.secondaryText }]}>{happenedAt(crossing.occurred_at, crossing.occurred_timezone, t.locale)}</Text>
       </View>
       {crossing.can_undo ? (
         <Pressable
@@ -91,10 +91,10 @@ export default function CrossingsScreen() {
     const message =
       plan.length > 1 && entered && exited
         ? t('This removes the whole stay: entered :entered, exited :exited.', {
-            entered: dayAndTime(entered.occurred_at, entered.occurred_timezone),
-            exited: dayAndTime(exited.occurred_at, exited.occurred_timezone),
+            entered: happenedAt(entered.occurred_at, entered.occurred_timezone, t.locale),
+            exited: happenedAt(exited.occurred_at, exited.occurred_timezone, t.locale),
           })
-        : `${first.direction === 'enter' ? t('Entered') : t('Exited')} · ${dayAndTime(first.occurred_at, first.occurred_timezone)}`;
+        : `${first.direction === 'enter' ? t('Entered') : t('Exited')} · ${happenedAt(first.occurred_at, first.occurred_timezone, t.locale)}`;
     Alert.alert(t('Undo this crossing?'), message, [
       { text: t('Cancel'), style: 'cancel' },
       {

@@ -1,6 +1,7 @@
-import { t } from '@/i18n/t';
+import type { T } from '@/i18n/t';
 
-export function durationLabel(minutes: number): string {
+/** „45 min”, „1 h”, „2 h 10 min”, in the language of `t`. */
+export function durationLabel(minutes: number, t: T): string {
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
 

@@ -149,7 +149,7 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
             icon="map"
             title={`${stop.city} — ${stop.company}`}
             subtitle={`${t(STOP_TYPE_LABELS[stop.type])} · ${stop.address}`}
-            value={position && stop.coords ? airDistanceLabel(haversineKm(position, stop.coords)) : undefined}
+            value={position && stop.coords ? airDistanceLabel(haversineKm(position, stop.coords), t) : undefined}
             onPress={() => void guarded(() => openNavigation(stop))}
           />
         ))}

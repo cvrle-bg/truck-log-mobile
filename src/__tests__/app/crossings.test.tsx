@@ -157,7 +157,7 @@ describe('EU crossings modal: undo', () => {
     expect(plan).toHaveBeenCalledWith(ulid);
     const { title, message, buttons } = lastAlert(alert);
     expect(title).toBe('Undo this crossing?');
-    expect(message).toMatch(/^Entered · \d{1,2} \w{3}, \d{2}:\d{2}$/);
+    expect(message).toMatch(/^Entered · (\d{1,2} \w{3}, )?\d{2}:\d{2}$/);
     expect(buttons.map((b) => b.text)).toEqual(['Cancel', 'Undo']);
     expect(undo).not.toHaveBeenCalled();
 

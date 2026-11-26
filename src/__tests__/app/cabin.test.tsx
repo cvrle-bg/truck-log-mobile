@@ -4,6 +4,7 @@ import * as Notifications from 'expo-notifications';
 import { ActionSheetIOS, Linking } from 'react-native';
 
 import { ApiError } from '@/api/errors';
+import { MockApi } from '@/api/mock/MockApi';
 import { headerTitles } from '@/test/renderWithProviders';
 import { renderTripRoutes } from '@/test/renderTripRoutes';
 import { resetLocationPermissionMemory } from '@/device/location';
@@ -37,6 +38,18 @@ describe('cabin: on the road', () => {
     expect(screen.getByText('Next status')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Prošao granicu' })).toBeOnTheScreen();
     expect(screen.getAllByTestId(/^status-later-/)).toHaveLength(2);
+  });
+
+  it('dates a status reached on an earlier day (and year), so a multi-day trip reads unambiguously', async () => {
+    const cabin = MockApi.prototype.cabin;
+    jest.spyOn(MockApi.prototype, 'cabin').mockImplementation(async function (this: MockApi) {
+      const data = await cabin.call(this);
+      data.active!.statuses[0].reached_at = '2024-03-05T08:15:00Z';
+      return data;
+    });
+    await renderCabin();
+
+    expect(screen.getByText('5 Mar 2024, 09:15 · Beograd')).toBeOnTheScreen();
   });
 
   it('shows the hint to attach the CMR when completing, and the Planned row with the awaiting count', async () => {

@@ -1,5 +1,8 @@
 import { ApiError, ERROR_KEYS, errorText, type ErrorCode } from '@/api/errors';
-import { getLocale, setLocale, t } from '@/i18n/t';
+import { act, renderHook } from '@testing-library/react-native';
+
+import { getLocale, setLocale, t, translatorFor } from '@/i18n/t';
+import { useT } from '@/i18n/useT';
 import sr from '@/i18n/sr.json';
 
 beforeEach(() => setLocale('en'));
@@ -18,6 +21,36 @@ describe('t', () => {
 
   it('replaces the longest placeholder name first', () => {
     expect(t(':minutes and :min', { min: 'A', minutes: 'B' })).toBe('B and A');
+  });
+
+  it('never reads Object.prototype as a translation, and gives empty text for a missing key', () => {
+    setLocale('sr');
+    expect(t('constructor')).toBe('constructor');
+    expect(t('__proto__', { x: 1 })).toBe('__proto__');
+    expect(t(undefined as unknown as string, { plate: 'X' })).toBe('');
+  });
+
+  it('knows its language: the module t follows the current one, a bound translator keeps its own', () => {
+    expect(t.locale).toBe('en');
+    setLocale('sr');
+    expect(t.locale).toBe('sr');
+    expect(translatorFor('en')('Trip')).toBe('Trip');
+    expect(translatorFor('sr')('Trip')).toBe('Tura');
+    expect(translatorFor('sr')).toBe(translatorFor('sr'));
+  });
+});
+
+describe('useT', () => {
+  it('hands out a different translator after a language switch, so memoized texts are recomputed', async () => {
+    const { result } = await renderHook(() => useT());
+    const english = result.current;
+    expect(english('Trip')).toBe('Trip');
+
+    await act(async () => setLocale('sr'));
+
+    expect(result.current).not.toBe(english);
+    expect(result.current.locale).toBe('sr');
+    expect(result.current('Trip')).toBe('Tura');
   });
 });
 
