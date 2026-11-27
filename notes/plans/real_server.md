@@ -1,0 +1,17 @@
+---
+title: Pravi server
+status: čeka
+date: 2026-11-26
+---
+# Pravi server
+
+Počinje posle serverskog dela (truck-log `notes/plans/driver_api.md`). Grana `feature/real-api`.
+Plan: `truck-log/docs/superpowers/plans/2026-11-26-driver-api.md` (zadaci 16–19).
+
+- [ ] 16. Konačan ugovor sa serverom (tipovi, šifre grešaka, `API.md`), podrazumevano pravi server
+- [ ] 17. [[features/login|Prijava]] sa 2FA, zamena tokena na 7 dana, samo srpski
+- [ ] 18. [[features/cmr_in_app|CMR u aplikaciji]]
+- [ ] 19. Lokacija pauze i [[features/movement_tracking|praćenje kretanja]]
+- [ ] Na kraju: pregledi, krug ispravki
+
+← [[plans/index|Planovi]]

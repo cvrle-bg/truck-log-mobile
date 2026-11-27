@@ -1,17 +1,22 @@
 # Toura vozačka aplikacija — beleške
 
-Kratko, da se na jednom mestu vidi šta radimo i šta je sledeće. Detaljni dizajni i planovi
-za agente su u truck-log projektu (`docs/superpowers/`); ovde je kratak opis i putanja.
+Početna. Sve kratko; detaljni dizajni i planovi za agente su u `docs/superpowers/` projekta truck-log.
 
-| Fajl | Čemu služi |
-|---|---|
-| [[Inbox]] | tvoje brze ideje, bez reda — Claude ih pretvara u tikete |
-| `Projekti/` | jedan fajl po celini: cilj, stanje, zadaci ✓ |
-| `Tiketi/` | jedan fajl po poslu za ubuduće: status, šta i zašto u par rečenica |
-| [[Unapređenja]] | ideje za kasnije (još nisu tiket) |
-| [[Odluke]] | dnevnik odluka sa datumom |
-| [[Pitanja]] | otvorena pitanja |
+| Domen | Folder | Šta je u njemu |
+|---|---|---|
+| [[inbox\|Inbox]] | `inbox.md` | tvoje brze ideje bez reda — Claude ih raspoređuje |
+| [[plans/index\|Planovi]] | `plans/` | jedan fajl po planu: cilj, stanje, zadaci ✓, putanje do dizajna i plana za agente |
+| [[features/index\|Funkcionalnosti]] | `features/` | šta sistem radi — jedan fajl po funkcionalnosti, kratko, sa stanjem |
+| [[improvements/index\|Unapređenja]] | `improvements/` | ideje za kasnije; kad postane posao, ide u tikete |
+| [[tickets/index\|Tiketi]] | `tickets/` | posao za ubuduće: `t_NNN_naziv.md`, status, šta i zašto u par rečenica |
+| [[decisions/index\|Odluke]] | `decisions/` | dnevnik odluka — jedan fajl po danu, `yyyy_mm_dd_tema.md` |
+| [[questions/index\|Pitanja]] | `questions/` | otvorena pitanja — jedan fajl po pitanju |
 
-**Pravila:** sve kratko; tiket je `T-NNN Naslov.md` sa poljima `status`, `projekat`, `datum`;
-kad kažeš „pogledaj notes”, Claude čita Inbox i Tikete; posle svakog zadatka Claude
-ažurira projekat i tiket. Server (truck-log) ima svoje beleške: `~/projects/www/truck-log/notes/`.
+**Pravila**
+- Imena fajlova i foldera: mala slova, engleski, `_` umesto razmaka. Sadržaj na srpskom.
+- Svaka stavka je svoj fajl u folderu svog domena; `index.md` u folderu povezuje sve.
+- Na vrhu fajla: `title`, `status` (otvoren / u radu / gotovo / ideja) i `date`.
+- Kad kažeš „pogledaj notes”, Claude čita inbox i tikete i od toga pravi planove.
+- Posle svakog završenog zadatka Claude ažurira plan, funkcionalnost i tiket; odluke upisuje u odluke.
+
+Server (truck-log) ima svoje beleške: `~/projects/www/truck-log/notes/`.
