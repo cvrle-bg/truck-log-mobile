@@ -2,6 +2,11 @@
 
 Početna. Sve kratko; detaljni dizajni i planovi za agente su u `docs/superpowers/` projekta truck-log.
 
+## Trenutno
+- **[[plans/phase_1_prototype|Faza 1 — prototip]]** gotova; čeka tvoju probu na telefonima (Expo Go).
+- **[[plans/real_server|Pravi server]]** čeka — počinje kad server (truck-log, vozački API) bude gotov; tada aplikacija prelazi sa probnih podataka na pravi server.
+- **[[plans/phase_2_native_build|Faza 2 — pravi build]]** čeka tvoju odluku o Apple nalogu.
+
 | Domen | Folder | Šta je u njemu |
 |---|---|---|
 | [[inbox\|Inbox]] | `inbox.md` | tvoje brze ideje bez reda — Claude ih raspoređuje |
