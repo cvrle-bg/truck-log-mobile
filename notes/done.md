@@ -1,0 +1,15 @@
+# Urađeno
+
+Jedan red po završenom poslu, najnovije gore. Plan sa detaljima ostaje u `plans/` i posle završetka.
+
+## Novembar 2026
+- 27.11. Beleške u Obsidian-u (`notes/`) — folder po domenu
+- 27.11. Ikonica, početni ekran i ime „Toura” iz brend paketa
+- 26.11. Krug ispravki posle bezbednosnog, logičkog i pregleda koda; ponovni pregled: spremno za telefone (591 test) — [[plans/phase_1_prototype|Faza 1]]
+- 26.11. Još: obaveštenja, podešavanja, probni scenariji
+- 26.11. Šengen brojač i prelasci EU
+- 26.11. Pauza sa podsetnikom 10 min pre isteka
+- 26.11. Planirane ture: prihvati, odbij, start
+- 26.11. Kabina: statusi, CMR, navigacija, poziv
+- 26.11. Osnova aplikacije: tabovi, izgled, API klijent, probni podaci
+- 25.11. Dizajn i plan prototipa
