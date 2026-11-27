@@ -34,6 +34,15 @@ Run lint and typecheck before declaring any task done.
 Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
 Docs: https://docs.expo.dev/eas/index.md
 
+## Notes (Obsidian vault)
+
+`notes/` is the owner's working notes and the source of truth for what we do next.
+- Before starting work: read `notes/README.md`, `notes/inbox.md`, `notes/plans/` and `notes/tickets/`.
+- Before a product decision: check `notes/decisions/`; if something is open, add it to `notes/questions/` and ask.
+- After finishing a task: tick the plan, update the feature and ticket, record new decisions.
+- Layout and naming: a folder per domain with `index.md`, a file per item, lowercase snake_case names, short Serbian content.
+- If `notes/` and `docs/superpowers/` disagree, `notes/` wins.
+
 ## Rules
 
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
