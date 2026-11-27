@@ -1,10 +1,10 @@
 # Toura vozačka aplikacija
 
-**Sada:** ništa — radi se server (truck-log, 9/20).
+**Sada:** ništa — server je gotov, u pregledu.
 
 **Čeka:**
 - Tvoja proba na telefonima — [[plans/phase_1_prototype|Faza 1]] spremna
-- [[plans/real_server|Pravi server]] — posle API-ja
+- [[plans/real_server|Pravi server]] — može da počne (posebna sesija)
 - [[plans/phase_2_native_build|Pravi build]] — tvoja odluka o Apple nalogu
 
 **Urađeno skoro:**
