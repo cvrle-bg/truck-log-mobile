@@ -36,6 +36,6 @@ date: 2026-11-27
 - 28.11. Bez automatskog osvežavanja (npr. na 60 s). Veza uživo (Laravel Reverb) ne sada — opisana za kasnije u Veza uživo.
 - 28.11. Push: Push obaveštenja — traži [[plans/phase_2_native_build|pravi build]].
 - 28.11. Aplikacija: osvežavanje urađeno. Server: druga sesija — `CompleteTrip` obaveštava vozača kad turu ne završava on sam (ista akcija za API i web), pa push.
-- 28.11. (truck-log sesija, posle pregleda) **Prelazak EU je uvek dozvoljen, i tokom pauze** (kamion na šlepu prelazi granicu) — menja red „nema dugmeta za EU na pauzi”; aplikacija treba da vrati EU dugme na pauzi.
+- 28.11. Potvrđeno posle pregleda servera: na pauzi nema EU dugmeta; server sada i odbija prelazak tokom pauze (`trip.pause_running`).
 
 ← [[README|Početna]]

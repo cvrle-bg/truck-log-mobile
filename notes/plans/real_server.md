@@ -17,7 +17,6 @@ Server je spreman (27.11.). Razlike servera od tipova aplikacije: `truck-log/.su
 - [ ] „Završi turu” samo kad server kaže `can_complete` (vozač tek posle svih statusa; odluka 28.11.)
 - [ ] Obaveštenje vozaču `trip_completed` kad mu neko drugi završi turu (odluka 28.11.), kasnije i push
 - [ ] Na kraju: pregledi, krug ispravki
-- [ ] EU dugme i tokom pauze (odluka 28.11. posle pregleda servera)
 
 ## Šta treba da radi
 - **Prijava:** Email i lozinka; dolazi 2FA kod i zamena tokena na 7 dana. Token u sistemskom sefu (Keychain „samo ovaj uređaj”, Android Keystore), bez rezervnih kopija.

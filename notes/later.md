@@ -7,7 +7,7 @@ Sve što nije urađeno. Kad nešto krene, prelazi u plan.
 - **Tekst o praćenju i privatnost:** Tekst pre traženja dozvole „Uvek” i politiku privatnosti pre objave treba da pogleda pravnik.
 
 ## Na serveru (truck-log sesija)
-- Obaveštenje vozaču `trip_completed` kad mu neko drugi završi turu.
+- Obaveštenje vozaču `trip_completed` kad mu neko drugi završi turu — u radu (28.11.).
 
 ## Sledeća faza (pravi build)
 - **Push obaveštenja:** Obaveštenja sa servera stižu na telefon i kad je aplikacija zatvorena. Odlučeno 28.11. (promene sa weba): prvo „turu je završio neko drugi” (`trip_completed`), pa sva postojeća obaveštenja vozaču.
