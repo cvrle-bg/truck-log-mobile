@@ -559,6 +559,8 @@ describe('Settings', () => {
     await openSettings();
     await screen.findByText('Security settings are on the web');
     expect(within(screen.getByTestId('language-system')).getByText('✓')).toBeOnTheScreen();
+    // Choosing marks the row on the spot: no submenu, so no chevron.
+    expect(within(screen.getByTestId('language-system')).queryByText('›')).toBeNull();
 
     await fireEvent.press(screen.getByTestId('language-sr'));
 

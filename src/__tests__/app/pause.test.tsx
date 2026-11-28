@@ -27,6 +27,8 @@ describe('pause: no pause running', () => {
     expect(screen.getByText('Nedeljni odmor (45 h)')).toBeOnTheScreen();
     expect(screen.getByText('Gorivo / hrana (30 min)')).toBeOnTheScreen();
     expect(screen.getByText('Kvar')).toBeOnTheScreen();
+    // A kind starts the pause at once: no submenu, so no chevron.
+    expect(screen.queryByText('›')).toBeNull();
   });
 
   it('starts the pause once on a double tap, and schedules the reminder at start + limit - 10 min', async () => {

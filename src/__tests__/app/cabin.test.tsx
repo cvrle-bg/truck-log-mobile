@@ -4,6 +4,7 @@ import { ActionSheetIOS, Linking } from 'react-native';
 
 import { ApiError } from '@/api/errors';
 import { MockApi } from '@/api/mock/MockApi';
+import { headerTitles } from '@/test/renderWithProviders';
 import { renderTripRoutes } from '@/test/renderTripRoutes';
 import { resetLocationPermissionMemory } from '@/device/location';
 import { setLocale } from '@/i18n/t';
@@ -26,6 +27,7 @@ describe('cabin: on the road', () => {
   it('shows the trip, plates, ticked statuses with time and place, the next one as a button and the rest dimmed', async () => {
     await renderCabin();
 
+    expect(headerTitles()).toContain('Toura');
     expect(screen.getByText('Beograd → München')).toBeOnTheScreen();
     expect(screen.getByText('TR-2026-0142')).toBeOnTheScreen();
     expect(screen.getByText('Vehicle: BG 1234-AB · Trailer: BG 567-PR')).toBeOnTheScreen();

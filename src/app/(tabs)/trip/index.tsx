@@ -39,14 +39,14 @@ export default function CabinScreen() {
 
   if (isPending) {
     return (
-      <Screen>
+      <Screen title="Toura">
         <ActivityIndicator testID="cabin-loading" />
       </Screen>
     );
   }
   if (!cabin) {
     return (
-      <Screen>
+      <Screen title="Toura">
         <Text style={[styles.message, { color: colors.secondaryText }]}>{errorText(error, t)}</Text>
         <BigButton tone="neutral" label={t('Try again')} onPress={() => void refetch()} />
       </Screen>
@@ -54,7 +54,7 @@ export default function CabinScreen() {
   }
 
   return (
-    <Screen title={t('Trip')}>
+    <Screen title="Toura">
       {cabin.active ? <ActiveTrip trip={cabin.active} cabin={cabin} /> : <NoTrip cabin={cabin} />}
     </Screen>
   );
@@ -137,7 +137,7 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
       <View style={styles.finish}>
         {cmrUrl ? (
           <ListSection>
-            <ListRow testID="cmr-uploaded" icon="doc" title={t('CMR uploaded.')} subtitle={trip.cmr?.file_name} onPress={() => void guarded(() => openLink(cmrUrl))} />
+            <ListRow testID="cmr-uploaded" chevron={false} icon="doc" title={t('CMR uploaded.')} subtitle={trip.cmr?.file_name} onPress={() => void guarded(() => openLink(cmrUrl))} />
           </ListSection>
         ) : null}
         {pause ? null : (

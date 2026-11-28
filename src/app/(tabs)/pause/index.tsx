@@ -101,6 +101,7 @@ function PickKind({ trip }: { trip: Trip }) {
           icon="pause"
           title={kind.limit_minutes === null ? kind.name : `${kind.name} (${durationLabel(kind.limit_minutes, t)})`}
           disabled={start.isPending}
+          chevron={false}
           onPress={() => pressKind(kind)}
         />
       ))}

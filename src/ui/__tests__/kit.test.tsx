@@ -96,6 +96,16 @@ describe('ListRow', () => {
     expect(screen.getByText('›')).toBeOnTheScreen();
   });
 
+  it('has no chevron when it acts on the spot instead of opening a screen', async () => {
+    const onPress = jest.fn();
+    await render(<ListRow title="Pauza" chevron={false} onPress={onPress} />);
+
+    await fireEvent.press(screen.getByRole('button'));
+
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('›')).toBeNull();
+  });
+
   it('has no chevron on Android', async () => {
     setOS('android');
     await render(<ListRow title="Company" onPress={jest.fn()} />);

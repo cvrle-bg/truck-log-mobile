@@ -63,7 +63,7 @@ export default function MoreScreen() {
         <ListRow testID="more-settings" icon="gear" title={t('Settings')} onPress={() => router.push('/more/settings')} />
       </ListSection>
       <ListSection>
-        <ListRow testID="more-logout" title={t('Log out')} tone="danger" disabled={logout.isPending} onPress={pressLogout} />
+        <ListRow testID="more-logout" chevron={false} title={t('Log out')} tone="danger" disabled={logout.isPending} onPress={pressLogout} />
       </ListSection>
     </Screen>
   );

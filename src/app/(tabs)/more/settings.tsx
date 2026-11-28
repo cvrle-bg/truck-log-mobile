@@ -88,7 +88,7 @@ export default function SettingsScreen() {
         {LANGUAGE_CHOICES.map((choice) => (
           <ListRow
             key={choice}
-            testID={`language-${choice}`}
+            testID={`language-${choice}`} chevron={false}
             title={choice === 'system' ? t(LANGUAGE_LABELS[choice]) : LANGUAGE_LABELS[choice]}
             value={language === choice ? CHECKED : undefined}
             onPress={() => chooseLanguage(choice)}
@@ -119,7 +119,7 @@ export default function SettingsScreen() {
       {mock ? (
         <ListSection header={t('Test scenario')} footer={t('Resets the demo data to the chosen scenario.')}>
           {SCENARIO_IDS.map((id) => (
-            <ListRow key={id} testID={`scenario-${id}`} title={t(SCENARIOS[id].label)} value={scenario === id ? CHECKED : undefined} onPress={() => chooseScenario(id)} />
+            <ListRow key={id} testID={`scenario-${id}`} chevron={false} title={t(SCENARIOS[id].label)} value={scenario === id ? CHECKED : undefined} onPress={() => chooseScenario(id)} />
           ))}
         </ListSection>
       ) : null}

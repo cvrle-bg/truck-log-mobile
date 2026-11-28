@@ -2,14 +2,11 @@ import { Stack } from 'expo-router';
 
 import { TabStack } from '@/ui/TabStack';
 
-/**
- * The cabin has no header title: the trip's name below is its heading. The large title is off too, or iOS keeps an
- * empty band for it; the header stays for the Schengen counter.
- */
+/** The cabin's header is small, titled „Toura” by the screen: no large title, so the trip's name below leads. */
 export default function Layout() {
   return (
     <TabStack>
-      <Stack.Screen name="index" options={{ title: '', headerLargeTitleEnabled: false }} />
+      <Stack.Screen name="index" options={{ headerLargeTitleEnabled: false }} />
     </TabStack>
   );
 }

@@ -104,10 +104,10 @@ describe('tab layout', () => {
     await waitFor(() => expect(nativeTabs().map((tab) => tab.title)).toEqual(['Toura', 'Planirane ture', 'Pauza', 'Više']));
   });
 
-  it('opens the Toura tab with a plain header: no title, no large title, the Schengen counter on the right', async () => {
+  it('opens the Toura tab titled „Toura” in a small header (no large title), the Schengen counter on the right', async () => {
     await renderTabs('on_the_road');
 
-    expect(headerConfigs()).toContainEqual({ title: '', largeTitle: false });
+    expect(headerConfigs()).toContainEqual({ title: 'Toura', largeTitle: false });
     expect((await screen.findAllByText('78/90')).length).toBeGreaterThan(0);
   });
 });

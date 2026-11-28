@@ -29,7 +29,7 @@ export default function CompanyScreen() {
       ) : (
         <ListSection>
           <ListRow title={t('Name')} value={company.name} />
-          <ListRow testID="company-phone" icon="phone" title={t('Phone')} value={company.phone} onPress={() => call(company.phone)} />
+          <ListRow testID="company-phone" chevron={false} icon="phone" title={t('Phone')} value={company.phone} onPress={() => call(company.phone)} />
           <ListRow title={t('Address')} value={`${company.address}, ${company.city}, ${company.country}`} />
         </ListSection>
       )}

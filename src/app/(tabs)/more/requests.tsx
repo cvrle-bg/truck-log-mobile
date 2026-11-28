@@ -65,7 +65,7 @@ export default function RequestsScreen() {
     <Screen title={t('My requests')}>
       {company ? (
         <ListSection footer={t('You currently drive for :company.', { company: company.name })}>
-          <ListRow testID="leave-company" title={t('Leave company')} tone="danger" disabled={busy} onPress={askLeave} />
+          <ListRow testID="leave-company" chevron={false} title={t('Leave company')} tone="danger" disabled={busy} onPress={askLeave} />
         </ListSection>
       ) : null}
       {isPending ? (

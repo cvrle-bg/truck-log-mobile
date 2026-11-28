@@ -14,14 +14,16 @@ interface ListRowProps {
   value?: string;
   icon?: IconName;
   onPress?: () => void;
+  /** `false` for a row that acts on the spot (e.g. starts a pause) instead of opening a screen: no chevron. */
+  chevron?: boolean;
   /** Semantic color for the title (green complete, red decline / leave). */
   tone?: RowTone;
   disabled?: boolean;
   testID?: string;
 }
 
-/** One row in a `ListSection`. Pressable rows show a chevron (iOS) and a ripple (Android); min height 52 for gloved fingers. */
-export function ListRow({ title, subtitle, value, icon, onPress, tone = 'default', disabled = false, testID }: ListRowProps) {
+/** One row in a `ListSection`. Pressable rows show a chevron (iOS, unless `chevron={false}`) and a ripple (Android); min height 52 for gloved fingers. */
+export function ListRow({ title, subtitle, value, icon, onPress, chevron = true, tone = 'default', disabled = false, testID }: ListRowProps) {
   const colors = useColors();
   const titleColor = tone === 'success' ? colors.success : tone === 'danger' ? colors.danger : colors.text;
   const content = (
@@ -32,7 +34,7 @@ export function ListRow({ title, subtitle, value, icon, onPress, tone = 'default
         {subtitle ? <Text style={[styles.subtitle, { color: colors.secondaryText }]}>{subtitle}</Text> : null}
       </View>
       {value ? <Text style={[styles.value, { color: colors.secondaryText }]}>{value}</Text> : null}
-      {onPress && Platform.OS === 'ios' ? <Text style={[styles.chevron, { color: colors.separator }]}>›</Text> : null}
+      {onPress && chevron && Platform.OS === 'ios' ? <Text style={[styles.chevron, { color: colors.separator }]}>›</Text> : null}
     </View>
   );
   if (!onPress) {
