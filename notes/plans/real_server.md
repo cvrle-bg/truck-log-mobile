@@ -18,6 +18,12 @@ Server je spreman (27.11.). Razlike servera od tipova aplikacije: `truck-log/.su
 - [ ] Obaveštenje vozaču `trip_completed` kad mu neko drugi završi turu (odluka 28.11.), kasnije i push
 - [ ] Na kraju: pregledi, krug ispravki
 
+## Server se promenio posle pregleda (28.11.) — aplikacija treba da prati
+- Kabina: novo `can_exit_eu`; `can_enter_eu` i `can_exit_eu` su false dok traje pauza; `pdfjs.worker_sha384`.
+- Nove šifre: `auth.two_factor_setup_required` (admin bez 2FA), `pause.still_running` (lokacija kraja dok pauza traje), `not_found` (404).
+- Obaveštenje `trip_completed` (bez cilja) kad turu završi vlasnik ili admin.
+- Detalji: `truck-log/.superpowers/sdd/2026-11-26-driver-api/fix-wave-report.md`.
+
 ## Šta treba da radi
 - **Prijava:** Email i lozinka; dolazi 2FA kod i zamena tokena na 7 dana. Token u sistemskom sefu (Keychain „samo ovaj uređaj”, Android Keystore), bez rezervnih kopija.
 - **CMR u aplikaciji:** CMR se učita sa prijavom samo u memoriju i prikaže u aplikaciji; nema čuvanja ni deljenja, samo screenshot. iPhone prikazuje PDF sam, Android preko pdf.js sa našeg servera.

@@ -3,7 +3,7 @@
 **Sada:** ništa — [[plans/phone_test_fixes|ispravke sa probe]] gotove. Server je gotov, u ispravkama posle pregleda.
 
 **Čeka:**
-- Server (truck-log sesija): obaveštenje vozaču kad mu neko drugi završi turu — u radu
+- Server spreman za aplikaciju — nove stvari u [[plans/real_server|Pravi server]] (polja, šifre, `trip_completed`)
 - Tvoja proba na telefonu sa lokalnim serverom ([[plans/real_server|Pravi server]])
 - [[plans/real_server|Pravi server]] — može da počne (posebna sesija)
 - [[plans/phase_2_native_build|Pravi build]] — tvoja odluka o Apple nalogu
