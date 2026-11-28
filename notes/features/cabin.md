@@ -5,6 +5,6 @@ date: 2026-11-26
 ---
 # Kabina
 
-Aktivna tura: statusi (sledeći kao veliko dugme, zaštita od duplog pritiska), završetak sa CMR-om (kamera, galerija, PDF), navigacija do stanica, poziv dispečeru, ulazak/izlazak iz EU. Tab i naslov ekrana su „Toura” (mali naslov, bez velikog). Na pauzi i u kvaru: umesto EU dugmeta „Završi pauzu”, nema sledećeg statusa ni završetka. Bez reda „Planirane ture”.
+Aktivna tura: statusi (sledeći kao veliko dugme, zaštita od duplog pritiska), završetak sa CMR-om (kamera, galerija, PDF), navigacija do stanica, poziv dispečeru, ulazak/izlazak iz EU. Tab i naslov ekrana su „Toura” (mali naslov, bez velikog). Na pauzi i u kvaru: umesto EU dugmeta „Završi pauzu”, nema sledećeg statusa ni završetka. Bez reda „Planirane ture”. „Završi turu” tek posle poslednjeg statusa; do tada siv red „Turu završavate posle poslednjeg statusa.”
 
 ← [[features/index|Funkcionalnosti]]
