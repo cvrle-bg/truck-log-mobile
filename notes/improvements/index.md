@@ -6,5 +6,6 @@ Ideje za kasnije.
 - [[improvements/store_release|Objava u prodavnicama]]
 - [[improvements/language_choice|Izbor jezika]]
 - [[improvements/navigation|Navigacija do stanica]]
+- [[improvements/login_form|Prijava: prikaz lozinke i logo]]
 
 ← [[README|Početna]]

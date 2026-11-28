@@ -1,0 +1,26 @@
+---
+title: Kako vozač vidi promene sa weba?
+status: otvoren
+date: 2026-11-28
+---
+# Kako vozač vidi promene sa weba?
+
+Primer: vlasnik na webu završi turu umesto vozača. Kada i kako će vozač to videti u aplikaciji? Isto pitanje važi i za druge promene sa weba (izmena ture, nova planirana tura, drugo vozilo).
+
+**Kako je sada:**
+- Dok je aplikacija otvorena, ne pita server sama od sebe: nema periodičnog osvežavanja ni „povuci za osvežavanje”.
+- Osvežava podatke kad se vrati u prvi plan (ako su stariji od 30 s) i posle svake radnje vozača — i kad je server odbije.
+- Ako vozač pritisne status ili pauzu na turi koju je vlasnik zatvorio, server odbije, aplikacija prikaže poruku, osveži se i tura nestane.
+- Server o završenoj turi obaveštava vlasnika i špeditera, ne i vozača: vozač nema obaveštenje u aplikaciji.
+
+**Opcije:**
+1. Periodično osvežavanje dok je aplikacija otvorena (npr. na 30–60 s) — malo posla, malo više saobraćaja.
+2. „Povuci za osvežavanje” na tabu Toura — vozač sam osveži.
+3. Push obaveštenje sa servera kad se tura promeni na webu („Vlasnik je završio turu”), pa se aplikacija osveži — [[improvements/push_notifications|Push obaveštenja]]. Radi i kad je aplikacija zatvorena; traži [[plans/phase_2_native_build|pravi build]].
+4. Veza uživo (WebSocket) — promena se vidi odmah; najviše posla.
+
+Predlog: 1 i 2 sada (samo aplikacija), 3 sa pravim buildom.
+
+Još za vlasnika: da li vozač dobija i obaveštenje u aplikaciji kad mu neko drugi zatvori turu? To je izmena na serveru.
+
+← [[questions/index|Pitanja]]
