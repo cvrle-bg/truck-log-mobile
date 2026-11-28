@@ -37,10 +37,10 @@ Docs: https://docs.expo.dev/eas/index.md
 ## Notes (Obsidian vault)
 
 `notes/` is the owner's working notes and the source of truth for what we do next.
-- Before starting work: read `notes/README.md`, `notes/inbox.md`, `notes/plans/` and `notes/tickets/`.
-- Before a product decision: check `notes/decisions/`; if something is open, add it to `notes/questions/` and ask.
-- After finishing a task: tick the plan, update the feature and ticket, record new decisions.
-- Layout and naming: a folder per domain with `index.md`, a file per item, lowercase snake_case names, short Serbian content.
+- Before starting work: read `notes/README.md`, `notes/inbox.md`, `notes/later.md` and the plan in `notes/plans/` you work on.
+- A product decision goes into its plan under `## Odluke` (dated); anything not done goes into `notes/later.md`; if something is open, put it under „Čeka tvoju odluku” and ask.
+- When a task is merged: tick the plan, update the `README.md` board and `notes/done.md` right away.
+- Keep it short; lowercase snake_case file names; Serbian content. No other folders.
 - If `notes/` and `docs/superpowers/` disagree, `notes/` wins.
 
 ## Rules
