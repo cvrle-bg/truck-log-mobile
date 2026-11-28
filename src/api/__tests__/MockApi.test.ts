@@ -1,6 +1,7 @@
 import { ApiError } from '../errors';
 import { MockApi } from '../mock/MockApi';
 import { SCENARIOS, type ScenarioId } from '../mock/scenarios';
+import { markStatuses } from '@/test/markStatuses';
 
 const NOW = new Date('2026-11-26T12:00:00Z');
 const make = (scenario: ScenarioId = 'on_the_road') => new MockApi({ scenario, now: () => NOW, latencyMs: 0 });
@@ -178,8 +179,24 @@ describe('MockApi actions', () => {
     expect((await api.cabin()).planned_total).toBe(2);
   });
 
+  it('completeTrip is refused while a status is unmarked, and the trip stays on the road (decided 28.11.)', async () => {
+    const api = make();
+    const { active } = await api.cabin();
+
+    await expect(api.completeTrip(active!.ulid, null)).rejects.toMatchObject({ code: 'trip.statuses_pending' });
+    expect((await api.cabin()).active?.ulid).toBe(active!.ulid);
+
+    await markStatuses(api, 1);
+    await expect(api.completeTrip(active!.ulid, null)).rejects.toMatchObject({ code: 'trip.statuses_pending' });
+
+    await markStatuses(api);
+    await api.completeTrip(active!.ulid, null);
+    expect((await api.cabin()).active).toBeNull();
+  });
+
   it('completeTrip clears the active trip and keeps planned_total', async () => {
     const api = make();
+    await markStatuses(api);
     const before = await api.cabin();
     await api.completeTrip(before.active!.ulid, { uri: 'file:///cmr.jpg', name: 'cmr.jpg', mime: 'image/jpeg' });
     const after = await api.cabin();
@@ -341,6 +358,7 @@ describe('MockApi keeps its answers coherent (it plays the server)', () => {
 
   it('completing the trip on the road lets the others start, but keeps a block of another kind', async () => {
     const api = make();
+    await markStatuses(api);
     await api.completeTrip((await api.cabin()).active!.ulid, null);
     const [novi, subotica, nis] = await api.plannedTrips();
     expect(novi.start_block).toBeNull();

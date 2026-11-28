@@ -183,7 +183,9 @@ describe('planned trip detail', () => {
     expect(start).toHaveBeenCalledTimes(1);
     expect(start).toHaveBeenCalledWith(SUBOTICA);
     expect((await screen.findAllByText('Subotica → Budimpešta')).length).toBeGreaterThan(0);
-    expect(await screen.findByTestId('complete-trip')).toBeOnTheScreen();
+    // A trip just started has every status ahead: the first is the next one, and completing waits for the last.
+    expect(await screen.findByRole('button', { name: 'Utovar' })).toBeOnTheScreen();
+    expect(screen.queryByTestId('complete-trip')).toBeNull();
     await waitFor(() => expect(plannedBadge()).toBe('1'));
   });
 

@@ -6,6 +6,7 @@ import { ApiError } from '@/api/errors';
 import { MockApi } from '@/api/mock/MockApi';
 import { headerTitles } from '@/test/renderWithProviders';
 import { renderTripRoutes } from '@/test/renderTripRoutes';
+import { markStatuses } from '@/test/markStatuses';
 import { resetLocationPermissionMemory } from '@/device/location';
 import { setLocale } from '@/i18n/t';
 
@@ -17,8 +18,8 @@ beforeEach(() => {
   jest.mocked(Location.getForegroundPermissionsAsync).mockResolvedValue(granted as never);
 });
 
-async function renderCabin(scenario: Parameters<typeof renderTripRoutes>[0] = 'on_the_road') {
-  const view = await renderTripRoutes(scenario);
+async function renderCabin(scenario: Parameters<typeof renderTripRoutes>[0] = 'on_the_road', prepare?: Parameters<typeof renderTripRoutes>[2]) {
+  const view = await renderTripRoutes(scenario, '/trip', prepare);
   await waitFor(() => expect(screen.queryByTestId('cabin-loading')).toBeNull());
   return view;
 }
@@ -51,9 +52,10 @@ describe('cabin: on the road', () => {
     expect(screen.getByText('5 Mar 2024, 09:15 · Beograd')).toBeOnTheScreen();
   });
 
-  it('shows the hint to attach the CMR when completing, and no Planned row (the Planned tab has them)', async () => {
-    await renderCabin();
+  it('with every status marked: Complete trip and the hint to attach the CMR; no Planned row (the Planned tab has them)', async () => {
+    await renderCabin('on_the_road', markStatuses);
 
+    expect(screen.getByTestId('complete-trip')).toBeOnTheScreen();
     expect(screen.getByText('You attach the signed CMR when completing.')).toBeOnTheScreen();
     expect(screen.queryByText('Waiting for an answer: 1')).toBeNull();
   });
@@ -66,11 +68,30 @@ describe('cabin: on the road', () => {
   });
 
   it('goes to the complete screen from Complete trip', async () => {
-    const { getPathname } = await renderCabin();
+    const { getPathname } = await renderCabin('on_the_road', markStatuses);
 
     await fireEvent.press(screen.getByTestId('complete-trip'));
 
     await waitFor(() => expect(getPathname()).toBe('/trip/complete'));
+  });
+
+  it('offers no completing while a status is unmarked: a grey line says the trip completes after the last status', async () => {
+    await renderCabin();
+
+    expect(screen.getByTestId('next-status')).toBeOnTheScreen();
+    expect(screen.queryByTestId('complete-trip')).toBeNull();
+    expect(screen.queryByText('You attach the signed CMR when completing.')).toBeNull();
+    expect(screen.getByText('You complete the trip after the last status.')).toBeOnTheScreen();
+  });
+
+  it('shows Complete trip once the last status is marked', async () => {
+    await renderCabin('on_the_road', (api) => markStatuses(api, 1));
+    expect(screen.queryByTestId('complete-trip')).toBeNull();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Isporučeno' }));
+
+    expect(await screen.findByTestId('complete-trip')).toBeOnTheScreen();
+    expect(screen.queryByText('You complete the trip after the last status.')).toBeNull();
   });
 
   it('shows the CMR-uploaded row when the trip already has one, and opens it', async () => {
@@ -308,13 +329,15 @@ describe('cabin: other scenarios', () => {
     expect(await screen.findByTestId('pause-running')).toBeOnTheScreen();
     expect(screen.queryByTestId('next-status')).toBeNull();
     expect(screen.queryByTestId('complete-trip')).toBeNull();
+    expect(screen.queryByText('You complete the trip after the last status.')).toBeNull();
     expect(screen.queryByTestId('eu-crossing')).toBeNull();
     expect(screen.getByText('Prošao granicu')).toBeOnTheScreen();
 
     await fireEvent.press(screen.getByTestId('end-pause'));
 
     expect(await screen.findByRole('button', { name: 'Prošao granicu' })).toBeOnTheScreen();
-    expect(screen.getByTestId('complete-trip')).toBeOnTheScreen();
+    // Its statuses are not all marked: the grey line stands where Complete trip would.
+    expect(screen.getByText('You complete the trip after the last status.')).toBeOnTheScreen();
     expect(screen.queryByTestId('pause-running')).toBeNull();
   });
 
@@ -341,11 +364,18 @@ describe('cabin: other scenarios', () => {
 
     expect(screen.getByText('Vozilo: BG 1234-AB · Prikolica: BG 567-PR')).toBeOnTheScreen();
     expect(screen.getByText('Sledeći status')).toBeOnTheScreen();
-    expect(screen.getByRole('button', { name: 'Završi turu' })).toBeOnTheScreen();
-    expect(screen.getByText('Potpisani CMR prilažeš pri završetku.')).toBeOnTheScreen();
+    expect(screen.getByText('Turu završavate posle poslednjeg statusa.')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Pozovi dispečera' })).toBeOnTheScreen();
     expect(screen.getByText('NAVIGACIJA')).toBeOnTheScreen();
     expect(screen.getByText('Detalji ture')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Ušao u EU' })).toBeOnTheScreen();
+  });
+
+  it('is in Serbian with every status marked: Završi turu and the CMR hint', async () => {
+    setLocale('sr');
+    await renderCabin('on_the_road', markStatuses);
+
+    expect(screen.getByRole('button', { name: 'Završi turu' })).toBeOnTheScreen();
+    expect(screen.getByText('Potpisani CMR prilažeš pri završetku.')).toBeOnTheScreen();
   });
 });

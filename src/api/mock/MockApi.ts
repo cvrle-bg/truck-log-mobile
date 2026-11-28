@@ -182,8 +182,13 @@ export class MockApi implements Api {
 
   completeTrip(ulid: Ulid, _cmr: LocalFile | null): Promise<void> {
     return this.act(() => {
-      if (this.activeTripOrFail(ulid).open_pause) {
+      const trip = this.activeTripOrFail(ulid);
+      if (trip.open_pause) {
         throw new ApiError('trip.pause_running');
+      }
+      // The server's rule, played back: the driver completes only once every status is marked (decided 28.11.).
+      if (trip.statuses.some((status) => status.reached_at === null)) {
+        throw new ApiError('trip.statuses_pending');
       }
       this.data.active = null;
       for (const other of this.data.planned) {

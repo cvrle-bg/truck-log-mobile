@@ -33,7 +33,7 @@ All timestamps are ISO-8601 UTC. All identifiers are ULIDs (26 letters or digits
 
 A `code` (in a 422 body or in `start_block`) that the app version does not know is shown as the generic „Something went wrong. Try again.”, never the server's `message`. Keep codes stable; add new ones together with an app release. `params` must be a flat object of strings or numbers.
 
-Error codes (`ErrorCode` in `src/api/errors.ts`): `trip.not_planned`, `trip.already_active`, `trip.truck_busy`, `trip.not_behind_truck` (params `plate`), `trip.not_active`, `trip.all_statuses_done`, `trip.status_already_reached`, `trip.cmr_required`, `validation.reason_length`, `pause.not_allowed`, `pause.none_running`, `crossing.in_future`, `crossing.before_also_exit`, `crossing.before_also_entry`, `crossing.after_also_exit`, `crossing.after_also_entry`, `crossing.exit_before_entry`, `crossing.stay_overlaps`, `crossing.undo_expired`, `request.unavailable`, `request.leave_company_first`, `auth.invalid`, `auth.expired`. A failed login (wrong credentials) may be 401 or 422 with `auth.invalid`; both give the same result in the app.
+Error codes (`ErrorCode` in `src/api/errors.ts`): `trip.not_planned`, `trip.already_active`, `trip.truck_busy`, `trip.not_behind_truck` (params `plate`), `trip.not_active`, `trip.all_statuses_done`, `trip.status_already_reached`, `trip.cmr_required`, `trip.pause_running`, `trip.statuses_pending`, `validation.reason_length`, `pause.not_allowed`, `pause.none_running`, `crossing.in_future`, `crossing.before_also_exit`, `crossing.before_also_entry`, `crossing.after_also_exit`, `crossing.after_also_entry`, `crossing.exit_before_entry`, `crossing.stay_overlaps`, `crossing.undo_expired`, `request.unavailable`, `request.leave_company_first`, `auth.invalid`, `auth.expired`. A failed login (wrong credentials) may be 401 or 422 with `auth.invalid`; both give the same result in the app.
 
 "204" below means an empty success response.
 
@@ -51,9 +51,9 @@ Error codes (`ErrorCode` in `src/api/errors.ts`): `trip.not_planned`, `trip.alre
 | POST | `/trips/{ulid}/accept` | — | 204 |
 | POST | `/trips/{ulid}/reject` | `{ reason }` (3–500 chars) | 204 |
 | POST | `/trips/{ulid}/start` | — | 204 (422 with `trip.*` code when blocked) |
-| POST | `/trips/{ulid}/advance-status` | `{ expected_status_ulid }` | `TripStatus` (422 `trip.status_already_reached` if it is not the trip's `next_status_ulid`) |
+| POST | `/trips/{ulid}/advance-status` | `{ expected_status_ulid }` | `TripStatus` (422 `trip.status_already_reached` if it is not the trip's `next_status_ulid`; `trip.pause_running` while a pause runs) |
 | PUT | `/trips/{ulid}/statuses/{status}/location` | `{ lat, lng }` | 204 |
-| POST | `/trips/{ulid}/complete` | multipart, optional file field `cmr` | 204 (422 `trip.cmr_required`) |
+| POST | `/trips/{ulid}/complete` | multipart, optional file field `cmr` | 204 (422 `trip.cmr_required`; for the trip's driver also `trip.pause_running` while a pause runs and `trip.statuses_pending` until every status is marked) |
 | GET | `/pause-kinds` | — | `PauseKind[]` |
 | POST | `/trips/{ulid}/pauses` | `{ kind: PauseKindCode }` | `TripPause` |
 | POST | `/trips/{ulid}/pauses/end` | — | 204 |

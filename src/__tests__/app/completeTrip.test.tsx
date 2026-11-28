@@ -6,6 +6,7 @@ import { ActionSheetIOS, Alert, Linking } from 'react-native';
 
 import { ApiError } from '@/api/errors';
 import { setLocale } from '@/i18n/t';
+import { markStatuses } from '@/test/markStatuses';
 import { renderTripRoutes } from '@/test/renderTripRoutes';
 import { headerTitles } from '@/test/renderWithProviders';
 
@@ -21,7 +22,7 @@ function pressAlertButton(text: string): void {
 }
 
 async function renderComplete() {
-  const view = await renderTripRoutes('on_the_road', '/trip/complete');
+  const view = await renderTripRoutes('on_the_road', '/trip/complete', markStatuses);
   await screen.findByTestId('pick-cmr');
   return view;
 }
@@ -161,8 +162,22 @@ describe('complete trip screen', () => {
     expect(getPathname()).toBe('/trip/complete');
   });
 
+  it('a trip with a status still unmarked is refused: the server says to mark them first, and the trip stays', async () => {
+    const { api, queryClient } = await renderTripRoutes('on_the_road', '/trip/complete');
+    await screen.findByTestId('pick-cmr');
+    const cabin = await api.cabin();
+    queryClient.setQueryData(['cabin'], { ...cabin, active: { ...cabin.active!, cmr_required_to_complete: false } });
+
+    await screen.findByText('Optional — you can upload it after completing. JPG, JPEG or PDF, up to 10 MB.');
+    await fireEvent.press(screen.getByRole('button', { name: 'Complete' }));
+    pressAlertButton('Complete');
+
+    expect(await screen.findByText('Mark all statuses first.')).toBeOnTheScreen();
+    expect((await api.cabin()).active).not.toBeNull();
+  });
+
   it('goes back to the cabin after completing, which now has no trip, and refreshes every cached trip', async () => {
-    const { api, getPathname, queryClient } = await renderTripRoutes('on_the_road', '/trip');
+    const { api, getPathname, queryClient } = await renderTripRoutes('on_the_road', '/trip', markStatuses);
     const invalidate = jest.spyOn(queryClient, 'invalidateQueries');
     chooseSheetButton(2);
     jest.mocked(DocumentPicker.getDocumentAsync).mockResolvedValueOnce({

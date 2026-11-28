@@ -16,9 +16,11 @@ import { createTestQueryClient } from './renderWithProviders';
 /**
  * The three real Trip-tab screens in one in-memory stack (`/trip`, `/trip/details`, `/trip/complete`), so a press
  * that navigates really lands on the next screen; any other path is a stub. Starts at `initialUrl` (default `/trip`).
+ * `prepare` runs on the mock before the first render, e.g. `markStatuses`.
  */
-export async function renderTripRoutes(scenario: MockApiOptions['scenario'], initialUrl = '/trip') {
+export async function renderTripRoutes(scenario: MockApiOptions['scenario'], initialUrl = '/trip', prepare?: (api: MockApi) => Promise<void>) {
   const api = new MockApi({ scenario, latencyMs: 0 });
+  await prepare?.(api);
   const queryClient = createTestQueryClient();
   const result = await renderRouter(
     {
