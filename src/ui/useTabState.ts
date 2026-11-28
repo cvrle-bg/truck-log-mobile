@@ -2,6 +2,7 @@ import { useCabin } from '@/api/queries';
 import { useT } from '@/i18n/useT';
 
 export interface TabState {
+  /** The app's name, „Toura”: the same in every language, with or without a trip on the road. */
   tripLabel: string;
   plannedLabel: string;
   /** Count of trips awaiting the driver's answer, as badge text; `null` hides the badge. */
@@ -16,7 +17,7 @@ export function useTabState(): TabState {
   const { data: cabin } = useCabin();
   const awaiting = cabin?.awaiting_answer ?? 0;
   return {
-    tripLabel: cabin?.active ? t('On the road') : t('Trip'),
+    tripLabel: 'Toura',
     plannedLabel: t('Planned trips'),
     plannedBadge: awaiting > 0 ? String(awaiting) : null,
     pauseLabel: t('Pause'),

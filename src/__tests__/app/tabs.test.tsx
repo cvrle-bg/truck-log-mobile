@@ -6,7 +6,7 @@ import { ApiProvider } from '@/api/ApiContext';
 import { MockApi } from '@/api/mock/MockApi';
 import type { ScenarioId } from '@/api/mock/scenarios';
 import { setLocale } from '@/i18n/t';
-import { createTestQueryClient, headerTitles } from '@/test/renderWithProviders';
+import { createTestQueryClient } from '@/test/renderWithProviders';
 
 import TabsLayout from '@/app/(tabs)/_layout';
 import MoreStack from '@/app/(tabs)/more/_layout';
@@ -54,12 +54,19 @@ function nativeTabs(): { key: string; title: string; badge: string | undefined; 
     .map((node) => ({ key: node.props.screenKey, title: node.props.title, badge: node.props.badgeValue, sf: node.props.iconResourceName }));
 }
 
+/** Title and large-title flag of every native stack header on screen. */
+function headerConfigs(): { title: string; largeTitle: boolean | undefined }[] {
+  return screen.container
+    .queryAll((node) => node.type === 'RNSScreenStackHeaderConfig')
+    .map((node) => ({ title: node.props.title, largeTitle: node.props.largeTitle }));
+}
+
 describe('tab layout', () => {
   it('shows four native tabs with their system icons', async () => {
     await renderTabs('on_the_road');
 
     await waitFor(() => expect(nativeTabs()).toEqual([
-      { key: 'trip', title: 'On the road', badge: undefined, sf: 'truck.box' },
+      { key: 'trip', title: 'Toura', badge: undefined, sf: 'truck.box' },
       { key: 'planned', title: 'Planned trips', badge: '1', sf: 'calendar' },
       { key: 'pause', title: 'Pause', badge: undefined, sf: 'pause.circle' },
       { key: 'more', title: 'More', badge: undefined, sf: 'ellipsis.circle' },
@@ -67,16 +74,16 @@ describe('tab layout', () => {
   });
 
   it.each([
-    ['on_the_road', 'On the road', '1'],
-    ['no_trip', 'Trip', '1'],
-    ['pause_running', 'On the road', '1'],
-    ['schengen_tight', 'On the road', '1'],
-    ['no_company', 'Trip', undefined],
-  ] as const)('%s: Trip tab „%s”, Planned badge %s', async (scenario, tripTitle, badge) => {
+    ['on_the_road', '1'],
+    ['no_trip', '1'],
+    ['pause_running', '1'],
+    ['schengen_tight', '1'],
+    ['no_company', undefined],
+  ] as const)('%s: „Toura” tab, Planned badge %s', async (scenario, badge) => {
     const { queryClient } = await renderTabs(scenario);
 
     await waitFor(() => expect(queryClient.getQueryState(['cabin'])?.status).toBe('success'));
-    await waitFor(() => expect(nativeTabs().slice(0, 2).map((tab) => [tab.title, tab.badge])).toEqual([[tripTitle, undefined], ['Planned trips', badge]]));
+    await waitFor(() => expect(nativeTabs().slice(0, 2).map((tab) => [tab.title, tab.badge])).toEqual([['Toura', undefined], ['Planned trips', badge]]));
   });
 
   it('refreshes the badge when the cabin is refetched', async () => {
@@ -90,17 +97,17 @@ describe('tab layout', () => {
     await waitFor(() => expect(nativeTabs()[1].badge).toBeUndefined());
   });
 
-  it('translates tab labels', async () => {
+  it('translates tab labels, but not the app name', async () => {
     setLocale('sr');
     await renderTabs('on_the_road');
 
-    await waitFor(() => expect(nativeTabs().map((tab) => tab.title)).toEqual(['Na putu', 'Planirane ture', 'Pauza', 'Više']));
+    await waitFor(() => expect(nativeTabs().map((tab) => tab.title)).toEqual(['Toura', 'Planirane ture', 'Pauza', 'Više']));
   });
 
-  it('opens the Trip tab with its large-title stack and the Schengen counter in the header', async () => {
+  it('opens the Toura tab with a plain header: no title, no large title, the Schengen counter on the right', async () => {
     await renderTabs('on_the_road');
 
-    expect(headerTitles()).toContain('Trip');
+    expect(headerConfigs()).toContainEqual({ title: '', largeTitle: false });
     expect((await screen.findAllByText('78/90')).length).toBeGreaterThan(0);
   });
 });

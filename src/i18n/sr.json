@@ -9,6 +9,7 @@
   "Attach the signed CMR.": "Priložite potpisani CMR.",
   "The reason must be between 3 and 500 characters.": "Razlog mora imati između 3 i 500 karaktera.",
   "A pause is already running, or the trip is not on the road.": "Pauza već traje, ili tura nije na putu.",
+  "A pause is running. End it first.": "Pauza traje. Prvo je završite.",
   "No pause is running.": "Nijedna pauza ne traje.",
   "The time cannot be in the future.": "Vreme ne može biti u budućnosti.",
   "The crossing before this one is also an exit.": "Prelazak pre ovog je takođe izlazak.",

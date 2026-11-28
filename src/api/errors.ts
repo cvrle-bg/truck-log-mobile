@@ -2,7 +2,7 @@ import type { T } from '@/i18n/t';
 
 export type ErrorCode =
   | 'trip.not_planned' | 'trip.already_active' | 'trip.truck_busy' | 'trip.not_behind_truck'
-  | 'trip.not_active' | 'trip.all_statuses_done' | 'trip.status_already_reached' | 'trip.cmr_required'
+  | 'trip.not_active' | 'trip.all_statuses_done' | 'trip.status_already_reached' | 'trip.cmr_required' | 'trip.pause_running'
   | 'validation.reason_length' | 'pause.not_allowed' | 'pause.none_running'
   | 'crossing.in_future' | 'crossing.before_also_exit' | 'crossing.before_also_entry' | 'crossing.after_also_exit' | 'crossing.after_also_entry'
   | 'crossing.exit_before_entry' | 'crossing.stay_overlaps' | 'crossing.undo_expired'
@@ -28,6 +28,7 @@ export const ERROR_KEYS: Record<ErrorCode, string> = {
   'trip.all_statuses_done': 'All statuses are already done.',
   'trip.status_already_reached': 'This status is already marked.',
   'trip.cmr_required': 'Attach the signed CMR.',
+  'trip.pause_running': 'A pause is running. End it first.',
   'validation.reason_length': 'The reason must be between 3 and 500 characters.',
   'pause.not_allowed': 'A pause is already running, or the trip is not on the road.',
   'pause.none_running': 'No pause is running.',

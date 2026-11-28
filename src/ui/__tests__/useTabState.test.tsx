@@ -16,15 +16,15 @@ async function tabsFor(scenario: ScenarioId, api = new MockApi({ scenario, laten
 
 describe('useTabState', () => {
   it.each([
-    ['on_the_road', 'On the road', '1'],
-    ['no_trip', 'Trip', '1'],
-    ['pause_running', 'On the road', '1'],
-    ['schengen_tight', 'On the road', '1'],
-    ['no_company', 'Trip', null],
-  ] as const)('%s: trip label %s, planned badge %s', async (scenario, tripLabel, badge) => {
+    ['on_the_road', '1'],
+    ['no_trip', '1'],
+    ['pause_running', '1'],
+    ['schengen_tight', '1'],
+    ['no_company', null],
+  ] as const)('%s: trip tab „Toura”, planned badge %s', async (scenario, badge) => {
     const tabs = await tabsFor(scenario);
 
-    expect(tabs.tripLabel).toBe(tripLabel);
+    expect(tabs.tripLabel).toBe('Toura');
     expect(tabs.plannedBadge).toBe(badge);
   });
 
@@ -32,12 +32,12 @@ describe('useTabState', () => {
     expect(await tabsFor('on_the_road')).toMatchObject({ plannedLabel: 'Planned trips', pauseLabel: 'Pause', moreLabel: 'More' });
   });
 
-  it('shows Trip and no badge before the cabin arrives', async () => {
+  it('shows Toura and no badge before the cabin arrives', async () => {
     const api = new MockApi({ scenario: 'on_the_road', latencyMs: 0 });
     jest.spyOn(api, 'cabin').mockReturnValue(new Promise(() => undefined));
     const { result } = await renderHook(() => useTabState(), { wrapper: providersWrapper(api) });
 
-    expect(result.current.tripLabel).toBe('Trip');
+    expect(result.current.tripLabel).toBe('Toura');
     expect(result.current.plannedBadge).toBeNull();
   });
 
@@ -48,8 +48,8 @@ describe('useTabState', () => {
     expect((await tabsFor('on_the_road', api)).plannedBadge).toBe('12');
   });
 
-  it('translates the labels', async () => {
+  it('translates the labels, but not the app name', async () => {
     setLocale('sr');
-    expect(await tabsFor('on_the_road')).toMatchObject({ tripLabel: 'Na putu', plannedLabel: 'Planirane ture', pauseLabel: 'Pauza', moreLabel: 'Više' });
+    expect(await tabsFor('on_the_road')).toMatchObject({ tripLabel: 'Toura', plannedLabel: 'Planirane ture', pauseLabel: 'Pauza', moreLabel: 'Više' });
   });
 });

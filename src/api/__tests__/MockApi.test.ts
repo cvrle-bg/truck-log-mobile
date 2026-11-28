@@ -131,11 +131,12 @@ describe('MockApi actions', () => {
     await expect(api.sendStatusLocation(trip.ulid, trip.next_status_ulid!, { lat: 45.1, lng: 19.2 })).resolves.toBeUndefined();
   });
 
-  it('advanceStatus ends a running pause', async () => {
+  it('advanceStatus and completeTrip are refused while a pause runs, and the pause stays', async () => {
     const api = make('pause_running');
     const trip = (await api.cabin()).active!;
-    await api.advanceStatus(trip.ulid, trip.next_status_ulid!);
-    expect((await api.cabin()).active?.open_pause).toBeNull();
+    await expect(api.advanceStatus(trip.ulid, trip.next_status_ulid!)).rejects.toMatchObject({ code: 'trip.pause_running' });
+    await expect(api.completeTrip(trip.ulid, null)).rejects.toMatchObject({ code: 'trip.pause_running' });
+    expect((await api.cabin()).active?.open_pause).not.toBeNull();
   });
 
   it('startTrip is blocked with the trip start_block code and params', async () => {

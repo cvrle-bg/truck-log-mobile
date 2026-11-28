@@ -9,9 +9,9 @@ import { queryKeys, useApiMutation, useCabin } from '@/api/queries';
 import type { Coords, Trip, TripStatus, TripStop, Ulid } from '@/api/types';
 import { haptic } from '@/device/haptics';
 import { getQuickPosition } from '@/device/location';
-import { cancelPauseReminder } from '@/device/notifications';
 import { openNavigation } from '@/device/maps';
 import { callNumber, openLink } from '@/device/links';
+import { RunningPause } from '@/features/pause/RunningPause';
 import { EuCrossingButton } from '@/features/trip/EuCrossingButton';
 import { StatusTimeline } from '@/features/trip/StatusTimeline';
 import { lastKnownPositionKey, useLastKnownPosition } from '@/features/trip/useLastKnownPosition';
@@ -39,14 +39,14 @@ export default function CabinScreen() {
 
   if (isPending) {
     return (
-      <Screen title={t('Trip')}>
+      <Screen>
         <ActivityIndicator testID="cabin-loading" />
       </Screen>
     );
   }
   if (!cabin) {
     return (
-      <Screen title={t('Trip')}>
+      <Screen>
         <Text style={[styles.message, { color: colors.secondaryText }]}>{errorText(error, t)}</Text>
         <BigButton tone="neutral" label={t('Try again')} onPress={() => void refetch()} />
       </Screen>
@@ -88,7 +88,6 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
 
   /** Success handler of „next status”. */
   function onStatusAdvanced(status: TripStatus, variables: AdvanceVariables): void {
-    void cancelPauseReminder();
     void reportPosition(variables.tripUlid, status.ulid);
   }
 
@@ -117,6 +116,7 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
   }
 
   const cmrUrl = trip.cmr?.url ?? null;
+  const pause = trip.open_pause;
 
   return (
     <>
@@ -129,9 +129,10 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
         </Text>
       </View>
 
-      <EuCrossingButton inEu={cabin.in_eu} canEnterEu={cabin.can_enter_eu} />
+      {/* A running pause holds the trip (decided 28.11.): no crossing, status or completing until „End pause”; the server refuses them too. */}
+      {pause ? <RunningPause trip={trip} pause={pause} /> : <EuCrossingButton inEu={cabin.in_eu} canEnterEu={cabin.can_enter_eu} />}
 
-      <StatusTimeline statuses={trip.statuses} nextStatusUlid={trip.next_status_ulid} onAdvance={pressNextStatus} advancing={advance.isPending} />
+      <StatusTimeline statuses={trip.statuses} nextStatusUlid={pause ? null : trip.next_status_ulid} onAdvance={pressNextStatus} advancing={advance.isPending} />
 
       <View style={styles.finish}>
         {cmrUrl ? (
@@ -139,8 +140,12 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
             <ListRow testID="cmr-uploaded" icon="doc" title={t('CMR uploaded.')} subtitle={trip.cmr?.file_name} onPress={() => void guarded(() => openLink(cmrUrl))} />
           </ListSection>
         ) : null}
-        <BigButton testID="complete-trip" tone="success" icon="check" label={t('Complete trip')} onPress={() => router.push('/trip/complete')} />
-        {trip.cmr_required_to_complete ? <Text style={[styles.hint, { color: colors.secondaryText }]}>{t('You attach the signed CMR when completing.')}</Text> : null}
+        {pause ? null : (
+          <>
+            <BigButton testID="complete-trip" tone="success" icon="check" label={t('Complete trip')} onPress={() => router.push('/trip/complete')} />
+            {trip.cmr_required_to_complete ? <Text style={[styles.hint, { color: colors.secondaryText }]}>{t('You attach the signed CMR when completing.')}</Text> : null}
+          </>
+        )}
       </View>
 
       <ListSection header={t('Navigate')}>
@@ -162,8 +167,6 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
       <ListSection>
         <ListRow testID="trip-details" icon="doc" title={t('Trip details')} onPress={() => router.push('/trip/details')} />
       </ListSection>
-
-      <PlannedLink planned={cabin.planned_total} awaiting={cabin.awaiting_answer} />
     </>
   );
 }
@@ -175,7 +178,6 @@ function NoTrip({ cabin }: { cabin: CabinData }) {
     <>
       <Text style={[styles.empty, { color: colors.text }]}>{t('No trips to drive.')}</Text>
       <CallDispatcher phone={cabin.dispatcher_phone} />
-      <PlannedLink planned={cabin.planned_total} awaiting={cabin.awaiting_answer} />
     </>
   );
 }
@@ -198,26 +200,6 @@ function CallDispatcher({ phone }: { phone: string | null }) {
         })
       }
     />
-  );
-}
-
-/** One line to the planned trips with how many wait for an answer; hidden when there are none. */
-function PlannedLink({ planned, awaiting }: { planned: number; awaiting: number }) {
-  const t = useT();
-  const router = useRouter();
-  if (planned === 0) {
-    return null;
-  }
-  return (
-    <ListSection>
-      <ListRow
-        testID="planned-link"
-        icon="calendar"
-        title={t('Planned trips')}
-        value={awaiting > 0 ? t('Waiting for an answer: :count', { count: awaiting }) : undefined}
-        onPress={() => router.navigate('/planned')}
-      />
-    </ListSection>
   );
 }
 

@@ -1,11 +1,9 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 import * as Location from 'expo-location';
-import * as Notifications from 'expo-notifications';
 import { ActionSheetIOS, Linking } from 'react-native';
 
 import { ApiError } from '@/api/errors';
 import { MockApi } from '@/api/mock/MockApi';
-import { headerTitles } from '@/test/renderWithProviders';
 import { renderTripRoutes } from '@/test/renderTripRoutes';
 import { resetLocationPermissionMemory } from '@/device/location';
 import { setLocale } from '@/i18n/t';
@@ -28,7 +26,6 @@ describe('cabin: on the road', () => {
   it('shows the trip, plates, ticked statuses with time and place, the next one as a button and the rest dimmed', async () => {
     await renderCabin();
 
-    expect(headerTitles()).toContain('Trip');
     expect(screen.getByText('Beograd → München')).toBeOnTheScreen();
     expect(screen.getByText('TR-2026-0142')).toBeOnTheScreen();
     expect(screen.getByText('Vehicle: BG 1234-AB · Trailer: BG 567-PR')).toBeOnTheScreen();
@@ -52,19 +49,11 @@ describe('cabin: on the road', () => {
     expect(screen.getByText('5 Mar 2024, 09:15 · Beograd')).toBeOnTheScreen();
   });
 
-  it('shows the hint to attach the CMR when completing, and the Planned row with the awaiting count', async () => {
+  it('shows the hint to attach the CMR when completing, and no Planned row (the Planned tab has them)', async () => {
     await renderCabin();
 
     expect(screen.getByText('You attach the signed CMR when completing.')).toBeOnTheScreen();
-    expect(screen.getByText('Waiting for an answer: 1')).toBeOnTheScreen();
-  });
-
-  it('opens the planned list from the Planned row', async () => {
-    const { getPathname } = await renderCabin();
-
-    await fireEvent.press(screen.getByTestId('planned-link'));
-
-    await waitFor(() => expect(getPathname()).toBe('/planned'));
+    expect(screen.queryByText('Waiting for an answer: 1')).toBeNull();
   });
 
   it('opens the trip details screen', async () => {
@@ -113,14 +102,6 @@ describe('cabin: CMR link from the server', () => {
 });
 
 describe('cabin: next status', () => {
-  it('cancels the pause reminder when the next status is marked', async () => {
-    await renderCabin();
-
-    await fireEvent.press(screen.getByRole('button', { name: 'Prošao granicu' }));
-
-    await waitFor(() => expect(Notifications.cancelScheduledNotificationAsync).toHaveBeenCalledWith('pause-reminder'));
-  });
-
   it('a double tap while the call is running advances exactly once, with the next status ulid the server gave', async () => {
     const { api } = await renderCabin();
     const cabin = await api.cabin();
@@ -300,18 +281,15 @@ describe('cabin: navigation and call', () => {
 });
 
 describe('cabin: other scenarios', () => {
-  it('no_trip: says there is no trip, links to Planned with the awaiting count, offers the call', async () => {
-    const { getPathname } = await renderCabin('no_trip');
+  it('no_trip: says there is no trip and offers the call; the planned trips are on their own tab', async () => {
+    await renderCabin('no_trip');
 
     expect(screen.getByText('No trips to drive.')).toBeOnTheScreen();
-    expect(screen.getByText('Waiting for an answer: 1')).toBeOnTheScreen();
+    expect(screen.queryByText('Waiting for an answer: 1')).toBeNull();
     expect(screen.getByRole('button', { name: 'Call dispatcher' })).toBeOnTheScreen();
     expect(screen.queryByTestId('next-status')).toBeNull();
     expect(screen.queryByTestId('complete-trip')).toBeNull();
     expect(screen.queryByTestId('eu-crossing')).toBeNull();
-
-    await fireEvent.press(screen.getByTestId('planned-link'));
-    await waitFor(() => expect(getPathname()).toBe('/planned'));
   });
 
   it('no_company: only the empty message — no Planned link, no call', async () => {
@@ -322,13 +300,20 @@ describe('cabin: other scenarios', () => {
     expect(screen.queryByRole('button', { name: 'Call dispatcher' })).toBeNull();
   });
 
-  it('pause_running: the cabin looks the same and advancing a status still works', async () => {
-    const { api } = await renderCabin('pause_running');
-    const advance = jest.spyOn(api, 'advanceStatus');
+  it('pause_running: the pause holds the trip (no next status, no completing, no EU button) until „End pause”', async () => {
+    await renderCabin('pause_running');
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Prošao granicu' }));
+    expect(await screen.findByTestId('pause-running')).toBeOnTheScreen();
+    expect(screen.queryByTestId('next-status')).toBeNull();
+    expect(screen.queryByTestId('complete-trip')).toBeNull();
+    expect(screen.queryByTestId('eu-crossing')).toBeNull();
+    expect(screen.getByText('Prošao granicu')).toBeOnTheScreen();
 
-    await waitFor(() => expect(advance).toHaveBeenCalledTimes(1));
+    await fireEvent.press(screen.getByTestId('end-pause'));
+
+    expect(await screen.findByRole('button', { name: 'Prošao granicu' })).toBeOnTheScreen();
+    expect(screen.getByTestId('complete-trip')).toBeOnTheScreen();
+    expect(screen.queryByTestId('pause-running')).toBeNull();
   });
 
   it('schengen_tight: five statuses are reached, the next is „Istovar”', async () => {

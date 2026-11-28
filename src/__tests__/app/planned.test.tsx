@@ -1,4 +1,5 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import { router } from 'expo-router';
 
 import { ApiError } from '@/api/errors';
 import { MockApi } from '@/api/mock/MockApi';
@@ -202,7 +203,10 @@ describe('planned trip detail', () => {
     await fireEvent.press(await screen.findByTestId('start-trip'));
     await waitFor(() => expect(getPathname()).toBe('/trip'));
 
-    await fireEvent.press(await screen.findByTestId('planned-link'));
+    // The driver goes back through the Planned tab: the cabin has no Planned row.
+    await act(async () => {
+      router.navigate('/planned');
+    });
 
     await waitFor(() => expect(getPathname()).toBe('/planned'));
     expect(await screen.findByTestId(`planned-${NOVI_SAD}`)).toBeOnTheScreen();

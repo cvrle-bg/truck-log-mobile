@@ -158,6 +158,10 @@ export class MockApi implements Api {
   advanceStatus(tripUlid: Ulid, expectedStatusUlid: Ulid): Promise<TripStatus> {
     return this.act(() => {
       const trip = this.activeTripOrFail(tripUlid);
+      // The server's rule, played back: no status while a pause runs (decided 28.11.).
+      if (trip.open_pause) {
+        throw new ApiError('trip.pause_running');
+      }
       if (trip.next_status_ulid !== expectedStatusUlid) {
         throw new ApiError('trip.status_already_reached');
       }
@@ -168,7 +172,6 @@ export class MockApi implements Api {
       status.place_name = this.data.places[status.ulid] ?? null;
       trip.current_status_ulid = status.ulid;
       trip.next_status_ulid = trip.statuses[index + 1]?.ulid ?? null;
-      trip.open_pause = null;
       return status;
     });
   }
@@ -179,7 +182,9 @@ export class MockApi implements Api {
 
   completeTrip(ulid: Ulid, _cmr: LocalFile | null): Promise<void> {
     return this.act(() => {
-      this.activeTripOrFail(ulid);
+      if (this.activeTripOrFail(ulid).open_pause) {
+        throw new ApiError('trip.pause_running');
+      }
       this.data.active = null;
       for (const other of this.data.planned) {
         if (other.start_block?.code === 'trip.already_active') {
