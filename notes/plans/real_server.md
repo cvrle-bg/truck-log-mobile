@@ -11,11 +11,24 @@ Server je spreman (27.11.). Razlike servera od tipova aplikacije: `truck-log/.su
 28.11. Prva proba na telefonu: aplikacija na lokalnom serveru (`.env`: `http://192.168.1.12/api/v1`), demo vozač `demo.driver1@example.test` / `password`. Prijava, kabina, planirane, pauze, Šengen, firma, vozila, zahtevi i obaveštenja odgovaraju 200. Zadaci 16–19 još nisu počeli.
 
 - [ ] 16. Konačan ugovor sa serverom (tipovi, šifre grešaka, `API.md`), podrazumevano pravi server
-- [ ] 17. [[features/login|Prijava]] sa 2FA, zamena tokena na 7 dana (jezik prati telefon — [[decisions/2026_11_28_pause_and_language|odluka 28.11.]])
-- [ ] 18. [[features/cmr_in_app|CMR u aplikaciji]]
-- [ ] 19. Lokacija pauze i [[features/movement_tracking|praćenje kretanja]]
+- [ ] 17. Prijava sa 2FA, zamena tokena na 7 dana (jezik prati telefon — odluka 28.11.)
+- [ ] 18. CMR u aplikaciji
+- [ ] 19. Lokacija pauze i praćenje kretanja
 - [ ] „Završi turu” samo kad server kaže `can_complete` (vozač tek posle svih statusa; odluka 28.11.)
-- [ ] Obaveštenje vozaču `trip_completed` kad mu neko drugi završi turu ([[decisions/2026_11_28_web_changes|odluka 28.11.]]), kasnije i push
+- [ ] Obaveštenje vozaču `trip_completed` kad mu neko drugi završi turu (odluka 28.11.), kasnije i push
 - [ ] Na kraju: pregledi, krug ispravki
+- [ ] EU dugme i tokom pauze (odluka 28.11. posle pregleda servera)
 
-← [[plans/index|Planovi]]
+## Šta treba da radi
+- **Prijava:** Email i lozinka; dolazi 2FA kod i zamena tokena na 7 dana. Token u sistemskom sefu (Keychain „samo ovaj uređaj”, Android Keystore), bez rezervnih kopija.
+- **CMR u aplikaciji:** CMR se učita sa prijavom samo u memoriju i prikaže u aplikaciji; nema čuvanja ni deljenja, samo screenshot. iPhone prikazuje PDF sam, Android preko pdf.js sa našeg servera.
+- **Praćenje kretanja:** Samo dok je tura aktivna i traje pauza ili status koji se ne kreće. Pauza: >30 km/h duže od 3 min → upozorenje vozaču, posle 5 min glasnije, vlasnik posle 10 min. Status: >500 m od mesta → podsetnik. Dozvola „Uvek” tek pri prvoj takvoj pauzi/statusu. Putanja se ne šalje. Radi tek u pravom buildu.
+
+## Odluke
+- 26.11. Samo srpski; bez izbora jezika i prekidača obaveštenja. (Jezik promenjen 28.11.: prati telefon, izbor u aplikaciji.)
+- 26.11. Nepoznata greška → „nešto nije u redu”, nikad tekst servera.
+- 26.11. CMR samo u aplikaciji, ništa se ne čuva.
+- 26.11. Praćenje kretanja samo tokom aktivne ture i pauze/statusa koji se ne kreće; putanja se ne šalje; ne okida „Na šlepu”.
+- 28.11. Obaveštenje „vožnja tokom pauze” vlasniku ne nosi broj telefona (server).
+
+← [[README|Početna]]
