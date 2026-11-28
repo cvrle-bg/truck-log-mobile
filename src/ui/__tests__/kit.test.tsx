@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { Platform, Text } from 'react-native';
 
+import { refreshableScrollViews } from '@/test/pullToRefresh';
 import { headerTitles, renderWithProviders } from '@/test/renderWithProviders';
 import { BigButton } from '@/ui/BigButton';
 import { ListRow } from '@/ui/ListRow';
@@ -183,5 +184,29 @@ describe('Screen', () => {
 
     expect(screen.getByText('list')).toBeOnTheScreen();
     expect(headerTitles()).toEqual(['Planned trips']);
+  });
+
+  it('can be pulled down to refresh (decided 28.11.)', async () => {
+    await renderWithProviders(
+      <Screen title="Company">
+        <Text>content</Text>
+      </Screen>,
+    );
+
+    expect(refreshableScrollViews()).toHaveLength(1);
+  });
+
+  it.each([
+    ['opts out (forms, settings)', { refreshable: false }],
+    ['brings its own list (the list gets the control)', { scroll: false }],
+  ] as const)('has no pull to refresh when it %s', async (_, props) => {
+    await renderWithProviders(
+      <Screen title="Settings" {...props}>
+        <Text>content</Text>
+      </Screen>,
+    );
+
+    expect(screen.getByText('content')).toBeOnTheScreen();
+    expect(refreshableScrollViews()).toHaveLength(0);
   });
 });

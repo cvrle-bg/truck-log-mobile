@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { useCallback } from 'react';
 
 import { useT } from '@/i18n/useT';
 import { toast } from '@/ui/toast';
@@ -28,6 +29,16 @@ export const queryKeys = {
 export function useMe() {
   const api = useApi();
   return useQuery({ queryKey: queryKeys.me, queryFn: () => api.me() });
+}
+
+/**
+ * Refresh (pull down, a second tap on the open tab; decided 28.11.): the server may have changed anything the app shows —
+ * the web, the dispatcher — so every query goes stale; the ones on screen refetch now, the rest when they are shown.
+ * Resolves when the refetches settle; a failure stays with its query.
+ */
+export function useRefreshAll(): () => Promise<void> {
+  const queryClient = useQueryClient();
+  return useCallback(() => queryClient.invalidateQueries(), [queryClient]);
 }
 
 export function useCabin() {

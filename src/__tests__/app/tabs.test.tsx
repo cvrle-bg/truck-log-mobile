@@ -1,11 +1,12 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { Slot } from 'expo-router';
-import { renderRouter, screen, waitFor } from 'expo-router/testing-library';
+import { act, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 
 import { ApiProvider } from '@/api/ApiContext';
 import { MockApi } from '@/api/mock/MockApi';
 import type { ScenarioId } from '@/api/mock/scenarios';
 import { setLocale } from '@/i18n/t';
+import { markStatuses } from '@/test/markStatuses';
 import { createTestQueryClient } from '@/test/renderWithProviders';
 
 import TabsLayout from '@/app/(tabs)/_layout';
@@ -61,6 +62,14 @@ function headerConfigs(): { title: string; largeTitle: boolean | undefined }[] {
     .map((node) => ({ title: node.props.title, largeTitle: node.props.largeTitle }));
 }
 
+/** The native tab bar reports a tap on `tab` (iOS host in jest); `isRepeated` when that tab is already open. */
+async function tapTab(tab: string, isRepeated: boolean): Promise<void> {
+  const [host] = screen.container.queryAll((node) => node.type === 'RNSTabsHostIOS');
+  await act(async () => {
+    host.props.onTabSelected({ nativeEvent: { selectedScreenKey: tab, provenance: 0, actionOrigin: 'user', isRepeated } });
+  });
+}
+
 describe('tab layout', () => {
   it('shows four native tabs with their system icons', async () => {
     await renderTabs('on_the_road');
@@ -102,6 +111,22 @@ describe('tab layout', () => {
     await renderTabs('on_the_road');
 
     await waitFor(() => expect(nativeTabs().map((tab) => tab.title)).toEqual(['Toura', 'Planirane ture', 'Pauza', 'Više']));
+  });
+
+  it('a second tap on the open tab refreshes; switching tabs does not (decided 28.11.)', async () => {
+    const { api } = await renderTabs('on_the_road');
+    expect((await screen.findAllByText('Beograd → München')).length).toBeGreaterThan(0);
+    // The owner closes the trip on the web.
+    await markStatuses(api);
+    await api.completeTrip((await api.cabin()).active!.ulid, null);
+
+    await tapTab('planned', false);
+    await tapTab('trip', false);
+    expect(screen.queryByText('No trips to drive.')).toBeNull();
+
+    await tapTab('trip', true);
+
+    expect(await screen.findByText('No trips to drive.')).toBeOnTheScreen();
   });
 
   it('opens the Toura tab titled „Toura” in a small header (no large title), the Schengen counter on the right', async () => {

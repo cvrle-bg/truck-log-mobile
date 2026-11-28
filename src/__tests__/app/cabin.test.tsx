@@ -7,6 +7,7 @@ import { MockApi } from '@/api/mock/MockApi';
 import { headerTitles } from '@/test/renderWithProviders';
 import { renderTripRoutes } from '@/test/renderTripRoutes';
 import { markStatuses } from '@/test/markStatuses';
+import { pullToRefresh } from '@/test/pullToRefresh';
 import { resetLocationPermissionMemory } from '@/device/location';
 import { setLocale } from '@/i18n/t';
 
@@ -277,6 +278,20 @@ describe('cabin: no navigation, and the call', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Call dispatcher' }));
 
     expect(await screen.findByText('Something went wrong. Try again.')).toBeOnTheScreen();
+  });
+});
+
+describe('cabin: pull to refresh', () => {
+  it('pulling down refetches: a trip the owner completed on the web is gone (decided 28.11.)', async () => {
+    const { api } = await renderCabin();
+    // The owner closes the trip on the web: the server changes, the app does not know yet.
+    await markStatuses(api);
+    await api.completeTrip((await api.cabin()).active!.ulid, null);
+    expect(screen.getByText('Beograd → München')).toBeOnTheScreen();
+
+    await pullToRefresh();
+
+    expect(await screen.findByText('No trips to drive.')).toBeOnTheScreen();
   });
 });
 

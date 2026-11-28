@@ -9,6 +9,7 @@ import { MockApi } from '@/api/mock/MockApi';
 import { loadLanguageChoice } from '@/i18n/languagePreference';
 import { setLocale } from '@/i18n/t';
 import { headerTitles } from '@/test/renderWithProviders';
+import { pullToRefresh } from '@/test/pullToRefresh';
 import { renderMoreRoutes } from '@/test/renderMoreRoutes';
 
 
@@ -427,6 +428,16 @@ describe('Notifications', () => {
 
     await screen.findByTestId(`notification-${NTFC_TRIP_ASSIGNED}`);
     expect(screen.getAllByTestId(/^notification-/)[0].props.testID).toBe(`notification-${NTFC_TRIP_ASSIGNED}`);
+  });
+
+  it('pulling down refetches the list', async () => {
+    const { api } = await openNotifications();
+    await screen.findByTestId(`notification-${NTFC_TRIP_ASSIGNED}`);
+    const list = jest.spyOn(api, 'notifications');
+
+    await pullToRefresh();
+
+    await waitFor(() => expect(list).toHaveBeenCalled());
   });
 
   it('no_company: the two request notifications, unread', async () => {

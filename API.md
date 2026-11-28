@@ -98,7 +98,7 @@ NewCrossing   { kind: 'stay', entered_at, exited_at } | { kind: 'single', direct
 Company       { ulid, name, phone, address, city, country }
 MyVehicles    { truck: Vehicle | null, trailer: Vehicle | null }
 CompanyRequest{ ulid, company: Company, requested_at }
-AppNotification { ulid, kind: 'trip_assigned' | 'trip_cancelled' | 'vehicle_assigned' | 'status_check' | 'driver_requested' | 'bond_ended',
+AppNotification { ulid, kind: 'trip_assigned' | 'trip_cancelled' | 'trip_completed' | 'vehicle_assigned' | 'status_check' | 'driver_requested' | 'bond_ended',
                 title, body, target: { screen: 'trip' | 'planned' | 'requests' | 'vehicles', trip_ulid? } | null, created_at, read_at }
 NotificationPrefs { trips, status_checks, company }   // booleans
 ```

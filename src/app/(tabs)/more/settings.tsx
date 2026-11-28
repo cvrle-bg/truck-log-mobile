@@ -78,7 +78,7 @@ export default function SettingsScreen() {
   }
 
   return (
-    <Screen title={t('Settings')}>
+    <Screen title={t('Settings')} refreshable={false}>
       <ListSection header={t('Profile')}>
         <ListRow testID="settings-name" title={t('Name')} value={me?.name} />
         <ListRow title={t('Email address')} value={me?.email} />

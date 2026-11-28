@@ -1,5 +1,6 @@
 import { NativeTabs } from 'expo-router/native-tabs';
 
+import { useRefreshAll } from '@/api/queries';
 import { usePauseReminderSync } from '@/features/pause/usePauseReminderSync';
 import { icons } from '@/ui/icons';
 import { useTabState } from '@/ui/useTabState';
@@ -7,9 +8,20 @@ import { useTabState } from '@/ui/useTabState';
 /** System tab bar (iOS UITabBar, Android Material bottom navigation); each tab holds its own native stack. */
 export default function TabsLayout() {
   const tabs = useTabState();
+  const refreshAll = useRefreshAll();
   usePauseReminderSync();
   return (
-    <NativeTabs>
+    <NativeTabs
+      screenListeners={({ navigation }) => ({
+        // A second tap on the open tab refreshes it (decided 28.11.). The tab bar reports it before navigating, so the
+        // tab is still the focused one; the native back-to-the-list and scroll-to-top stay.
+        tabPress: () => {
+          if (navigation.isFocused()) {
+            void refreshAll();
+          }
+        },
+      })}
+    >
       <NativeTabs.Trigger name="trip">
         <NativeTabs.Trigger.Label>{tabs.tripLabel}</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf={icons.truck.ios} md={icons.truck.android} />

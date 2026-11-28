@@ -26,7 +26,7 @@ export default function CompleteTripScreen() {
 
   if (!trip) {
     return (
-      <Screen title={t('Complete trip')}>
+      <Screen title={t('Complete trip')} refreshable={false}>
         <Text style={[styles.empty, { color: colors.secondaryText }]}>{t('No trips to drive.')}</Text>
       </Screen>
     );
@@ -84,7 +84,7 @@ function CompleteForm({ trip }: { trip: Trip }) {
   }
 
   return (
-    <Screen title={t('Complete trip')}>
+    <Screen title={t('Complete trip')} refreshable={false}>
       <ListSection
         header={t('CMR')}
         footer={t(trip.cmr_required_to_complete ? 'Attach the signed CMR to complete the trip. JPG, JPEG or PDF, up to 10 MB.' : 'Optional — you can upload it after completing. JPG, JPEG or PDF, up to 10 MB.')}

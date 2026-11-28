@@ -8,6 +8,7 @@ import { notificationHref } from '@/features/more/notificationHref';
 import { dayAndTime } from '@/format/time';
 import { useT } from '@/i18n/useT';
 import { Screen } from '@/ui/Screen';
+import { useRefreshControl } from '@/ui/useRefreshControl';
 import { useColors } from '@/ui/theme';
 
 /** Server messages, newest first; unread ones are bold with a dot. Tapping marks one read and opens what it is about. */
@@ -17,6 +18,7 @@ export default function NotificationsScreen() {
   const router = useRouter();
   const { data: notifications, error, isPending, refetch } = useNotifications();
   const markRead = useApiMutation((ulid: Ulid, api) => api.markNotificationRead(ulid), { invalidate: [queryKeys.notifications] });
+  const refreshControl = useRefreshControl();
 
   function open(notification: AppNotification): void {
     if (notification.read_at === null) {
@@ -44,6 +46,7 @@ export default function NotificationsScreen() {
         keyExtractor={(notification) => notification.ulid}
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.list}
+        refreshControl={refreshControl}
         ListEmptyComponent={<EmptyMessage testID="notifications-empty" text={t('No notifications.')} />}
         renderItem={({ item }) => {
           const unread = item.read_at === null;
