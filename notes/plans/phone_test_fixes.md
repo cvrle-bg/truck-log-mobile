@@ -14,7 +14,7 @@ date: 2026-11-27
 - [x] 5. Jezik prati telefon i menja se u aplikaciji (Više → Podešavanja → Jezik) — to je već radilo; tekstovi dozvola na oba jezika u [[tickets/t_001_native_build|T-001]] — [[decisions/2026_11_28_pause_and_language|odluka 28.11.]]
 - [x] 6. Naslov ekrana na tabu Toura: „Toura” (ranije je ostao „Trip” — jedno mesto u kodu nije bilo zamenjeno)
 - [x] 7. Bez strelice na redovima bez podmenija: vrste pauze, jezik, scenario, telefon firme, odjava, napusti firmu, CMR
-- [x] 8. Dva reda za navigaciju: ostaje red za svaku stanicu; [[improvements/navigation_next_stop|samo sledeća stanica]] za kasnije
+- [x] 8. Navigacija sklonjena sa taba Toura za sada; stanice (tip, adresa, termin) su u Detaljima ture — [[improvements/navigation|za kasnije]]
 - [x] 9. Završetak tek posle poslednjeg statusa — aplikacija ([[decisions/2026_11_28_complete_after_statuses|odluka]]); server i web radi druga sesija
 
 ← [[plans/index|Planovi]]

@@ -1,12 +1,16 @@
 ---
-title: Navigacija do sledeće stanice
+title: Navigacija do stanica
 status: ideja
 date: 2026-11-28
 ---
-# Navigacija do sledeće stanice
+# Navigacija do stanica
 
-Sada je na tabu Toura po jedan red za navigaciju za svaku stanicu ture. Ideja: samo sledeća stanica — do utovara dok se ne utovari, posle toga do istovara.
+28.11. sklonjena sa taba Toura (vlasnik) — razmotriti kasnije. Adrese stanica (tip, adresa, termin) su u Detaljima ture.
 
-Vlasnik, 28.11.: za sada ostaje ovako; videćemo kako se funkcionalnost razvija. [[questions/navigation_rows|Pitanje]]
+Opcije kad se vrati:
+- red za svaku stanicu, kao što je bilo (utovar, istovar, međustanice)
+- samo sledeća stanica — do utovara dok se ne utovari, posle toga do istovara
+
+Kod je ostao, ne koristi se: `src/device/maps.ts` (Apple Maps / Google Maps / Waze), `src/format/distance.ts` (vazdušna udaljenost), `src/features/trip/useLastKnownPosition.ts`. [[questions/navigation_rows|Pitanje]]
 
 ← [[improvements/index|Unapređenja]]
