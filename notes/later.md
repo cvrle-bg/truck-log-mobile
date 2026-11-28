@@ -3,13 +3,13 @@
 Sve što nije urađeno. Kad nešto krene, prelazi u plan.
 
 ## Čeka tvoju odluku
-- **Apple nalog** za pravi build: besplatno (Xcode, 7 dana) ili Apple Developer (99 $/god, TestFlight) — [[plans/phase_2_native_build|Faza 2]].
 - **Tekst o praćenju i privatnost:** Tekst pre traženja dozvole „Uvek” i politiku privatnosti pre objave treba da pogleda pravnik.
 
 ## Na serveru (truck-log sesija)
 - (ništa — `trip_completed` urađen 28.11.)
 
 ## Sledeća faza (pravi build)
+- **Plaćen Apple nalog** (99 $/god): push na iPhone-u, TestFlight za druge vozače, App Store. Do tada iPhone preko Xcode-a (odluka 28.11., [[plans/phase_2_native_build|Faza 2]]).
 - **Push obaveštenja:** Obaveštenja sa servera stižu na telefon i kad je aplikacija zatvorena. Odlučeno 28.11. (promene sa weba): prvo „turu je završio neko drugi” (`trip_completed`), pa sva postojeća obaveštenja vozaču.
   
   - **Tehnika:** Expo push servis (FCM za Android, APNs za iOS). Aplikacija pošalje serveru svoj Expo push token, server šalje preko Expo-a.

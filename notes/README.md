@@ -1,12 +1,12 @@
 # Toura vozačka aplikacija
 
-**Sada:** ništa — [[plans/phone_test_fixes|ispravke sa probe]] gotove. Server je gotov, u ispravkama posle pregleda.
+**Sada:** [[plans/phase_2_native_build|pravi build]] na tvom iPhone-u — besplatno, preko Xcode-a. Server je gotov, u ispravkama posle pregleda.
 
 **Čeka:**
 - Server spreman za aplikaciju — nove stvari u [[plans/real_server|Pravi server]] (polja, šifre, `trip_completed`)
 - Tvoja proba na telefonu sa lokalnim serverom ([[plans/real_server|Pravi server]])
 - [[plans/real_server|Pravi server]] — može da počne (posebna sesija)
-- [[plans/phase_2_native_build|Pravi build]] — tvoja odluka o Apple nalogu
+- Tvoje: sertifikat u Xcode-u i Režim za programere na telefonu ([[plans/phase_2_native_build|Faza 2]])
 
 **Urađeno skoro:**
 - 28.11. Logo na splash-u (vidi se u pravom buildu)
