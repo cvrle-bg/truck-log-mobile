@@ -9,5 +9,7 @@ date: 2026-11-28
 - Vlasnik ili admin može da završi turu i tokom pauze; pauza se tada završava sa turom.
 - Tab Toura nema red „Planirane ture” — ima svoj tab.
 - Jezik prati telefon, a vozač ga menja u aplikaciji (Podešavanja → Jezik). Menja odluku od 26.11. („samo srpski”).
+- Naslov ekrana na tabu Toura je „Toura” (mali).
+- Strelica (›) samo na redovima koji vode dalje: novi ekran ili meni izbora. Redovi koji odmah nešto urade (vrsta pauze, jezik, poziv, odjava, CMR) je nemaju.
 
 ← [[decisions/index|Odluke]]

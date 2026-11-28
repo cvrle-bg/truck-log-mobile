@@ -3,6 +3,7 @@
 Jedan red po završenom poslu, najnovije gore. Plan sa detaljima ostaje u `plans/` i posle završetka.
 
 ## Novembar 2026
+- 28.11. Naslov „Toura” na tabu Toura; bez strelice na redovima bez podmenija — [[plans/phone_test_fixes|Ispravke sa probe]]
 - 28.11. Pauza i kvar zadržavaju turu: aplikacija i server (i web) odbijaju status i završetak, na tabu Toura „Završi pauzu”; bez reda „Planirane ture” — [[plans/phone_test_fixes|Ispravke sa probe]]
 - 27.11. Tab „Toura”, kabina bez naslova „Trip” — [[plans/phone_test_fixes|Ispravke sa probe]]
 - 27.11. Beleške u Obsidian-u (`notes/`) — folder po domenu
