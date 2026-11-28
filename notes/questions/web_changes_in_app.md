@@ -1,13 +1,15 @@
 ---
 title: Kako vozač vidi promene sa weba?
-status: otvoren
+status: odgovoreno
 date: 2026-11-28
 ---
 # Kako vozač vidi promene sa weba?
 
 Primer: vlasnik na webu završi turu umesto vozača. Kada i kako će vozač to videti u aplikaciji? Isto pitanje važi i za druge promene sa weba (izmena ture, nova planirana tura, drugo vozilo).
 
-**Kako je sada:**
+**Odgovor (28.11.):** vozač dobija obaveštenje kad mu neko drugi završi turu, i kao push na telefonu; povuci nadole i drugi dodir na tab osvežavaju (urađeno); za uživo WebSocket — predlog Laravel Reverb. → [[decisions/2026_11_28_web_changes|Odluka]]
+
+**Kako je bilo pre odgovora:**
 - Dok je aplikacija otvorena, ne pita server sama od sebe: nema periodičnog osvežavanja ni „povuci za osvežavanje”.
 - Osvežava podatke kad se vrati u prvi plan (ako su stariji od 30 s) i posle svake radnje vozača — i kad je server odbije.
 - Ako vozač pritisne status ili pauzu na turi koju je vlasnik zatvorio, server odbije, aplikacija prikaže poruku, osveži se i tura nestane.

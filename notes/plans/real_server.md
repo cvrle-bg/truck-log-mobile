@@ -15,6 +15,7 @@ Server je spreman (27.11.). Razlike servera od tipova aplikacije: `truck-log/.su
 - [ ] 18. [[features/cmr_in_app|CMR u aplikaciji]]
 - [ ] 19. Lokacija pauze i [[features/movement_tracking|praćenje kretanja]]
 - [ ] „Završi turu” samo kad server kaže `can_complete` (vozač tek posle svih statusa; odluka 28.11.)
+- [ ] Obaveštenje vozaču `trip_completed` kad mu neko drugi završi turu ([[decisions/2026_11_28_web_changes|odluka 28.11.]]), kasnije i push
 - [ ] Na kraju: pregledi, krug ispravki
 
 ← [[plans/index|Planovi]]
