@@ -1,3 +1,6 @@
+import { existsSync } from 'fs';
+import { join } from 'path';
+
 import appJson from '../../app.json';
 
 type PluginEntry = string | [string, Record<string, unknown>];
@@ -34,5 +37,17 @@ describe('app.json permissions', () => {
 
   it('secure store: no Face ID text until Face ID exists', () => {
     expect(pluginOptions('expo-secure-store')).toEqual({ faceIDPermission: false });
+  });
+});
+
+/** The splash, seen only in a real build (Expo Go shows the app icon): the vertical logo, decided 28.11. */
+describe('app.json splash', () => {
+  it('shows the vertical logo, light and dark, 160 wide (the whole logo fits the Android 12+ circle)', () => {
+    const splash = pluginOptions('expo-splash-screen') as { image: string; imageWidth: number; dark: { image: string } };
+
+    expect(splash).toMatchObject({ image: './assets/images/splash-logo.png', imageWidth: 160, dark: { image: './assets/images/splash-logo-dark.png' } });
+    for (const image of [splash.image, splash.dark.image]) {
+      expect(existsSync(join(__dirname, '../..', image))).toBe(true);
+    }
   });
 });
