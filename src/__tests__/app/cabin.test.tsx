@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 import * as Location from 'expo-location';
-import { ActionSheetIOS, Linking } from 'react-native';
+import { Linking } from 'react-native';
 
 import { ApiError } from '@/api/errors';
 import { MockApi } from '@/api/mock/MockApi';
@@ -253,36 +253,13 @@ describe('cabin: EU crossing', () => {
   });
 });
 
-describe('cabin: navigation and call', () => {
-  it('lists every stop with its address, and the air distance from the last known position', async () => {
+describe('cabin: no navigation, and the call', () => {
+  it('has no navigation (removed 28.11.): the stops and their addresses are in the trip details', async () => {
     await renderCabin();
 
-    expect(await screen.findByText('Beograd — Auto Delovi Srbija d.o.o.')).toBeOnTheScreen();
-    expect(screen.getByText('Dropoff · Lilienthalallee 40')).toBeOnTheScreen();
-    expect(await screen.findByText('~0 km')).toBeOnTheScreen();
-    expect(screen.getByText(/^~7\d\d km$/)).toBeOnTheScreen();
-  });
-
-  it('opens navigation for the pressed stop (iOS: the Apple Maps / Google Maps / Waze sheet)', async () => {
-    const sheet = jest.spyOn(ActionSheetIOS, 'showActionSheetWithOptions').mockImplementation((_options, callback) => callback(0));
-    const { api } = await renderCabin();
-    const dropoff = (await api.cabin()).active!.stops[1];
-
-    await fireEvent.press(screen.getByTestId(`navigate-${dropoff.ulid}`));
-
-    await waitFor(() => expect(Linking.openURL).toHaveBeenCalledWith('https://maps.apple.com/?daddr=48.19,11.59&dirflg=d'));
-    expect(sheet).toHaveBeenCalledTimes(1);
-  });
-
-  it('turns a failing maps app into an error toast', async () => {
-    jest.spyOn(ActionSheetIOS, 'showActionSheetWithOptions').mockImplementation((_options, callback) => callback(0));
-    jest.mocked(Linking.openURL).mockRejectedValueOnce(new Error('no app'));
-    const { api } = await renderCabin();
-    const pickup = (await api.cabin()).active!.stops[0];
-
-    await fireEvent.press(screen.getByTestId(`navigate-${pickup.ulid}`));
-
-    expect(await screen.findByText('Something went wrong. Try again.')).toBeOnTheScreen();
+    expect(screen.queryByText('NAVIGATE')).toBeNull();
+    expect(screen.queryByText('Beograd — Auto Delovi Srbija d.o.o.')).toBeNull();
+    expect(screen.queryAllByTestId(/^navigate-/)).toHaveLength(0);
   });
 
   it('calls the dispatcher through tel:', async () => {
@@ -366,7 +343,6 @@ describe('cabin: other scenarios', () => {
     expect(screen.getByText('Sledeći status')).toBeOnTheScreen();
     expect(screen.getByText('Turu završavate posle poslednjeg statusa.')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Pozovi dispečera' })).toBeOnTheScreen();
-    expect(screen.getByText('NAVIGACIJA')).toBeOnTheScreen();
     expect(screen.getByText('Detalji ture')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Ušao u EU' })).toBeOnTheScreen();
   });

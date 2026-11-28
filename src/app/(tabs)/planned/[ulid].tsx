@@ -5,20 +5,16 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { errorText } from '@/api/errors';
 import { isUlid } from '@/api/ids';
 import { queryKeys, useApiMutation, useTrip } from '@/api/queries';
-import type { Trip, TripStop, Ulid } from '@/api/types';
+import type { Trip, Ulid } from '@/api/types';
 import { haptic } from '@/device/haptics';
 import { BackToDrive } from '@/features/planned/BackToDrive';
 import { startBlockText } from '@/features/planned/startBlockText';
 import { CargoSections } from '@/features/trip/CargoSections';
-import { dayAndTime } from '@/format/time';
+import { StopsSection } from '@/features/trip/StopsSection';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
-import { ListRow } from '@/ui/ListRow';
-import { ListSection } from '@/ui/ListSection';
 import { Screen } from '@/ui/Screen';
 import { useColors } from '@/ui/theme';
-
-const STOP_TYPE_LABELS: Record<TripStop['type'], string> = { pickup: 'Pickup', waypoint: 'Waypoint', dropoff: 'Dropoff' };
 
 /** One planned trip: stops with appointments, cargo, and the answer — Accept / Decline, then Start (or why not). */
 export default function PlannedTripScreen() {
@@ -137,16 +133,7 @@ function PlannedTrip({ trip }: { trip: Trip }) {
         </View>
       ) : null}
 
-      <ListSection header={t('Stops')}>
-        {trip.stops.map((stop) => (
-          <ListRow
-            key={stop.ulid}
-            testID={`stop-${stop.ulid}`}
-            title={`${stop.city} — ${stop.company}`}
-            subtitle={`${t(STOP_TYPE_LABELS[stop.type])} · ${stop.address}${stop.appointment_at ? `\n${t('Appointment')}: ${dayAndTime(stop.appointment_at, stop.timezone, t.locale)}` : ''}`}
-          />
-        ))}
-      </ListSection>
+      <StopsSection stops={trip.stops} />
 
       <CargoSections cargo={trip.cargo} />
     </Screen>

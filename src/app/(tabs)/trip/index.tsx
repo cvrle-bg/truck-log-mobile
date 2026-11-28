@@ -6,16 +6,13 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useApi } from '@/api/ApiContext';
 import { errorText } from '@/api/errors';
 import { queryKeys, useApiMutation, useCabin } from '@/api/queries';
-import type { Coords, Trip, TripStatus, TripStop, Ulid } from '@/api/types';
+import type { Coords, Trip, TripStatus, Ulid } from '@/api/types';
 import { haptic } from '@/device/haptics';
 import { getQuickPosition } from '@/device/location';
-import { openNavigation } from '@/device/maps';
 import { callNumber, openLink } from '@/device/links';
 import { RunningPause } from '@/features/pause/RunningPause';
 import { EuCrossingButton } from '@/features/trip/EuCrossingButton';
 import { StatusTimeline } from '@/features/trip/StatusTimeline';
-import { lastKnownPositionKey, useLastKnownPosition } from '@/features/trip/useLastKnownPosition';
-import { airDistanceLabel, haversineKm } from '@/format/distance';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
 import { ListRow } from '@/ui/ListRow';
@@ -29,9 +26,7 @@ interface AdvanceVariables {
   statusUlid: Ulid;
 }
 
-const STOP_TYPE_LABELS: Record<TripStop['type'], string> = { pickup: 'Pickup', waypoint: 'Waypoint', dropoff: 'Dropoff' };
-
-/** The cabin: the driver's active trip — statuses, EU crossing, completing, navigation, call, details. */
+/** The cabin: the driver's active trip — statuses, EU crossing, completing, call, details (with the stops). */
 export default function CabinScreen() {
   const t = useT();
   const colors = useColors();
@@ -68,7 +63,6 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
   const router = useRouter();
   const api = useApi();
   const queryClient = useQueryClient();
-  const { data: position } = useLastKnownPosition();
   const advancing = useRef(false);
 
   /** After a status is marked: the one position reading, sent in the background. Errors are ignored. */
@@ -79,7 +73,6 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
         await api.sendStatusLocation(tripUlid, statusUlid, coords);
         // The server names the place from these coordinates: refetch so the status shows it now.
         void queryClient.invalidateQueries({ queryKey: queryKeys.cabin });
-        void queryClient.invalidateQueries({ queryKey: lastKnownPositionKey });
       }
     } catch {
       // The status is already saved; the place is a bonus.
@@ -151,20 +144,6 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
           </>
         )}
       </View>
-
-      <ListSection header={t('Navigate')}>
-        {trip.stops.map((stop) => (
-          <ListRow
-            key={stop.ulid}
-            testID={`navigate-${stop.ulid}`}
-            icon="map"
-            title={`${stop.city} — ${stop.company}`}
-            subtitle={`${t(STOP_TYPE_LABELS[stop.type])} · ${stop.address}`}
-            value={position && stop.coords ? airDistanceLabel(haversineKm(position, stop.coords), t) : undefined}
-            onPress={() => void guarded(() => openNavigation(stop))}
-          />
-        ))}
-      </ListSection>
 
       <CallDispatcher phone={cabin.dispatcher_phone} />
 

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 
 import { renderTripRoutes } from '@/test/renderTripRoutes';
 import { headerTitles } from '@/test/renderWithProviders';
@@ -17,6 +17,19 @@ describe('trip details screen', () => {
     expect(screen.getByText('Zollamt München')).toBeOnTheScreen();
     expect(screen.getByText('Batrovci – Bajakovo')).toBeOnTheScreen();
     expect(screen.getByText('Javiti se na rampu 4. Obavezni prsluk i cipele.')).toBeOnTheScreen();
+  });
+
+  it('lists the stops in order: place and company, type and address, the appointment; nothing opens from them', async () => {
+    const { api } = await renderTripRoutes('on_the_road', '/trip/details');
+    const [pickup, dropoff] = (await api.cabin()).active!.stops;
+
+    expect(await screen.findByText('STOPS')).toBeOnTheScreen();
+    expect(within(screen.getByTestId(`stop-${pickup.ulid}`)).getByText('Beograd — Auto Delovi Srbija d.o.o.')).toBeOnTheScreen();
+    expect(within(screen.getByTestId(`stop-${pickup.ulid}`)).getByText(/^Pickup · Autoput za Zagreb 22\sAppointment: /)).toBeOnTheScreen();
+    expect(within(screen.getByTestId(`stop-${dropoff.ulid}`)).getByText('München — Bayerische Motoren Teile GmbH')).toBeOnTheScreen();
+    expect(within(screen.getByTestId(`stop-${dropoff.ulid}`)).getByText(/^Dropoff · Lilienthalallee 40\sAppointment: /)).toBeOnTheScreen();
+    // No maps for now (28.11.): a stop is information, not a button.
+    expect(screen.queryByText('›')).toBeNull();
   });
 
   it('opens from the cabin\'s Trip details row', async () => {
