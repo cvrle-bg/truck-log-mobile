@@ -9,6 +9,7 @@
 - [[plans/phase_2_native_build|Pravi build]] — tvoja odluka o Apple nalogu
 
 **Urađeno skoro:**
+- 28.11. Logo na splash-u (vidi se u pravom buildu)
 - 28.11. Server i web: završetak tek posle poslednjeg statusa (`can_complete` u turi) — truck-log sesija
 - 28.11. Povuci nadole i drugi dodir na otvoren tab osvežavaju sve
 - 28.11. Završetak tek posle poslednjeg statusa (aplikacija); naslov „Toura”; strelica samo gde red vodi dalje; navigacija sklonjena, stanice u Detaljima ture

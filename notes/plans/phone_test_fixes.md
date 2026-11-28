@@ -16,6 +16,7 @@ date: 2026-11-27
 - [x] 7. Bez strelice na redovima bez podmenija: vrste pauze, jezik, scenario, telefon firme, odjava, napusti firmu, CMR
 - [x] 8. Navigacija sklonjena sa taba Toura za sada; stanice (tip, adresa, termin) su u Detaljima ture — za kasnije
 - [x] 9. Završetak tek posle poslednjeg statusa — aplikacija (odluka); server i web radi druga sesija
+- [x] 10. Logo na splash-u: znak i ime „Toura”, svetli i tamni — vidi se tek u pravom buildu, u Expo Go-u ikonica
 
 ## Odluke
 - 28.11. Dok traje pauza (i kvar), tura stoji: vozač ne menja status, ne završava turu i nema dugmeta za ulazak/izlazak iz EU. Prvo „Završi pauzu”. Proveravaju i aplikacija i server (`trip.pause_running`), pa ni web ne dozvoljava.
@@ -37,5 +38,6 @@ date: 2026-11-27
 - 28.11. Push: Push obaveštenja — traži [[plans/phase_2_native_build|pravi build]].
 - 28.11. Aplikacija: osvežavanje urađeno. Server: druga sesija — `CompleteTrip` obaveštava vozača kad turu ne završava on sam (ista akcija za API i web), pa push.
 - 28.11. Potvrđeno posle pregleda servera: na pauzi nema EU dugmeta; server sada i odbija prelazak tokom pauze (`trip.pause_running`).
+- 28.11. Splash: vertikalni logo iz brend paketa (znak gore, „Toura” ispod, bez slogana) — svetli na beloj, tamni na `#0F1F48`, širina 160, pa na Androidu 12+ ceo staje u krug. Samo pravi splash: Expo Go uvek pokazuje ikonicu, a ekran sa logom u aplikaciji ne pravimo.
 
 ← [[README|Početna]]

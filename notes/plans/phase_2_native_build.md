@@ -12,6 +12,7 @@ Aplikacija sa našom ikonicom, bez Expo Go-a. Tek tada radi praćenje kretanja u
   
   Provera u pravom buildu: ekran se gasi po podešavanju telefona (u Expo Go ga razvojni režim drži budnim).
   Tekstovi dozvola (lokacija, kamera, galerija) na srpskom i engleskom, po jeziku telefona (Expo `locales`).
+  Splash sa logom: svetli i tamni; na Androidu 12+ ceo logo u krugu.
 
 - [ ] **Face ID ili PIN pri otvaranju** — Neko ko uzme otključan telefon ne može da radi kao vozač. Zavisi od T-001.
   

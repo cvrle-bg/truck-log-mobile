@@ -3,6 +3,7 @@
 Jedan red po završenom poslu, najnovije gore. Plan sa detaljima i odlukama ostaje u `plans/` i posle završetka.
 
 ## Novembar 2026
+- 28.11. Logo na splash-u: znak i ime „Toura”, svetli i tamni; vidi se u pravom buildu — [[plans/phone_test_fixes|Ispravke sa probe]]
 - 28.11. Beleške jednostavnije: planovi (sa odlukama), za kasnije, urađeno
 - 28.11. Povuci nadole i drugi dodir na otvoren tab osvežavaju sve; vrsta obaveštenja `trip_completed` u ugovoru — Promene sa weba
 - 28.11. Završetak tek posle poslednjeg statusa (aplikacija; server i web — druga sesija); navigacija sklonjena za sada, stanice u Detaljima ture — [[plans/phone_test_fixes|Ispravke sa probe]]
