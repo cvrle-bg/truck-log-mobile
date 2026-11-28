@@ -8,6 +8,7 @@
     "scheme": "trucklog",
     "userInterfaceStyle": "automatic",
     "ios": {
+      "bundleIdentifier": "com.toura.driver.dev",
       "icon": {
         "light": "./assets/images/icon.png",
         "dark": "./assets/images/icon-ios-dark.png",
@@ -46,6 +47,12 @@
             "backgroundColor": "#0F1F48",
             "image": "./assets/images/splash-logo-dark.png"
           }
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": false
         }
       ],
       [

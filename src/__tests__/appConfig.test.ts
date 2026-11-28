@@ -38,6 +38,10 @@ describe('app.json permissions', () => {
   it('secure store: no Face ID text until Face ID exists', () => {
     expect(pluginOptions('expo-secure-store')).toEqual({ faceIDPermission: false });
   });
+
+  it('notifications: local reminders only until there is a paid Apple account (a free team cannot sign push)', () => {
+    expect(pluginOptions('expo-notifications')).toEqual({ enableRemoteNotifications: false });
+  });
 });
 
 /** The splash, seen only in a real build (Expo Go shows the app icon): the vertical logo, decided 28.11. */
