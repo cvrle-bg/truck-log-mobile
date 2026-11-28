@@ -3,7 +3,6 @@
 **Sada:** ništa — [[plans/phone_test_fixes|ispravke sa probe]] gotove. Server je gotov, u pregledu.
 
 **Čeka:**
-- Tvoje „da”: [[improvements/realtime|veza uživo (Laravel Reverb)]]
 - Druga sesija: obaveštenje vozaču kad mu neko drugi završi turu ([[decisions/2026_11_28_web_changes|odluka]])
 - Druga sesija: [[decisions/2026_11_28_complete_after_statuses|završetak tek posle poslednjeg statusa]] na serveru i webu
 - Tvoja proba na telefonu sa lokalnim serverom ([[plans/real_server|Pravi server]])

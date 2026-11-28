@@ -7,7 +7,7 @@ date: 2026-11-28
 
 Primer: vlasnik na webu završi turu umesto vozača. Kada i kako će vozač to videti u aplikaciji? Isto pitanje važi i za druge promene sa weba (izmena ture, nova planirana tura, drugo vozilo).
 
-**Odgovor (28.11.):** vozač dobija obaveštenje kad mu neko drugi završi turu, i kao push na telefonu; povuci nadole i drugi dodir na tab osvežavaju (urađeno); za uživo WebSocket — predlog Laravel Reverb. → [[decisions/2026_11_28_web_changes|Odluka]]
+**Odgovor (28.11.):** vozač dobija obaveštenje kad mu neko drugi završi turu, i kao push na telefonu; povuci nadole i drugi dodir na tab osvežavaju (urađeno); bez automatskog osvežavanja na 60 s; veza uživo (Laravel Reverb) kasnije — [[improvements/realtime|Veza uživo]]. → [[decisions/2026_11_28_web_changes|Odluka]]
 
 **Kako je bilo pre odgovora:**
 - Dok je aplikacija otvorena, ne pita server sama od sebe: nema periodičnog osvežavanja ni „povuci za osvežavanje”.
