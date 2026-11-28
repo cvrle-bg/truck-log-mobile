@@ -11,7 +11,9 @@ Primer: vlasnik na webu završi turu umesto vozača. Kada i kako će vozač to v
 - Dok je aplikacija otvorena, ne pita server sama od sebe: nema periodičnog osvežavanja ni „povuci za osvežavanje”.
 - Osvežava podatke kad se vrati u prvi plan (ako su stariji od 30 s) i posle svake radnje vozača — i kad je server odbije.
 - Ako vozač pritisne status ili pauzu na turi koju je vlasnik zatvorio, server odbije, aplikacija prikaže poruku, osveži se i tura nestane.
-- Server o završenoj turi obaveštava vlasnika i špeditera, ne i vozača: vozač nema obaveštenje u aplikaciji.
+- Obaveštenje u aplikaciji (Više → Obaveštenja) vozač već dobija kad mu se na webu dodeli tura (ili ponovo pošalje), obriše tura, tura prebaci na drugog vozača ili kamion, dodeli vozilo, stigne zahtev firme ili raskine saradnja; i podsetnik da označi status.
+- Za završetak ture to ne važi: kad turu zatvori vlasnik ili admin, obaveštenje dobijaju samo vlasnik i špediter (`TripAnnouncer`), vozač ne.
+- I postojeća obaveštenja vozač vidi tek kad se aplikacija osveži — nema push-a.
 
 **Opcije:**
 1. Periodično osvežavanje dok je aplikacija otvorena (npr. na 30–60 s) — malo posla, malo više saobraćaja.
