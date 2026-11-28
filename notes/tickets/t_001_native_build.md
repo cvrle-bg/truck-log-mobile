@@ -9,4 +9,7 @@ Aplikacija sa našom ikonicom koja radi bez Expo Go-a. Potreban za praćenje kre
 
 Plan: [[plans/phase_2_native_build|Faza 2 — pravi build]]
 
+Provera u pravom buildu: ekran se gasi po podešavanju telefona (u Expo Go ga razvojni režim drži budnim).
+Tekstovi dozvola (lokacija, kamera, galerija) na srpskom i engleskom, po jeziku telefona (Expo `locales`).
+
 ← [[tickets/index|Tiketi]]
