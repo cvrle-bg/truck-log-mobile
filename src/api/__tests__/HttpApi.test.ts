@@ -2,6 +2,8 @@ import type { ServiceToken } from '../config';
 import { ApiError } from '../errors';
 import { HttpApi, REQUEST_TIMEOUT_MS, UPLOAD_TIMEOUT_MS } from '../http/HttpApi';
 import type { TokenStore } from '../http/tokenStore';
+import { addSink } from '@/log/logger';
+import type { LogContext, LogEvent } from '@/log/types';
 
 type Call = { url: string; init: RequestInit };
 
@@ -313,5 +315,136 @@ describe('HttpApi and Cloudflare', () => {
   it('accepts a 204 with no content type', async () => {
     const { api } = setup();
     await expect(api.cabin()).resolves.toBeUndefined();
+  });
+});
+
+describe('HttpApi logging', () => {
+  const removers: (() => void)[] = [];
+  const attach = () => {
+    const events: LogEvent[] = [];
+    const contexts: LogContext[] = [];
+    removers.push(addSink({ write: (e, c) => { events.push(e); contexts.push(c); } }));
+    return { events, contexts };
+  };
+  afterEach(() => {
+    while (removers.length) removers.pop()?.();
+    jest.useRealTimers();
+  });
+
+  it('every request sends a traceparent', async () => {
+    const { api, calls } = setup(() => json(200, {}));
+    await api.cabin();
+    await api.cabin();
+    for (const call of calls) expect(headers(call).traceparent).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+    expect(headers(calls[0]).traceparent).not.toBe(headers(calls[1]).traceparent);
+  });
+
+  it('success logs debug with the route template', async () => {
+    const { events } = attach();
+    const { api, calls } = setup(() => json(200, { ulid: '01JABCDEF' }));
+    await api.trip('01JABCDEF');
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      severity: 'debug', source: 'api', area: 'trip.load', message: 'request ok',
+      http: { method: 'GET', route: '/trips/{trip}', status: 200 },
+    });
+    expect(events[0].http?.trace_id).toBe(headers(calls[0]).traceparent.split('-')[1]);
+    expect(typeof events[0].http?.duration_ms).toBe('number');
+    expect(JSON.stringify(events[0])).not.toContain('01J');
+  });
+
+  it('failure body keeps code and param names only', async () => {
+    const { events } = attach();
+    const { api } = setup(() => json(422, { code: 'trip.not_behind_truck', params: { plate: 'BG-123-AB' }, message: 'Truck BG-123-AB' }));
+    await expect(api.startTrip('01JXYZ')).rejects.toMatchObject({ code: 'trip.not_behind_truck', params: { plate: 'BG-123-AB' } });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      severity: 'warn', message: 'request refused', area: 'planned.start',
+      http: { route: '/trips/{trip}/start', status: 422, response: '{"code":"trip.not_behind_truck","params":["plate"]}' },
+    });
+    expect(JSON.stringify(events[0])).not.toContain('BG-123-AB');
+  });
+
+  it('non-JSON 403 logs error with type and length', async () => {
+    const { events } = attach();
+    const { api } = setup(() => new Response('<html>denied</html>', { status: 403, headers: { 'Content-Type': 'text/html' } }));
+    await expect(api.cabin()).rejects.toMatchObject({ code: 'access.denied' });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ severity: 'error', message: 'request failed', http: { status: 403, response: 'text/html, 19 bytes' } });
+  });
+
+  it('logs a 5xx JSON without a code as error with type and length', async () => {
+    const { events } = attach();
+    const { api } = setup(() => json(500, { message: 'secret detail' }));
+    await expect(api.cabin()).rejects.toMatchObject({ code: 'unknown' });
+    expect(events[0]).toMatchObject({ severity: 'error', message: 'request failed' });
+    expect(JSON.stringify(events[0])).not.toContain('secret detail');
+  });
+
+  it('network failure logs the original reason', async () => {
+    const { events } = attach();
+    const { api } = setup(() => { throw new TypeError('Network request failed'); });
+    await expect(api.cabin()).rejects.toMatchObject({ code: 'network' });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ severity: 'error', message: 'no response', error: { message: 'Network request failed' } });
+    expect(events[0].http?.status).toBeUndefined();
+  });
+
+  it('timeout logs once', async () => {
+    jest.useFakeTimers();
+    const { events } = attach();
+    const { api } = setup((_url, init) => new Promise<Response>((_, reject) => {
+      (init.signal as AbortSignal).addEventListener('abort', () => reject(new TypeError('aborted')));
+    }));
+    const pending = api.cabin();
+    const assertion = expect(pending).rejects.toMatchObject({ code: 'network' });
+    await jest.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+    await assertion;
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ severity: 'error', message: 'timed out after 20000 ms', area: 'trip.cabin', error: { code: 'network' } });
+  });
+
+  it('login leaves no secret in any event', async () => {
+    const { events } = attach();
+    let n = 0;
+    const { api } = setup(
+      () => (n++ === 0 ? json(200, { token: 'tok-SECRET', driver: { ulid: 'd1', name: 'Marko', email: 'driver@mail.rs' } }) : json(422, { code: 'auth.invalid', params: { email: 'driver@mail.rs' }, message: 'driver@mail.rs' })),
+      null,
+      { clientId: 'id-1', clientSecret: 'sec-1' },
+    );
+    await api.login('driver@mail.rs', 'pw-SECRET');
+    await expect(api.login('driver@mail.rs', 'pw-SECRET')).rejects.toBeDefined();
+    const all = JSON.stringify(events);
+    expect(events.length).toBeGreaterThan(0);
+    for (const secret of ['pw-SECRET', 'tok-SECRET', 'driver@mail.rs', 'Authorization', 'id-1', 'sec-1', 'Marko']) {
+      expect(all).not.toContain(secret);
+    }
+  });
+
+  it('login sets and logout clears the user', async () => {
+    const { contexts } = attach();
+    const { api } = setup((url) => (url.endsWith('/login') ? json(200, { token: 't', driver: { ulid: 'D-ULID' } }) : new Response(null, { status: 204 })));
+    await api.login('a@b.rs', 'pw');
+    await api.cabin();
+    expect(contexts[contexts.length - 1].user).toEqual({ id: 'D-ULID' });
+    await api.logout();
+    await api.cabin();
+    expect(contexts[contexts.length - 1].user).toBeUndefined();
+  });
+
+  it('me sets the user only on a successful profile', async () => {
+    const { contexts } = attach();
+    const { api } = setup(() => json(200, { ulid: 'D2' }), 't');
+    await api.me();
+    await api.cabin();
+    expect(contexts[contexts.length - 1].user).toEqual({ id: 'D2' });
+  });
+
+  it('a failing token store logs auth.token_clear from os', async () => {
+    const { events } = attach();
+    const { api, tokens } = setup(() => new Response(null, { status: 204 }), 't');
+    tokens.clear = async () => { throw new Error('keychain'); };
+    await api.logout();
+    expect(events.find((e) => e.area === 'auth.token_clear')).toMatchObject({ severity: 'error', source: 'os' });
   });
 });

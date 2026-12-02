@@ -5,6 +5,10 @@ import type {
   AppNotification, Cabin, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
   MyVehicles, NewCrossing, NotificationPrefs, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, Ulid,
 } from '../types';
+import { summarizeBody } from '@/log/httpBody';
+import { log } from '@/log/logger';
+import { newTraceparent } from '@/log/traceparent';
+import type { LogEvent } from '@/log/types';
 import type { TokenStore } from './tokenStore';
 
 export interface HttpApiOptions {
@@ -42,29 +46,85 @@ function errorParams(params: unknown): Record<string, string> {
   );
 }
 
+interface RequestOptions {
+  /** Log area, `<feature>.<action>`. */
+  area: string;
+  /** Values for the `{name}` placeholders of the route template. */
+  params?: Record<string, string>;
+  body?: unknown;
+  timeoutMs?: number;
+}
+
+interface CallInfo {
+  method: Method;
+  route: string;
+  area: string;
+  traceId: string;
+}
+
+/** `/trips/{trip}/start` + `{ trip: 'x' }` → `/trips/x/start`. A missing param is a programming error. */
+function buildPath(route: string, params: Record<string, string> = {}): string {
+  return route.replace(/\{(\w+)\}/g, (_, name: string) => {
+    const value = params[name];
+    if (value === undefined) {
+      throw new Error(`Missing route param "${name}" for ${route}`);
+    }
+    return segment(value);
+  });
+}
+
+type HttpFields = NonNullable<LogEvent['http']>;
+
+function httpFields(call: CallInfo, started: number, rest: Partial<HttpFields> = {}): HttpFields {
+  return { method: call.method, route: call.route, duration_ms: Date.now() - started, trace_id: call.traceId, ...rest };
+}
+
 export class HttpApi implements Api {
   constructor(private readonly options: HttpApiOptions) {}
 
-  private async request<T>(method: Method, path: string, body?: unknown, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
+  private async request<T>(method: Method, route: string, opts: RequestOptions): Promise<T> {
+    const path = buildPath(route, opts.params);
+    const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
+    const { header, traceId } = newTraceparent();
+    const call: CallInfo = { method, route, area: opts.area, traceId };
+    const started = Date.now();
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         controller.abort();
-        reject(new ApiError('network'));
+        const error = new ApiError('network');
+        log.error({
+          source: 'api', area: call.area, message: `timed out after ${timeoutMs} ms`,
+          http: httpFields(call, started), cause: error,
+        });
+        reject(error);
       }, timeoutMs);
     });
     try {
-      return await Promise.race([this.send<T>(method, path, body, controller.signal), timeout]);
+      return await Promise.race([this.send<T>(call, path, header, opts.body, controller.signal), timeout]);
     } finally {
       clearTimeout(timer);
     }
   }
 
-  private async send<T>(method: Method, path: string, body: unknown, signal: AbortSignal): Promise<T> {
+  /** The failure event for the ApiError `send` is about to throw. Never throws itself. */
+  private logFailure(call: CallInfo, started: number, status: number, error: ApiError, response: string | undefined): void {
+    const http = httpFields(call, started, { status, ...(response !== undefined ? { response } : {}) });
+    const base = { source: 'api' as const, area: call.area, http, cause: error };
+    if (error.code === 'unknown' || error.code === 'access.denied') {
+      log.error({ ...base, message: 'request failed' });
+    } else {
+      log.warn({ ...base, message: 'request refused' });
+    }
+  }
+
+  private async send<T>(call: CallInfo, path: string, traceparent: string, body: unknown, signal: AbortSignal): Promise<T> {
+    const { method } = call;
     const token = await this.options.tokens.get();
     const headers: Record<string, string> = {
       Accept: 'application/json',
+      traceparent,
       'Accept-Language': this.options.locale(),
       'X-Timezone': this.options.timezone(),
     };
@@ -84,16 +144,50 @@ export class HttpApi implements Api {
       payload = JSON.stringify(body);
     }
 
+    const started = Date.now();
     let response: Response;
     try {
       response = await (this.options.fetch ?? fetch)(`${this.options.baseUrl}${path}`, { method, headers, body: payload, signal });
-    } catch {
+    } catch (e) {
+      // A timeout aborts the signal and is logged once by `request`.
+      if (!signal.aborted) {
+        log.error({ source: 'api', area: call.area, message: 'no response', http: httpFields(call, started), cause: e });
+      }
       throw new ApiError('network');
     }
+    const status = response.status;
+    const contentType = response.headers.get('Content-Type') ?? '';
 
     // The API answers JSON (or a bodiless 204). Anything else below 500 is Cloudflare Access's own page (never a session
     // verdict); a 5xx page is a server outage, which Access never produces, so it stays an unknown error.
-    if (response.status !== 204 && !(response.headers.get('Content-Type') ?? '').includes('application/json')) {
+    const failing = !response.ok || (status !== 204 && !contentType.includes('application/json'));
+    // The summary is taken from a clone before `validationError` consumes the body.
+    const summary = failing ? await this.bodySummary(response, contentType) : undefined;
+    try {
+      return await this.interpret<T>(response, contentType, path);
+    } catch (e) {
+      if (e instanceof ApiError) {
+        this.logFailure(call, started, status, e, summary);
+      }
+      throw e;
+    } finally {
+      if (!failing) {
+        log.debug({ source: 'api', area: call.area, message: 'request ok', http: httpFields(call, started, { status }) });
+      }
+    }
+  }
+
+  /** Type and length, or code and param names; empty when the body cannot be read. */
+  private async bodySummary(response: Response, contentType: string): Promise<string | undefined> {
+    try {
+      return summarizeBody(contentType, await response.clone().text());
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async interpret<T>(response: Response, contentType: string, path: string): Promise<T> {
+    if (response.status !== 204 && !contentType.includes('application/json')) {
       throw new ApiError(response.status >= 500 ? 'unknown' : 'access.denied');
     }
     if (response.status === 401) {
@@ -137,9 +231,10 @@ export class HttpApi implements Api {
   private async clearToken(): Promise<void> {
     try {
       await this.options.tokens.clear();
-    } catch {
-      // nothing more the app can do
+    } catch (e) {
+      log.error({ source: 'os', area: 'auth.token_clear', message: 'token store could not be cleared', cause: e });
     }
+    log.setUser(null);
   }
 
   async login(email: string, password: string): Promise<Driver> {
@@ -148,14 +243,17 @@ export class HttpApi implements Api {
       await this.logout();
     }
     const device_name = this.options.deviceName?.() ?? 'Toura mobile';
-    const result = await this.request<{ token: string; driver: Driver }>('POST', LOGIN_PATH, { email, password, device_name });
+    const result = await this.request<{ token: string; driver: Driver }>('POST', LOGIN_PATH, {
+      area: 'auth.login', body: { email, password, device_name },
+    });
     await this.options.tokens.set(result.token);
+    log.setUser(result.driver.ulid);
     return result.driver;
   }
 
   async logout(): Promise<void> {
     try {
-      await this.request<void>('POST', '/logout');
+      await this.request<void>('POST', '/logout', { area: 'auth.logout' });
     } catch {
       // the token is dropped locally regardless
     }
@@ -167,7 +265,9 @@ export class HttpApi implements Api {
       return null;
     }
     try {
-      return await this.request<Driver>('GET', '/me');
+      const driver = await this.request<Driver>('GET', '/me', { area: 'auth.me' });
+      log.setUser(driver?.ulid ?? null);
+      return driver;
     } catch (e) {
       if (e instanceof ApiError && e.code === 'auth.expired') {
         return null;
@@ -177,119 +277,124 @@ export class HttpApi implements Api {
   }
 
   updateMe(input: { name: string; locale: 'sr' | 'en' | null }): Promise<Driver> {
-    return this.request('PATCH', '/me', input);
+    return this.request('PATCH', '/me', { area: 'settings.profile', body: input });
   }
 
   cabin(): Promise<Cabin> {
-    return this.request('GET', '/cabin');
+    return this.request('GET', '/cabin', { area: 'trip.cabin' });
   }
 
   plannedTrips(): Promise<Trip[]> {
-    return this.request('GET', '/trips/planned');
+    return this.request('GET', '/trips/planned', { area: 'planned.list' });
   }
 
   trip(ulid: Ulid): Promise<Trip> {
-    return this.request('GET', `/trips/${segment(ulid)}`);
+    return this.request('GET', '/trips/{trip}', { area: 'trip.load', params: { trip: ulid } });
   }
 
   acceptTrip(ulid: Ulid): Promise<void> {
-    return this.request('POST', `/trips/${segment(ulid)}/accept`);
+    return this.request('POST', '/trips/{trip}/accept', { area: 'planned.accept', params: { trip: ulid } });
   }
 
   rejectTrip(ulid: Ulid, reason: string): Promise<void> {
-    return this.request('POST', `/trips/${segment(ulid)}/reject`, { reason });
+    return this.request('POST', '/trips/{trip}/reject', { area: 'planned.reject', params: { trip: ulid }, body: { reason } });
   }
 
   startTrip(ulid: Ulid): Promise<void> {
-    return this.request('POST', `/trips/${segment(ulid)}/start`);
+    return this.request('POST', '/trips/{trip}/start', { area: 'planned.start', params: { trip: ulid } });
   }
 
   advanceStatus(tripUlid: Ulid, expectedStatusUlid: Ulid): Promise<TripStatus> {
-    return this.request('POST', `/trips/${segment(tripUlid)}/advance-status`, { expected_status_ulid: expectedStatusUlid });
+    return this.request('POST', '/trips/{trip}/advance-status', {
+      area: 'trip.status', params: { trip: tripUlid }, body: { expected_status_ulid: expectedStatusUlid },
+    });
   }
 
   sendStatusLocation(tripUlid: Ulid, statusUlid: Ulid, coords: Coords): Promise<void> {
-    return this.request('PUT', `/trips/${segment(tripUlid)}/statuses/${segment(statusUlid)}/location`, { lat: coords.lat, lng: coords.lng });
+    return this.request('PUT', '/trips/{trip}/statuses/{status}/location', {
+      area: 'trip.status_location', params: { trip: tripUlid, status: statusUlid }, body: { lat: coords.lat, lng: coords.lng },
+    });
   }
 
   completeTrip(ulid: Ulid, cmr: LocalFile | null): Promise<void> {
+    const base = { area: 'trip.complete', params: { trip: ulid } };
     if (!cmr) {
-      return this.request('POST', `/trips/${segment(ulid)}/complete`);
+      return this.request('POST', '/trips/{trip}/complete', base);
     }
     const form = new FormData();
     form.append('cmr', { uri: cmr.uri, name: cmr.name, type: cmr.mime } as unknown as Blob);
-    return this.request('POST', `/trips/${segment(ulid)}/complete`, form, UPLOAD_TIMEOUT_MS);
+    return this.request('POST', '/trips/{trip}/complete', { ...base, body: form, timeoutMs: UPLOAD_TIMEOUT_MS });
   }
 
   pauseKinds(): Promise<PauseKind[]> {
-    return this.request('GET', '/pause-kinds');
+    return this.request('GET', '/pause-kinds', { area: 'pause.kinds' });
   }
 
   startPause(tripUlid: Ulid, kind: PauseKindCode): Promise<TripPause> {
-    return this.request('POST', `/trips/${segment(tripUlid)}/pauses`, { kind });
+    return this.request('POST', '/trips/{trip}/pauses', { area: 'pause.start', params: { trip: tripUlid }, body: { kind } });
   }
 
   endPause(tripUlid: Ulid): Promise<void> {
-    return this.request('POST', `/trips/${segment(tripUlid)}/pauses/end`);
+    return this.request('POST', '/trips/{trip}/pauses/end', { area: 'pause.end', params: { trip: tripUlid } });
   }
 
   schengen(): Promise<Schengen> {
-    return this.request('GET', '/schengen');
+    return this.request('GET', '/schengen', { area: 'schengen.load' });
   }
 
   recordBorderCrossing(direction: CrossingDirection): Promise<void> {
-    return this.request('POST', '/eu-crossings/border', { direction });
+    return this.request('POST', '/eu-crossings/border', { area: 'crossing.border', body: { direction } });
   }
 
   addCrossing(input: NewCrossing): Promise<void> {
-    return this.request('POST', '/eu-crossings', input);
+    return this.request('POST', '/eu-crossings', { area: 'crossing.add', body: input });
   }
 
   crossingRemovalPlan(ulid: Ulid): Promise<EuCrossing[]> {
-    return this.request('GET', `/eu-crossings/${segment(ulid)}/removal-plan`);
+    return this.request('GET', '/eu-crossings/{crossing}/removal-plan', { area: 'crossing.removal_plan', params: { crossing: ulid } });
   }
 
   undoCrossing(ulid: Ulid): Promise<void> {
-    return this.request('DELETE', `/eu-crossings/${segment(ulid)}`);
+    return this.request('DELETE', '/eu-crossings/{crossing}', { area: 'crossing.undo', params: { crossing: ulid } });
   }
 
   async company(): Promise<Company | null> {
-    return (await this.request<Company | null>('GET', '/company')) ?? null;
+    return (await this.request<Company | null>('GET', '/company', { area: 'company.load' })) ?? null;
   }
 
   myVehicles(): Promise<MyVehicles> {
-    return this.request('GET', '/my-vehicles');
+    return this.request('GET', '/my-vehicles', { area: 'vehicles.load' });
   }
 
   companyRequests(): Promise<CompanyRequest[]> {
-    return this.request('GET', '/company-requests');
+    return this.request('GET', '/company-requests', { area: 'company.requests' });
   }
 
   acceptRequest(ulid: Ulid): Promise<void> {
-    return this.request('POST', `/company-requests/${segment(ulid)}/accept`);
+    return this.request('POST', '/company-requests/{request}/accept', { area: 'company.request_accept', params: { request: ulid } });
   }
 
   declineRequest(ulid: Ulid): Promise<void> {
-    return this.request('POST', `/company-requests/${segment(ulid)}/decline`);
+    return this.request('POST', '/company-requests/{request}/decline', { area: 'company.request_decline', params: { request: ulid } });
   }
 
   leaveCompany(): Promise<void> {
-    return this.request('POST', '/company/leave');
+    return this.request('POST', '/company/leave', { area: 'company.leave' });
   }
 
   notifications(): Promise<AppNotification[]> {
-    return this.request('GET', '/notifications');
+    return this.request('GET', '/notifications', { area: 'notifications.list' });
   }
 
   markNotificationRead(ulid: Ulid): Promise<void> {
-    return this.request('POST', `/notifications/${segment(ulid)}/read`);
+    return this.request('POST', '/notifications/{notification}/read', { area: 'notifications.read', params: { notification: ulid } });
   }
 
   notificationPrefs(): Promise<NotificationPrefs> {
-    return this.request('GET', '/notification-prefs');
+    return this.request('GET', '/notification-prefs', { area: 'notifications.prefs' });
   }
 
   setNotificationPrefs(p: NotificationPrefs): Promise<void> {
-    return this.request('PUT', '/notification-prefs', p);
+    return this.request('PUT', '/notification-prefs', { area: 'notifications.prefs_save', body: p });
   }
 }
