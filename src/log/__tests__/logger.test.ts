@@ -1,0 +1,143 @@
+import { ApiError } from '@/api/errors';
+import { addSink, errorFields, isLogged, log, setContext } from '@/log/logger';
+import type { LogContext, LogEvent } from '@/log/types';
+
+function memorySink() {
+  const events: LogEvent[] = [];
+  const contexts: LogContext[] = [];
+  return {
+    events,
+    contexts,
+    sink: {
+      write(event: LogEvent, context: LogContext) {
+        events.push(event);
+        contexts.push(context);
+      },
+    },
+  };
+}
+
+describe('logger', () => {
+  const removers: (() => void)[] = [];
+  const attach = () => {
+    const m = memorySink();
+    removers.push(addSink(m.sink));
+    return m;
+  };
+
+  afterEach(() => {
+    removers.splice(0).forEach((remove) => remove());
+    log.setUser(null);
+  });
+
+  it('writes nothing without a sink', () => {
+    expect(() => log.error({ source: 'app', area: 'app.test', message: 'x' })).not.toThrow();
+  });
+
+  it('writes the event with time and severity', () => {
+    const { events } = attach();
+    log.warn({ source: 'os', area: 'cmr.pick', message: 'm' });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ severity: 'warn', source: 'os', area: 'cmr.pick', message: 'm' });
+    expect(events[0].time).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  });
+
+  it('passes the default context to the sink', () => {
+    const { contexts } = attach();
+    log.info({ source: 'app', area: 'app.start', message: 'm' });
+    expect(contexts[0]).toMatchObject({ service: 'toura-mobile', device: { os: expect.any(String) } });
+    expect(contexts[0].session_id).toMatch(/^[0-9a-f]{16}$/);
+  });
+
+  it('setContext merges a partial context', () => {
+    const { contexts } = attach();
+    setContext({ version: '1.2.3 (45)' });
+    log.info({ source: 'app', area: 'app.start', message: 'm' });
+    expect(contexts[0].version).toBe('1.2.3 (45)');
+    expect(contexts[0].service).toBe('toura-mobile');
+  });
+
+  it('fills error from cause', () => {
+    const { events } = attach();
+    log.error({ source: 'os', area: 'a.b', message: 'm', cause: new TypeError('boom') });
+    log.error({ source: 'api', area: 'a.c', message: 'm', cause: new ApiError('trip.cmr_required') });
+    expect(events[0].error).toEqual({ type: 'TypeError', message: 'boom', stack: expect.any(String) });
+    expect(events[1].error?.code).toBe('trip.cmr_required');
+    expect(events[1].error?.type).toBe('ApiError');
+  });
+
+  it('keeps an explicit error over the cause', () => {
+    const { events } = attach();
+    log.error({ source: 'os', area: 'a.b', message: 'm', error: { type: 'X', message: 'y' }, cause: new Error('z') });
+    expect(events[0].error).toEqual({ type: 'X', message: 'y' });
+  });
+
+  it('one event per error object at warn and above', () => {
+    const { events } = attach();
+    const err = new Error('once');
+    log.error({ source: 'app', area: 'a.b', message: 'm', cause: err });
+    log.error({ source: 'app', area: 'a.b', message: 'm', cause: err });
+    expect(events).toHaveLength(1);
+    expect(isLogged(err)).toBe(true);
+
+    const dbg = new Error('dbg');
+    log.debug({ source: 'app', area: 'a.b', message: 'm', cause: dbg });
+    log.debug({ source: 'app', area: 'a.b', message: 'm', cause: dbg });
+    expect(events).toHaveLength(3);
+    expect(isLogged(dbg)).toBe(false);
+  });
+
+  it('isLogged is false for non-objects', () => {
+    expect(isLogged(null)).toBe(false);
+    expect(isLogged('text')).toBe(false);
+  });
+
+  it('a throwing sink does not stop others or throw', () => {
+    const throwing = { write: () => { throw new Error('sink'); } };
+    removers.push(addSink(throwing));
+    const { events } = attach();
+    expect(() => log.error({ source: 'app', area: 'a.b', message: 'm' })).not.toThrow();
+    expect(events).toHaveLength(1);
+  });
+
+  it('setUser adds and clears user', () => {
+    const { contexts } = attach();
+    log.setUser('01JABC');
+    log.info({ source: 'app', area: 'a.b', message: 'm' });
+    log.setUser(null);
+    log.info({ source: 'app', area: 'a.b', message: 'm' });
+    expect(contexts[0].user).toEqual({ id: '01JABC' });
+    expect(contexts[1].user).toBeUndefined();
+  });
+
+  it('addSink returns remove', () => {
+    const { events, sink } = memorySink();
+    const remove = addSink(sink);
+    log.info({ source: 'app', area: 'a.b', message: 'm' });
+    remove();
+    log.info({ source: 'app', area: 'a.b', message: 'm' });
+    expect(events).toHaveLength(1);
+  });
+});
+
+describe('errorFields', () => {
+  it('reads name, message, stack and a string code', () => {
+    const e = Object.assign(new Error('nope'), { code: 'E_PERM' });
+    expect(errorFields(e)).toEqual({ type: 'Error', message: 'nope', stack: expect.any(String), code: 'E_PERM' });
+  });
+
+  it('ignores a non-string code', () => {
+    const e = Object.assign(new Error('nope'), { code: 7 });
+    expect(errorFields(e)?.code).toBeUndefined();
+  });
+
+  it('describes a string and other values', () => {
+    expect(errorFields('oops')).toEqual({ type: 'string', message: 'oops' });
+    expect(errorFields(42)).toEqual({ type: 'number', message: '42' });
+    expect(errorFields(null)).toEqual({ type: 'object', message: 'null' });
+  });
+
+  it('reads code from a plain object', () => {
+    expect(errorFields({ code: 'E_X' })?.code).toBe('E_X');
+  });
+});
