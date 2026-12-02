@@ -3,7 +3,7 @@ import { deviceName } from '@/device/deviceName';
 import { deviceTimezone } from '@/device/timezone';
 import { getLocale } from '@/i18n/t';
 import type { Api } from './Api';
-import { API_MODE, API_URL } from './config';
+import { ACCESS_TOKEN, API_MODE, API_URL } from './config';
 import { HttpApi } from './http/HttpApi';
 import { secureTokenStore } from './http/tokenStore';
 import { MockApi } from './mock/MockApi';
@@ -22,6 +22,7 @@ export const api: Api =
     locale: getLocale,
     timezone: deviceTimezone,
     deviceName,
+    accessToken: ACCESS_TOKEN,
   });
 
 export async function loadSavedScenario(): Promise<ScenarioId> {

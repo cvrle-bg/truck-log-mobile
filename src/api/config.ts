@@ -28,8 +28,34 @@ export function resolveApiConfig(env: { mode?: string; url?: string }, isDev: bo
   return { mode, url };
 }
 
+export interface AccessToken {
+  clientId: string;
+  clientSecret: string;
+}
+
+/**
+ * The Cloudflare Access service token the API sits behind, from `EXPO_PUBLIC_CF_ACCESS_CLIENT_ID` / `..._SECRET`.
+ * Both or neither: without them the app sends no Cloudflare headers; one without the other refuses to start.
+ */
+export function resolveAccessToken(env: { id?: string; secret?: string }): AccessToken | null {
+  const clientId = env.id ?? '';
+  const clientSecret = env.secret ?? '';
+  if (clientId === '' && clientSecret === '') {
+    return null;
+  }
+  if (clientId === '' || clientSecret === '') {
+    throw new Error('EXPO_PUBLIC_CF_ACCESS_CLIENT_ID and EXPO_PUBLIC_CF_ACCESS_CLIENT_SECRET must be set together.');
+  }
+  return { clientId, clientSecret };
+}
+
 // `process.env.EXPO_PUBLIC_…` is written out in full so Metro inlines the values at build time.
 const config = resolveApiConfig({ mode: process.env.EXPO_PUBLIC_API_MODE, url: process.env.EXPO_PUBLIC_API_URL }, __DEV__);
 
 export const API_MODE: ApiMode = config.mode;
 export const API_URL: string = config.url;
+
+export const ACCESS_TOKEN: AccessToken | null = resolveAccessToken({
+  id: process.env.EXPO_PUBLIC_CF_ACCESS_CLIENT_ID,
+  secret: process.env.EXPO_PUBLIC_CF_ACCESS_CLIENT_SECRET,
+});

@@ -1,4 +1,5 @@
 import type { Api } from '../Api';
+import type { AccessToken } from '../config';
 import { ApiError, isErrorCode } from '../errors';
 import type {
   AppNotification, Cabin, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
@@ -13,6 +14,8 @@ export interface HttpApiOptions {
   locale: () => string;
   timezone: () => string;
   deviceName?: () => string;
+  /** Cloudflare Access service token; sent on every request when set. */
+  accessToken?: AccessToken | null;
 }
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -65,6 +68,11 @@ export class HttpApi implements Api {
       'Accept-Language': this.options.locale(),
       'X-Timezone': this.options.timezone(),
     };
+    const access = this.options.accessToken;
+    if (access) {
+      headers['CF-Access-Client-Id'] = access.clientId;
+      headers['CF-Access-Client-Secret'] = access.clientSecret;
+    }
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }

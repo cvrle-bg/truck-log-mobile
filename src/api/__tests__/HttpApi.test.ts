@@ -1,3 +1,4 @@
+import type { AccessToken } from '../config';
 import { ApiError } from '../errors';
 import { HttpApi, REQUEST_TIMEOUT_MS, UPLOAD_TIMEOUT_MS } from '../http/HttpApi';
 import type { TokenStore } from '../http/tokenStore';
@@ -18,14 +19,14 @@ function json(status: number, body: unknown): Response {
   return new Response(body === null ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
-function setup(responder: (url: string, init: RequestInit) => Response | Promise<Response> = () => new Response(null, { status: 204 }), token: string | null = null) {
+function setup(responder: (url: string, init: RequestInit) => Response | Promise<Response> = () => new Response(null, { status: 204 }), token: string | null = null, accessToken: AccessToken | null = null) {
   const calls: Call[] = [];
   const tokens = memoryTokens(token);
   const fetchFn = (async (url: string, init: RequestInit) => {
     calls.push({ url, init });
     return responder(url, init);
   }) as unknown as typeof fetch;
-  const api = new HttpApi({ baseUrl: 'https://x.test/api/v1', fetch: fetchFn, tokens, locale: () => 'sr', timezone: () => 'Europe/Belgrade' });
+  const api = new HttpApi({ baseUrl: 'https://x.test/api/v1', fetch: fetchFn, tokens, locale: () => 'sr', timezone: () => 'Europe/Belgrade', accessToken });
   return { api, calls, tokens };
 }
 
@@ -51,6 +52,23 @@ describe('HttpApi auth and headers', () => {
     expect(headers(calls[1])).toMatchObject({
       Authorization: 'Bearer tok-1', 'Accept-Language': 'sr', 'X-Timezone': 'Europe/Belgrade', Accept: 'application/json',
     });
+  });
+
+  it('sends the Cloudflare service token on every request', async () => {
+    const { api, calls } = setup((url) => (url.endsWith('/login') ? json(200, { token: 'tok-1', driver: {} }) : json(200, {})), null, { clientId: 'id-1', clientSecret: 'sec-1' });
+    await api.cabin();
+    await api.login('a@b.rs', 'secret');
+    for (const call of calls) {
+      expect(headers(call)).toMatchObject({ 'CF-Access-Client-Id': 'id-1', 'CF-Access-Client-Secret': 'sec-1' });
+    }
+    expect(calls).toHaveLength(2);
+  });
+
+  it('sends no Cloudflare headers without a token', async () => {
+    const { api, calls } = setup(() => json(200, {}));
+    await api.cabin();
+    expect(headers(calls[0])['CF-Access-Client-Id']).toBeUndefined();
+    expect(headers(calls[0])['CF-Access-Client-Secret']).toBeUndefined();
   });
 
   it('omits Authorization when there is no token', async () => {
