@@ -91,6 +91,10 @@ export class HttpApi implements Api {
       throw new ApiError('network');
     }
 
+    // The API answers JSON (or a bodiless 204); anything else is Cloudflare Access's own page, never a session verdict.
+    if (response.status !== 204 && !(response.headers.get('Content-Type') ?? '').includes('application/json')) {
+      throw new ApiError('access.denied');
+    }
     if (response.status === 401) {
       // A wrong password at login; anywhere else the token is no longer valid (revoked, expired).
       if (path === LOGIN_PATH) {

@@ -166,7 +166,7 @@ describe('HttpApi auth and headers', () => {
   });
 
   it('rejects unknown on a 422 that is not an API error body', async () => {
-    const { api } = setup(() => new Response('<html>', { status: 422 }));
+    const { api } = setup(() => json(422, { message: 'The given data was invalid.' }));
     await expect(api.cabin()).rejects.toMatchObject({ code: 'unknown' });
   });
 
@@ -273,5 +273,39 @@ describe('HttpApi endpoints', () => {
     await api.completeTrip('T1', null);
     expect(calls[0].init.method).toBe('POST');
     expect(calls[0].init.body).toBeUndefined();
+  });
+});
+
+describe('HttpApi and Cloudflare', () => {
+  const html = (status: number) => new Response('<html></html>', { status, headers: { 'Content-Type': 'text/html' } });
+
+  it('treats an HTML page as a Cloudflare refusal', async () => {
+    const { api } = setup(() => html(200), 'tok-1');
+    await expect(api.cabin()).rejects.toMatchObject({ code: 'access.denied' });
+  });
+
+  it('treats an HTML 403 as a Cloudflare refusal', async () => {
+    const { api } = setup(() => html(403), 'tok-1');
+    await expect(api.cabin()).rejects.toMatchObject({ code: 'access.denied' });
+  });
+
+  it('keeps the token on an HTML 401', async () => {
+    const { api, tokens } = setup(() => html(401), 'tok-1');
+    await expect(api.cabin()).rejects.toMatchObject({ code: 'access.denied' });
+    expect(tokens.value).toBe('tok-1');
+  });
+
+  it('still reads a JSON 401 as an ended session', async () => {
+    const { api, tokens } = setup(
+      () => new Response(JSON.stringify({ message: 'x' }), { status: 401, headers: { 'Content-Type': 'application/json; charset=utf-8' } }),
+      'tok-1',
+    );
+    await expect(api.cabin()).rejects.toMatchObject({ code: 'auth.expired' });
+    expect(tokens.value).toBeNull();
+  });
+
+  it('accepts a 204 with no content type', async () => {
+    const { api } = setup();
+    await expect(api.cabin()).resolves.toBeUndefined();
   });
 });

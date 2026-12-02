@@ -7,7 +7,7 @@ export type ErrorCode =
   | 'crossing.in_future' | 'crossing.before_also_exit' | 'crossing.before_also_entry' | 'crossing.after_also_exit' | 'crossing.after_also_entry'
   | 'crossing.exit_before_entry' | 'crossing.stay_overlaps' | 'crossing.undo_expired'
   | 'request.unavailable' | 'request.leave_company_first'
-  | 'auth.invalid' | 'auth.expired' | 'network' | 'unknown';
+  | 'auth.invalid' | 'auth.expired' | 'access.denied' | 'network' | 'unknown';
 
 export class ApiError extends Error {
   constructor(
@@ -45,6 +45,7 @@ export const ERROR_KEYS: Record<ErrorCode, string> = {
   'request.leave_company_first': 'Leave your current company before accepting.',
   'auth.invalid': 'These credentials do not match our records.',
   'auth.expired': 'Your session has ended. Log in again.',
+  'access.denied': 'This version of the app cannot reach the server. Update the app.',
   network: 'No connection. Try again.',
   unknown: 'Something went wrong. Try again.',
 };
