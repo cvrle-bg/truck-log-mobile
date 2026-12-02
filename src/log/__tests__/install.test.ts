@@ -1,0 +1,100 @@
+import type { Sink } from '@/log/logger';
+import type { LogEvent } from '@/log/types';
+
+jest.mock('expo-device', () => ({ osName: 'iOS', osVersion: '27.1', modelName: 'iPhone 17 Pro' }));
+jest.mock('expo-constants', () => ({ __esModule: true, default: { expoConfig: { version: '1.0.0' } } }));
+
+type Globals = { ErrorUtils?: unknown; HermesInternal?: unknown };
+const g = globalThis as unknown as Globals;
+
+/** Loads a fresh copy of the logger and installer so the `installed` flag starts false. */
+function load(): { install: () => void; events: LogEvent[] } {
+  const events: LogEvent[] = [];
+  let install: () => void = () => {};
+  jest.isolateModules(() => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const logger = require('@/log/logger') as typeof import('@/log/logger');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const installer = require('@/log/install') as typeof import('@/log/install');
+    const sink: Sink = { write: (event) => events.push(event) };
+    logger.addSink(sink);
+    install = installer.installLogging;
+  });
+  return { install, events };
+}
+
+describe('installLogging', () => {
+  const saved: Globals = { ErrorUtils: g.ErrorUtils, HermesInternal: g.HermesInternal };
+
+  afterEach(() => {
+    g.ErrorUtils = saved.ErrorUtils;
+    g.HermesInternal = saved.HermesInternal;
+    if (saved.ErrorUtils === undefined) delete g.ErrorUtils;
+    if (saved.HermesInternal === undefined) delete g.HermesInternal;
+  });
+
+  it('installLogging logs app.start once', () => {
+    const { install, events } = load();
+    install();
+    install();
+    const starts = events.filter((e) => e.area === 'app.start');
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toMatchObject({
+      severity: 'info',
+      source: 'app',
+      message: 'app started',
+      attributes: { environment: 'development' },
+    });
+  });
+
+  it('global handler logs fatal and calls the previous handler', () => {
+    const previous = jest.fn();
+    let current: ((error: unknown, isFatal?: boolean) => void) | undefined = previous;
+    g.ErrorUtils = {
+      getGlobalHandler: () => current,
+      setGlobalHandler: (handler: (error: unknown, isFatal?: boolean) => void) => {
+        current = handler;
+      },
+    };
+    const { install, events } = load();
+    install();
+
+    const boom = new Error('boom');
+    current?.(boom, true);
+
+    const event = events.find((e) => e.area === 'app.unhandled');
+    expect(event).toMatchObject({
+      severity: 'fatal',
+      source: 'app',
+      attributes: { is_fatal: true },
+      error: { type: 'Error', message: 'boom' },
+    });
+    expect(previous).toHaveBeenCalledWith(boom, true);
+  });
+
+  it('rejection tracker logs when Hermes offers it', () => {
+    const enable = jest.fn();
+    g.HermesInternal = { enablePromiseRejectionTracker: enable };
+    const { install, events } = load();
+    install();
+
+    expect(enable).toHaveBeenCalledTimes(1);
+    const options = enable.mock.calls[0][0] as { allRejections: boolean; onUnhandled: (id: number, reason: unknown) => void };
+    expect(options.allRejections).toBe(true);
+    options.onUnhandled(1, new Error('nope'));
+
+    expect(events.find((e) => e.area === 'app.unhandled_rejection')).toMatchObject({
+      severity: 'error',
+      source: 'app',
+      message: 'unhandled promise rejection',
+      error: { type: 'Error', message: 'nope' },
+    });
+  });
+
+  it('missing HermesInternal does not throw', () => {
+    delete g.HermesInternal;
+    delete g.ErrorUtils;
+    const { install } = load();
+    expect(() => install()).not.toThrow();
+  });
+});

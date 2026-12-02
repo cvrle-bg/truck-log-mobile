@@ -1,13 +1,65 @@
 import { deviceContext } from '@/log/context';
 import { consoleSink } from '@/log/consoleSink';
-import { addSink, setContext } from '@/log/logger';
+import { addSink, log, setContext } from '@/log/logger';
+
+type GlobalHandler = (error: unknown, isFatal?: boolean) => void;
+
+/** The part of React Native's `ErrorUtils` global that we use. */
+declare const ErrorUtils:
+  | { getGlobalHandler?: () => GlobalHandler | undefined; setGlobalHandler?: (handler: GlobalHandler) => void }
+  | undefined;
+
+/** The part of Hermes' `HermesInternal` global that we use. */
+declare const HermesInternal:
+  | {
+      enablePromiseRejectionTracker?: (options: {
+        allRejections: boolean;
+        onUnhandled: (id: number, reason: unknown) => void;
+      }) => void;
+    }
+  | undefined;
 
 let installed = false;
 
-/** Sets the device context and adds the development sinks. Safe to call more than once. */
+function installGlobalHandler(): void {
+  if (typeof ErrorUtils === 'undefined' || typeof ErrorUtils?.setGlobalHandler !== 'function') return;
+  const previous = ErrorUtils.getGlobalHandler?.();
+  ErrorUtils.setGlobalHandler((error, isFatal) => {
+    log.fatal({
+      source: 'app',
+      area: 'app.unhandled',
+      message: 'unhandled JS error',
+      cause: error,
+      attributes: { is_fatal: isFatal === true },
+    });
+    // Keeps React Native's own handling (the red box in development).
+    previous?.(error, isFatal);
+  });
+}
+
+function installRejectionTracker(): void {
+  // Skipped on runtimes without Hermes' tracker (e.g. JSC, tests): nothing to hook into there.
+  if (typeof HermesInternal === 'undefined') return;
+  HermesInternal?.enablePromiseRejectionTracker?.({
+    allRejections: true,
+    onUnhandled: (_id, reason) => {
+      log.error({ source: 'app', area: 'app.unhandled_rejection', message: 'unhandled promise rejection', cause: reason });
+    },
+  });
+}
+
+/** Sets the device context, adds the development sinks and hooks app-level errors. Safe to call more than once. */
 export function installLogging(): void {
   if (installed) return;
   installed = true;
   setContext(deviceContext());
   if (__DEV__ && process.env.NODE_ENV !== 'test') addSink(consoleSink);
+  installGlobalHandler();
+  installRejectionTracker();
+  log.info({
+    source: 'app',
+    area: 'app.start',
+    message: 'app started',
+    attributes: { environment: __DEV__ ? 'development' : 'production' },
+  });
 }
