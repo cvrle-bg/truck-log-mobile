@@ -3,7 +3,6 @@
 Sve što nije urađeno. Kad nešto krene, prelazi u plan.
 
 ## Čeka tvoju odluku
-- **Lint:** projekat nema ESLint podešavanje; `npx expo lint` sam instalira `eslint` i menja `package.json`. Uvesti ga (nova zavisnost) ili ne?
 - **Tekst o praćenju i privatnost:** Tekst pre traženja dozvole „Uvek” i politiku privatnosti pre objave treba da pogleda pravnik.
 
 ## Na serveru (truck-log sesija)
@@ -22,6 +21,7 @@ Sve što nije urađeno. Kad nešto krene, prelazi u plan.
 - **Objava u prodavnicama:** App Store i Google Play.
 
 ## Kasnije
+- **Lint ispravke:** ESLint uveden 02.12. (grana `chore/eslint`, `npm run lint`). Nađeno 21: greška `setState` u efektu (`src/features/pause/useNow.ts`), verovatno lažna greška `AndroidImportance` (`src/device/notifications.ts`), 15× `Array<T>` → `T[]` (`--fix`), 4× `require()` u testovima.
 - **Veza uživo (WebSocket):** Promena na webu se u otvorenoj aplikaciji vidi za sekund, bez povlačenja.
   
   28.11.: ne radimo još; do tada povuci nadole i drugi dodir na tab, bez automatskog osvežavanja na 60 s (odluka).
