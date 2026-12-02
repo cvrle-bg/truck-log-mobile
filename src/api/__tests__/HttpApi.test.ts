@@ -2,7 +2,7 @@ import type { ServiceToken } from '../config';
 import { ApiError } from '../errors';
 import { HttpApi, REQUEST_TIMEOUT_MS, UPLOAD_TIMEOUT_MS } from '../http/HttpApi';
 import type { TokenStore } from '../http/tokenStore';
-import { addSink } from '@/log/logger';
+import { addSink, isLogged } from '@/log/logger';
 import type { LogContext, LogEvent } from '@/log/types';
 
 type Call = { url: string; init: RequestInit };
@@ -356,7 +356,9 @@ describe('HttpApi logging', () => {
   it('failure body keeps code and param names only', async () => {
     const { events } = attach();
     const { api } = setup(() => json(422, { code: 'trip.not_behind_truck', params: { plate: 'BG-123-AB' }, message: 'Truck BG-123-AB' }));
-    await expect(api.startTrip('01JXYZ')).rejects.toMatchObject({ code: 'trip.not_behind_truck', params: { plate: 'BG-123-AB' } });
+    const thrown = await api.startTrip('01JXYZ').catch((e) => e);
+    expect(thrown).toMatchObject({ code: 'trip.not_behind_truck', params: { plate: 'BG-123-AB' } });
+    expect(isLogged(thrown)).toBe(true);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
       severity: 'warn', message: 'request refused', area: 'planned.start',
@@ -384,7 +386,9 @@ describe('HttpApi logging', () => {
   it('network failure logs the original reason', async () => {
     const { events } = attach();
     const { api } = setup(() => { throw new TypeError('Network request failed'); });
-    await expect(api.cabin()).rejects.toMatchObject({ code: 'network' });
+    const thrown = await api.cabin().catch((e) => e);
+    expect(thrown).toMatchObject({ code: 'network' });
+    expect(isLogged(thrown)).toBe(true);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ severity: 'error', message: 'no response', error: { message: 'Network request failed' } });
     expect(events[0].http?.status).toBeUndefined();
@@ -397,11 +401,28 @@ describe('HttpApi logging', () => {
       (init.signal as AbortSignal).addEventListener('abort', () => reject(new TypeError('aborted')));
     }));
     const pending = api.cabin();
-    const assertion = expect(pending).rejects.toMatchObject({ code: 'network' });
+    const caught = pending.catch((e) => e);
     await jest.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
-    await assertion;
+    const thrown = await caught;
+    expect(thrown).toMatchObject({ code: 'network' });
+    expect(isLogged(thrown)).toBe(true);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ severity: 'error', message: 'timed out after 20000 ms', area: 'trip.cabin', error: { code: 'network' } });
+  });
+
+  it('a timeout while the body is read logs once', async () => {
+    jest.useFakeTimers();
+    const { events } = attach();
+    const slow = {
+      status: 500, ok: false, headers: { get: () => 'text/html' },
+      clone: () => ({ text: () => new Promise<string>((resolve) => setTimeout(() => resolve('late'), REQUEST_TIMEOUT_MS + 5000)) }),
+    } as unknown as Response;
+    const { api } = setup(() => slow);
+    const caught = api.cabin().catch((e) => e);
+    await jest.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 10_000);
+    await caught;
+    expect(events).toHaveLength(1);
+    expect(events[0].message).toBe('timed out after 20000 ms');
   });
 
   it('login leaves no secret in any event', async () => {

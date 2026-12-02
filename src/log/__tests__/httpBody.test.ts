@@ -27,4 +27,9 @@ describe('summarizeBody', () => {
     expect(summarizeBody('', '')).toBe('unknown, 0 bytes');
     expect(summarizeBody('application/json', '{"code":"unknown"}')).toBe('{"code":"unknown","params":[]}');
   });
+
+  it('never exceeds 500 characters', () => {
+    const params = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`${'k'.repeat(60)}${i}`, 'v']));
+    expect(summarizeBody('application/json', JSON.stringify({ code: 'x', params })).length).toBeLessThanOrEqual(500);
+  });
 });

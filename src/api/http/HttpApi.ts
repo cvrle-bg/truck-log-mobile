@@ -6,7 +6,7 @@ import type {
   MyVehicles, NewCrossing, NotificationPrefs, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, Ulid,
 } from '../types';
 import { summarizeBody } from '@/log/httpBody';
-import { log } from '@/log/logger';
+import { errorFields, log } from '@/log/logger';
 import { newTraceparent } from '@/log/traceparent';
 import type { LogEvent } from '@/log/types';
 import type { TokenStore } from './tokenStore';
@@ -149,11 +149,16 @@ export class HttpApi implements Api {
     try {
       response = await (this.options.fetch ?? fetch)(`${this.options.baseUrl}${path}`, { method, headers, body: payload, signal });
     } catch (e) {
-      // A timeout aborts the signal and is logged once by `request`.
+      // The caller gets this very object, so the once-per-error rule sees the failure as logged. A timeout aborts the
+      // signal and is logged once by `request`.
+      const error = new ApiError('network');
       if (!signal.aborted) {
-        log.error({ source: 'api', area: call.area, message: 'no response', http: httpFields(call, started), cause: e });
+        log.error({
+          source: 'api', area: call.area, message: 'no response', http: httpFields(call, started),
+          error: errorFields(e), cause: error,
+        });
       }
-      throw new ApiError('network');
+      throw error;
     }
     const status = response.status;
     const contentType = response.headers.get('Content-Type') ?? '';
@@ -166,12 +171,12 @@ export class HttpApi implements Api {
     try {
       return await this.interpret<T>(response, contentType, path);
     } catch (e) {
-      if (e instanceof ApiError) {
+      if (e instanceof ApiError && !signal.aborted) {
         this.logFailure(call, started, status, e, summary);
       }
       throw e;
     } finally {
-      if (!failing) {
+      if (!failing && !signal.aborted) {
         log.debug({ source: 'api', area: call.area, message: 'request ok', http: httpFields(call, started, { status }) });
       }
     }

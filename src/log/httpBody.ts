@@ -1,5 +1,7 @@
 const MAX_CODE = 100;
 const MAX_PARAMS = 20;
+/** `LogEvent.http.response` is at most this long. */
+const MAX_RESPONSE = 500;
 
 /** UTF-8 length without `TextEncoder` (not guaranteed on every runtime). */
 function byteLength(text: string): number {
@@ -16,6 +18,10 @@ function byteLength(text: string): number {
  * name), never `message`; any other body is reduced to its content type and length.
  */
 export function summarizeBody(contentType: string, text: string): string {
+  return summarize(contentType, text).slice(0, MAX_RESPONSE);
+}
+
+function summarize(contentType: string, text: string): string {
   try {
     const data: unknown = JSON.parse(text);
     if (data !== null && typeof data === 'object' && !Array.isArray(data)) {
