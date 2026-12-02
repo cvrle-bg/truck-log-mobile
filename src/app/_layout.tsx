@@ -12,9 +12,12 @@ import { appQueryClient, useRefetchOnAppFocus } from '@/api/queryClient';
 import { loadLanguageChoice, resolveLocale } from '@/i18n/languagePreference';
 import { setLocale } from '@/i18n/t';
 import { useT } from '@/i18n/useT';
+import { installLogging } from '@/log/install';
 import { BigButton } from '@/ui/BigButton';
 import { useColors, useScheme } from '@/ui/theme';
 import { ToastHost } from '@/ui/toast';
+
+installLogging();
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
