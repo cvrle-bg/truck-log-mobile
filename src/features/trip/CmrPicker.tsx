@@ -6,6 +6,7 @@ import { ActionSheetIOS, Alert, Platform } from 'react-native';
 import type { LocalFile } from '@/api/types';
 import { t } from '@/i18n/t';
 import { toast } from '@/ui/toast';
+import { log } from '@/log/logger';
 
 /** Longest edge of an uploaded CMR photo, in pixels: readable, but small enough for a mobile connection. */
 export const CMR_MAX_EDGE = 1600;
@@ -55,7 +56,8 @@ async function shrinkPhoto(asset: ImagePicker.ImagePickerAsset): Promise<LocalFi
     }
     const saved = await (await context.renderAsync()).saveAsync({ format: SaveFormat.JPEG, compress: JPEG_QUALITY });
     return { uri: saved.uri, name: `${baseName}.jpg`, mime: 'image/jpeg' };
-  } catch {
+  } catch (e) {
+    log.error({ source: 'os', area: 'cmr.prepare', message: 'photo could not be prepared', cause: e });
     toast(t('The photo could not be prepared. Try again.'), 'error');
     return null;
   }
@@ -63,6 +65,7 @@ async function shrinkPhoto(asset: ImagePicker.ImagePickerAsset): Promise<LocalFi
 
 async function pickPhoto(source: 'camera' | 'library'): Promise<LocalFile | null> {
   if (source === 'camera' && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
+    log.warn({ source: 'os', area: 'cmr.camera_permission', message: 'camera permission refused' });
     toast(t('Camera access is off. Allow it in Settings to photograph the CMR.'), 'error');
     return null;
   }

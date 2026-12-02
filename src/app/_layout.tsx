@@ -13,13 +13,14 @@ import { loadLanguageChoice, resolveLocale } from '@/i18n/languagePreference';
 import { setLocale } from '@/i18n/t';
 import { useT } from '@/i18n/useT';
 import { installLogging } from '@/log/install';
+import { log } from '@/log/logger';
 import { BigButton } from '@/ui/BigButton';
 import { useColors, useScheme } from '@/ui/theme';
 import { ToastHost } from '@/ui/toast';
 
 installLogging();
 
-SplashScreen.preventAutoHideAsync().catch(() => undefined);
+SplashScreen.preventAutoHideAsync().catch((e) => log.debug({ source: 'os', area: 'app.splash', message: 'splash could not be held', cause: e }));
 
 /** In mock mode, the scenario picked in Settings → Test scenario survives a restart. */
 function useMockScenarioReady(): boolean {

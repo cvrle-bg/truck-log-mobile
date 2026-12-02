@@ -1,3 +1,6 @@
+import { addSink } from '@/log/logger';
+import type { LogEvent } from '@/log/types';
+
 import * as DocumentPicker from 'expo-document-picker';
 import { ImageManipulator } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
@@ -138,5 +141,38 @@ describe('pickCmr on Android', () => {
     jest.mocked(DocumentPicker.getDocumentAsync).mockResolvedValueOnce({ canceled: false, assets: [{ uri: 'file:///cache/c.pdf', name: 'c.pdf', size: 1, lastModified: 0 }] });
 
     expect(await pickCmr()).toEqual({ uri: 'file:///cache/c.pdf', name: 'c.pdf', mime: 'application/pdf' });
+  });
+});
+
+let events: LogEvent[] = [];
+let removeSink: () => void;
+beforeEach(() => {
+  events = [];
+  removeSink = addSink({ write: (event) => void events.push(event) });
+});
+afterEach(() => removeSink());
+
+describe('pickCmr logging', () => {
+  it('shrinkPhoto failure logs cmr.prepare and returns null', async () => {
+    jest.spyOn(toastModule, 'toast').mockImplementation(() => undefined);
+    chooseSheetButton(0);
+    jest.mocked(ImageManipulator.manipulate).mockImplementationOnce(() => {
+      throw new Error('out of memory');
+    });
+    jest.mocked(ImagePicker.launchCameraAsync).mockResolvedValueOnce(photo(4032, 3024, 'IMG_3.jpg'));
+
+    expect(await pickCmr()).toBeNull();
+    expect(events).toMatchObject([{ severity: 'error', source: 'os', area: 'cmr.prepare', error: { message: 'out of memory' } }]);
+  });
+
+  it('camera refused logs cmr.camera_permission', async () => {
+    jest.spyOn(toastModule, 'toast').mockImplementation(() => undefined);
+    chooseSheetButton(0);
+    jest.mocked(ImagePicker.requestCameraPermissionsAsync).mockResolvedValueOnce({ status: 'denied' as never, granted: false, canAskAgain: false, expires: 'never' });
+
+    expect(await pickCmr()).toBeNull();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ severity: 'warn', source: 'os', area: 'cmr.camera_permission' });
+    expect(events[0].error).toBeUndefined();
   });
 });

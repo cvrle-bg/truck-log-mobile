@@ -1,3 +1,6 @@
+import { addSink } from '@/log/logger';
+import type { LogEvent } from '@/log/types';
+
 import * as Haptics from 'expo-haptics';
 import { CalendarIdentifier, getCalendars, getLocales, Weekday } from 'expo-localization';
 
@@ -71,5 +74,24 @@ describe('haptic', () => {
 
     expect(() => haptic('select')).not.toThrow();
     await Promise.resolve();
+  });
+});
+
+let events: LogEvent[] = [];
+let removeSink: () => void;
+beforeEach(() => {
+  events = [];
+  removeSink = addSink({ write: (event) => void events.push(event) });
+});
+afterEach(() => removeSink());
+
+describe('haptic logging', () => {
+  it('logs a rejection at debug', async () => {
+    jest.mocked(Haptics.selectionAsync).mockRejectedValueOnce(new Error('unavailable'));
+
+    haptic('select');
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(events).toMatchObject([{ severity: 'debug', source: 'os', area: 'device.haptic', error: { message: 'unavailable' } }]);
   });
 });

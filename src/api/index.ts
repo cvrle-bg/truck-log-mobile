@@ -8,6 +8,7 @@ import { HttpApi } from './http/HttpApi';
 import { secureTokenStore } from './http/tokenStore';
 import { MockApi } from './mock/MockApi';
 import { SCENARIO_IDS, type ScenarioId } from './mock/scenarios';
+import { log } from '@/log/logger';
 
 const SCENARIO_KEY = 'mock-scenario';
 const DEFAULT_SCENARIO: ScenarioId = 'on_the_road';
@@ -29,7 +30,8 @@ export async function loadSavedScenario(): Promise<ScenarioId> {
   try {
     const saved = await AsyncStorage.getItem(SCENARIO_KEY);
     return SCENARIO_IDS.find((id) => id === saved) ?? DEFAULT_SCENARIO;
-  } catch {
+  } catch (e) {
+    log.error({ source: 'os', area: 'settings.scenario', message: 'scenario could not be read', cause: e });
     return DEFAULT_SCENARIO;
   }
 }
@@ -37,7 +39,8 @@ export async function loadSavedScenario(): Promise<ScenarioId> {
 export async function saveScenario(id: ScenarioId): Promise<void> {
   try {
     await AsyncStorage.setItem(SCENARIO_KEY, id);
-  } catch {
+  } catch (e) {
     // the scenario simply is not remembered
+    log.error({ source: 'os', area: 'settings.scenario', message: 'scenario could not be saved', cause: e });
   }
 }

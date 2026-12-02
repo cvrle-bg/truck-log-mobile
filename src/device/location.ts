@@ -1,6 +1,7 @@
 import * as Location from 'expo-location';
 
 import type { Coords } from '@/api/types';
+import { log } from '@/log/logger';
 
 const POSITION_TIMEOUT_MS = 10_000;
 /** A last known fix older than this, or vaguer, is not where the driver is now (it may be this morning's city). */
@@ -16,10 +17,19 @@ async function hasForegroundPermission(): Promise<boolean> {
     return true;
   }
   if (permissionAsked || !current.canAskAgain) {
+    logPermissionRefused();
     return false;
   }
   permissionAsked = true;
-  return (await Location.requestForegroundPermissionsAsync()).granted;
+  const granted = (await Location.requestForegroundPermissionsAsync()).granted;
+  if (!granted) {
+    logPermissionRefused();
+  }
+  return granted;
+}
+
+function logPermissionRefused(): void {
+  log.warn({ source: 'os', area: 'location.permission', message: 'location permission refused' });
 }
 
 const toCoords = (position: Location.LocationObject | null): Coords | null =>
@@ -57,7 +67,8 @@ export async function getQuickPosition(): Promise<Coords | null> {
     } finally {
       clearTimeout(timer);
     }
-  } catch {
+  } catch (e) {
+    log.error({ source: 'os', area: 'location.position', message: 'position could not be read', cause: e });
     return null;
   }
 }
@@ -69,7 +80,8 @@ export async function getLastKnownCoords(): Promise<Coords | null> {
       return null;
     }
     return toCoords(await Location.getLastKnownPositionAsync());
-  } catch {
+  } catch (e) {
+    log.error({ source: 'os', area: 'location.last_known', message: 'last known position could not be read', cause: e });
     return null;
   }
 }

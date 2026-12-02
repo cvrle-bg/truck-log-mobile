@@ -10,6 +10,8 @@ import { markStatuses } from '@/test/markStatuses';
 import { pullToRefresh } from '@/test/pullToRefresh';
 import { resetLocationPermissionMemory } from '@/device/location';
 import { setLocale } from '@/i18n/t';
+import { addSink } from '@/log/logger';
+import type { LogEvent } from '@/log/types';
 
 const denied = { status: 'denied', granted: false, canAskAgain: false, expires: 'never' };
 const granted = { status: 'granted', granted: true, canAskAgain: true, expires: 'never' };
@@ -189,6 +191,19 @@ describe('cabin: next status', () => {
     await waitFor(() => expect(send).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByRole('button', { name: 'Istovar' })).toBeOnTheScreen());
     expect(screen.queryByText('No connection. Try again.')).toBeNull();
+  });
+
+  it('logs a failing position upload as trip.status_location and shows nothing', async () => {
+    const events: LogEvent[] = [];
+    const removeSink = addSink({ write: (event) => void events.push(event) });
+    const { api } = await renderCabin();
+    const send = jest.spyOn(api, 'sendStatusLocation').mockRejectedValue(new TypeError('broken'));
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Prošao granicu' }));
+
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    await waitFor(() => expect(events.filter((e) => e.area === 'trip.status_location')).toMatchObject([{ severity: 'error', source: 'os', error: { type: 'TypeError', message: 'broken' } }]));
+    removeSink();
   });
 
   it('shows "This status is already marked." and refreshes the cabin when the server says it was reached', async () => {

@@ -3,6 +3,8 @@ import { ActionSheetIOS, Linking, Platform } from 'react-native';
 import type { TripStop } from '@/api/types';
 import { t } from '@/i18n/t';
 
+import { openUrl } from './links';
+
 type MapApp = 'apple' | 'google' | 'waze';
 
 const APP_LABELS: Record<MapApp, string> = { apple: 'Apple Maps', google: 'Google Maps', waze: 'Waze' };
@@ -51,7 +53,7 @@ async function chooseMapApp(apps: MapApp[]): Promise<MapApp | null> {
  */
 export async function openNavigation(stop: TripStop): Promise<void> {
   if (Platform.OS === 'android') {
-    await Linking.openURL(androidUrl(stop));
+    await openUrl(androidUrl(stop));
     return;
   }
   const apps: MapApp[] = ['apple'];
@@ -63,6 +65,6 @@ export async function openNavigation(stop: TripStop): Promise<void> {
   }
   const app = apps.length === 1 ? 'apple' : await chooseMapApp(apps);
   if (app) {
-    await Linking.openURL(destinationUrl(app, stop));
+    await openUrl(destinationUrl(app, stop));
   }
 }

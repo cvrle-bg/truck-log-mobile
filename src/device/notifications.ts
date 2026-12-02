@@ -1,5 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
+import { log } from '@/log/logger';
 
 const PAUSE_REMINDER_ID = 'pause-reminder';
 const PAUSE_REMINDER_CHANNEL = 'pause-reminder';
@@ -9,6 +10,14 @@ Notifications.setNotificationHandler({
   handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false }),
 });
 
+function logPermissionRefused(): void {
+  log.warn({ source: 'os', area: 'notifications.permission', message: 'notification permission refused' });
+}
+
+function logPermissionError(cause: unknown): void {
+  log.error({ source: 'os', area: 'notifications.permission', message: 'notification permission could not be read', cause });
+}
+
 /**
  * Whether the app may show notifications, without ever asking (for work the driver did not start: resyncing
  * the reminder when the app opens). `false` when not granted or the system cannot say; never throws.
@@ -16,7 +25,8 @@ Notifications.setNotificationHandler({
 export async function hasNotificationPermission(): Promise<boolean> {
   try {
     return (await Notifications.getPermissionsAsync()).granted;
-  } catch {
+  } catch (e) {
+    logPermissionError(e);
     return false;
   }
 }
@@ -33,10 +43,16 @@ export async function ensureNotificationPermission(): Promise<boolean> {
       return true;
     }
     if (!current.canAskAgain) {
+      logPermissionRefused();
       return false;
     }
-    return (await Notifications.requestPermissionsAsync()).granted;
-  } catch {
+    const granted = (await Notifications.requestPermissionsAsync()).granted;
+    if (!granted) {
+      logPermissionRefused();
+    }
+    return granted;
+  } catch (e) {
+    logPermissionError(e);
     return false;
   }
 }
@@ -63,8 +79,9 @@ export async function schedulePauseReminder(at: Date, title: string, body: strin
       content: { title, body },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: PAUSE_REMINDER_CHANNEL },
     });
-  } catch {
-    // No reminder is not worth an error: the pause itself is what matters.
+  } catch (e) {
+    // No reminder is not worth an error for the driver: the pause itself is what matters.
+    log.error({ source: 'os', area: 'notifications.reminder', message: 'pause reminder could not be scheduled', cause: e });
   }
 }
 
@@ -72,7 +89,8 @@ export async function schedulePauseReminder(at: Date, title: string, body: strin
 export async function cancelPauseReminder(): Promise<void> {
   try {
     await Notifications.cancelScheduledNotificationAsync(PAUSE_REMINDER_ID);
-  } catch {
+  } catch (e) {
     // Nothing scheduled, or the system cannot say.
+    log.error({ source: 'os', area: 'notifications.reminder', message: 'pause reminder could not be cancelled', cause: e });
   }
 }

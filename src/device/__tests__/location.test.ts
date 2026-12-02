@@ -1,3 +1,6 @@
+import { addSink } from '@/log/logger';
+import type { LogEvent } from '@/log/types';
+
 import * as Location from 'expo-location';
 
 import { getLastKnownCoords, getQuickPosition, resetLocationPermissionMemory } from '../location';
@@ -91,5 +94,46 @@ describe('getLastKnownCoords', () => {
     jest.mocked(Location.getLastKnownPositionAsync).mockRejectedValueOnce(new Error('off'));
 
     expect(await getLastKnownCoords()).toBeNull();
+  });
+});
+
+let events: LogEvent[] = [];
+let removeSink: () => void;
+beforeEach(() => {
+  events = [];
+  removeSink = addSink({ write: (event) => void events.push(event) });
+});
+afterEach(() => removeSink());
+
+describe('location logging', () => {
+  it('getQuickPosition logs and still returns null when the reading throws', async () => {
+    jest.mocked(Location.getLastKnownPositionAsync).mockRejectedValueOnce(new Error('location off'));
+
+    expect(await getQuickPosition()).toBeNull();
+    expect(events).toMatchObject([{ severity: 'error', source: 'os', area: 'location.position', error: { type: 'Error', message: 'location off' } }]);
+  });
+
+  it('getLastKnownCoords logs and still returns null when the read throws', async () => {
+    jest.mocked(Location.getLastKnownPositionAsync).mockRejectedValueOnce(new Error('nope'));
+
+    expect(await getLastKnownCoords()).toBeNull();
+    expect(events).toMatchObject([{ severity: 'error', source: 'os', area: 'location.last_known' }]);
+  });
+
+  it('logs warn without a cause when the permission is refused', async () => {
+    jest.mocked(Location.getForegroundPermissionsAsync).mockResolvedValueOnce(denied);
+
+    expect(await getQuickPosition()).toBeNull();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ severity: 'warn', source: 'os', area: 'location.permission' });
+    expect(events[0].error).toBeUndefined();
+  });
+
+  it('logs warn when the system is asked and the driver refuses', async () => {
+    jest.mocked(Location.getForegroundPermissionsAsync).mockResolvedValueOnce(undetermined);
+    jest.mocked(Location.requestForegroundPermissionsAsync).mockResolvedValueOnce(denied);
+
+    expect(await getQuickPosition()).toBeNull();
+    expect(events).toMatchObject([{ severity: 'warn', area: 'location.permission' }]);
   });
 });

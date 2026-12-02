@@ -20,6 +20,7 @@ import { ListSection } from '@/ui/ListSection';
 import { Screen } from '@/ui/Screen';
 import { useColors } from '@/ui/theme';
 import { toast } from '@/ui/toast';
+import { log } from '@/log/logger';
 
 interface AdvanceVariables {
   tripUlid: Ulid;
@@ -74,8 +75,9 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
         // The server names the place from these coordinates: refetch so the status shows it now.
         void queryClient.invalidateQueries({ queryKey: queryKeys.cabin });
       }
-    } catch {
+    } catch (e) {
       // The status is already saved; the place is a bonus.
+      log.error({ source: 'os', area: 'trip.status_location', message: 'status position could not be sent', cause: e });
     }
   }
 

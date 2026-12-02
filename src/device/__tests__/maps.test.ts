@@ -1,3 +1,6 @@
+import { addSink } from '@/log/logger';
+import type { LogEvent } from '@/log/types';
+
 import { ActionSheetIOS, Linking, Platform } from 'react-native';
 
 import type { TripStop } from '@/api/types';
@@ -106,5 +109,36 @@ describe('links', () => {
     await openLink('https://example.com/cmr.pdf');
 
     expect(Linking.openURL).toHaveBeenCalledWith('https://example.com/cmr.pdf');
+  });
+});
+
+let events: LogEvent[] = [];
+let removeSink: () => void;
+beforeEach(() => {
+  events = [];
+  removeSink = addSink({ write: (event) => void events.push(event) });
+});
+afterEach(() => removeSink());
+
+describe('openNavigation failures', () => {
+  it('openNavigation failure carries no coordinates', async () => {
+    jest.mocked(Linking.canOpenURL).mockResolvedValue(false);
+    jest.mocked(Linking.openURL).mockRejectedValueOnce(new Error('cannot open https://maps.apple.com/?daddr=48.19,11.59'));
+
+    const error = await openNavigation(stop).catch((e: unknown) => e);
+
+    expect((error as Error).name).toBe('LinkOpenError');
+    expect((error as Error).message).toBe('Could not open a https link');
+    expect(events).toMatchObject([{ severity: 'error', area: 'device.link', attributes: { scheme: 'https' } }]);
+    expect(JSON.stringify(events)).not.toContain('48.19');
+    expect(JSON.stringify(error)).not.toContain('48.19');
+  });
+
+  it('logs the geo scheme on Android', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    jest.mocked(Linking.openURL).mockRejectedValueOnce(new Error('x'));
+
+    await expect(openNavigation(stop)).rejects.toThrow('Could not open a geo link');
+    expect(events[0].attributes).toEqual({ scheme: 'geo' });
   });
 });

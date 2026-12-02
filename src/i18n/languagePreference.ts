@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { deviceLocale } from '@/device/locale';
 
 import type { Locale } from './t';
+import { log } from '@/log/logger';
 
 /** What the driver picked in Settings: a language, or `system` to follow the phone. */
 export type LanguageChoice = 'system' | Locale;
@@ -32,7 +33,8 @@ export async function loadLanguageChoice(): Promise<LanguageChoice> {
   try {
     const saved = await AsyncStorage.getItem(LANGUAGE_KEY);
     remembered = LANGUAGE_CHOICES.find((choice) => choice === saved) ?? 'system';
-  } catch {
+  } catch (e) {
+    log.error({ source: 'os', area: 'settings.language', message: 'language choice could not be read', cause: e });
     remembered = 'system';
   }
   return remembered;
@@ -42,7 +44,8 @@ export async function saveLanguageChoice(choice: LanguageChoice): Promise<void> 
   remembered = choice;
   try {
     await AsyncStorage.setItem(LANGUAGE_KEY, choice);
-  } catch {
+  } catch (e) {
     // the choice simply is not remembered
+    log.error({ source: 'os', area: 'settings.language', message: 'language choice could not be saved', cause: e });
   }
 }

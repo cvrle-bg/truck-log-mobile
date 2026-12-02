@@ -1,3 +1,6 @@
+import { addSink } from '@/log/logger';
+import type { LogEvent } from '@/log/types';
+
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
@@ -114,5 +117,52 @@ describe('cancelPauseReminder', () => {
     jest.mocked(Notifications.cancelScheduledNotificationAsync).mockRejectedValueOnce(new Error('boom'));
 
     await expect(cancelPauseReminder()).resolves.toBeUndefined();
+  });
+});
+
+let events: LogEvent[] = [];
+let removeSink: () => void;
+beforeEach(() => {
+  events = [];
+  removeSink = addSink({ write: (event) => void events.push(event) });
+});
+afterEach(() => removeSink());
+
+describe('notifications logging', () => {
+  it('ensureNotificationPermission logs warn when refused', async () => {
+    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce(denied as never);
+
+    await expect(ensureNotificationPermission()).resolves.toBe(false);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ severity: 'warn', source: 'os', area: 'notifications.permission' });
+    expect(events[0].error).toBeUndefined();
+  });
+
+  it('ensureNotificationPermission logs error when the system call throws', async () => {
+    jest.mocked(Notifications.getPermissionsAsync).mockRejectedValueOnce(new Error('boom'));
+
+    await expect(ensureNotificationPermission()).resolves.toBe(false);
+    expect(events).toMatchObject([{ severity: 'error', area: 'notifications.permission', error: { message: 'boom' } }]);
+  });
+
+  it('hasNotificationPermission logs error when the system call throws', async () => {
+    jest.mocked(Notifications.getPermissionsAsync).mockRejectedValueOnce(new Error('boom'));
+
+    await expect(hasNotificationPermission()).resolves.toBe(false);
+    expect(events).toMatchObject([{ severity: 'error', area: 'notifications.permission' }]);
+  });
+
+  it('schedulePauseReminder logs and does not throw', async () => {
+    jest.mocked(Notifications.cancelScheduledNotificationAsync).mockRejectedValueOnce(new Error('nope'));
+
+    await expect(schedulePauseReminder(inTenMinutes(), 'a', 'b', 'c')).resolves.toBeUndefined();
+    expect(events).toMatchObject([{ severity: 'error', source: 'os', area: 'notifications.reminder' }]);
+  });
+
+  it('cancelPauseReminder logs and does not throw', async () => {
+    jest.mocked(Notifications.cancelScheduledNotificationAsync).mockRejectedValueOnce(new Error('nope'));
+
+    await expect(cancelPauseReminder()).resolves.toBeUndefined();
+    expect(events).toMatchObject([{ severity: 'error', area: 'notifications.reminder' }]);
   });
 });
