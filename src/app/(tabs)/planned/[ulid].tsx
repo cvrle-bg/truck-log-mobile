@@ -63,6 +63,7 @@ function PlannedTrip({ trip }: { trip: Trip }) {
   const accept = useApiMutation((ulid: Ulid, api) => api.acceptTrip(ulid), {
     invalidate: [queryKeys.cabin, queryKeys.planned, queryKeys.trip(trip.ulid)],
     success: 'Trip accepted.',
+    area: 'planned.accept',
   });
 
   /** Success handler of Start: back to the list (the trip is no longer planned), then to the Trip tab. */
@@ -76,6 +77,7 @@ function PlannedTrip({ trip }: { trip: Trip }) {
     invalidate: [queryKeys.cabin, queryKeys.planned, queryKeys.trips],
     success: 'Trip started.',
     onSuccess: onTripStarted,
+    area: 'planned.start',
   });
 
   function pressAccept(): void {

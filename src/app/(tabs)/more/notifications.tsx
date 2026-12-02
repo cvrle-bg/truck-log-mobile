@@ -17,7 +17,7 @@ export default function NotificationsScreen() {
   const colors = useColors();
   const router = useRouter();
   const { data: notifications, error, isPending, refetch } = useNotifications();
-  const markRead = useApiMutation((ulid: Ulid, api) => api.markNotificationRead(ulid), { invalidate: [queryKeys.notifications] });
+  const markRead = useApiMutation((ulid: Ulid, api) => api.markNotificationRead(ulid), { invalidate: [queryKeys.notifications], area: 'notifications.read' });
   const refreshControl = useRefreshControl();
 
   function open(notification: AppNotification): void {

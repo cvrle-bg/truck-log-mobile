@@ -29,7 +29,7 @@ export default function MoreScreen() {
     signOutLocally(queryClient);
   }
 
-  const logout = useApiMutation((_: void, api) => api.logout(), { invalidate: [], onSuccess: onLoggedOut, onError: onLoggedOut });
+  const logout = useApiMutation((_: void, api) => api.logout(), { invalidate: [], area: 'auth.logout', onSuccess: onLoggedOut, onError: onLoggedOut });
 
   function pressLogout(): void {
     if (loggingOut.current) {

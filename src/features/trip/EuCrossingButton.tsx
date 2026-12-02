@@ -19,6 +19,7 @@ export function EuCrossingButton({ inEu, canEnterEu }: EuCrossingButtonProps) {
   const recording = useRef(false);
   const record = useApiMutation((direction: CrossingDirection, api) => api.recordBorderCrossing(direction), {
     invalidate: [queryKeys.cabin, queryKeys.schengen],
+    area: 'crossing.border',
     success: (_result, direction) => (direction === 'enter' ? t('Entered the EU.') : t('Exited the EU.')),
   });
 

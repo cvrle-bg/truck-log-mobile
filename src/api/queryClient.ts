@@ -2,8 +2,9 @@ import { focusManager, MutationCache, QueryCache, QueryClient, type DefaultOptio
 import { useEffect } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
-import { ApiError } from './errors';
 import { isLogged, log } from '@/log/logger';
+
+import { ApiError } from './errors';
 import { isSessionEnded, signOutLocally } from './session';
 
 const MAX_RETRIES = 2;
@@ -37,8 +38,9 @@ export function createQueryClient(overrides: DefaultOptions = {}): QueryClient {
       },
     }),
     mutationCache: new MutationCache({
-      onError: (error) => {
-        logFailure(error, 'mutation');
+      onError: (error, _variables, _context, mutation) => {
+        const area: unknown = mutation.meta?.area;
+        logFailure(error, typeof area === 'string' ? area : 'mutation');
         onError(error);
       },
     }),

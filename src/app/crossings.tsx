@@ -88,6 +88,7 @@ export default function CrossingsScreen() {
     invalidate: [queryKeys.schengen, queryKeys.cabin],
     success: 'Crossing removed.',
     toastError: false,
+    area: 'crossing.undo',
   });
 
   function confirmUndo(plan: EuCrossing[]): void {
@@ -135,6 +136,7 @@ export default function CrossingsScreen() {
   const plan = useApiMutation((ulid: Ulid, api) => api.crossingRemovalPlan(ulid), {
     invalidate: [],
     toastError: false,
+    area: 'crossing.removal_plan',
     onSuccess: (crossings, ulid) => {
       if (crossings.length > 0) {
         confirmUndo(orderedPlan(crossings, ulid));

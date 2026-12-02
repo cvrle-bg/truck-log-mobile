@@ -53,6 +53,7 @@ function CompleteForm({ trip }: { trip: Trip }) {
     invalidate: [queryKeys.cabin, queryKeys.planned, queryKeys.trips],
     success: 'Trip completed.',
     onSuccess: onTripCompleted,
+    area: 'trip.complete',
   });
 
   async function chooseCmr(): Promise<void> {

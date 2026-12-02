@@ -32,6 +32,7 @@ export function RunningPause({ trip, pause }: { trip: Trip; pause: TripPause }) 
   const end = useApiMutation((tripUlid: Ulid, api) => api.endPause(tripUlid), {
     invalidate: [queryKeys.cabin, queryKeys.trip(trip.ulid)],
     success: 'Pause ended.',
+    area: 'pause.end',
     onSuccess: onPauseEnded,
   });
 

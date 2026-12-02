@@ -21,9 +21,9 @@ export default function RequestsScreen() {
   const { data: company } = useCompany();
   const { data: cabin } = useCabin();
 
-  const accept = useApiMutation((ulid: Ulid, api) => api.acceptRequest(ulid), { invalidate: AFFECTED, success: 'Request accepted.' });
-  const decline = useApiMutation((ulid: Ulid, api) => api.declineRequest(ulid), { invalidate: AFFECTED, success: 'Request declined.' });
-  const leave = useApiMutation((_: void, api) => api.leaveCompany(), { invalidate: AFFECTED, success: 'You have left the company.' });
+  const accept = useApiMutation((ulid: Ulid, api) => api.acceptRequest(ulid), { invalidate: AFFECTED, success: 'Request accepted.', area: 'company.request_accept' });
+  const decline = useApiMutation((ulid: Ulid, api) => api.declineRequest(ulid), { invalidate: AFFECTED, success: 'Request declined.', area: 'company.request_decline' });
+  const leave = useApiMutation((_: void, api) => api.leaveCompany(), { invalidate: AFFECTED, success: 'You have left the company.', area: 'company.leave' });
   const busy = accept.isPending || decline.isPending || leave.isPending;
 
   function askAccept(request: CompanyRequest): void {

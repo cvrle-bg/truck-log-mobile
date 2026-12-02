@@ -90,6 +90,7 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
     invalidate: [queryKeys.cabin, queryKeys.trip(trip.ulid)],
     success: (status) => t('Status updated to :name', { name: t(status.name) }),
     onSuccess: onStatusAdvanced,
+    area: 'trip.status',
   });
 
   function pressNextStatus(): void {

@@ -3,7 +3,10 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { createElement, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
+import { ApiProvider } from '@/api/ApiContext';
 import { ApiError, errorText } from '@/api/errors';
+import { MockApi } from '@/api/mock/MockApi';
+import { useApiMutation } from '@/api/queries';
 import { t } from '@/i18n/t';
 import { addSink, log } from '@/log/logger';
 import type { LogEvent } from '@/log/types';
@@ -94,6 +97,24 @@ describe('cache failures', () => {
     errorText(failure, t);
     expect(events).toHaveLength(1);
     expect(events[0].source).toBe('api');
+  });
+
+  it('a failed useApiMutation is logged once under its own area', async () => {
+    const queryClient = createQueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(ApiProvider, {
+        api: new MockApi({ scenario: 'on_the_road', latencyMs: 0 }),
+        children: createElement(QueryClientProvider, { client: queryClient }, children),
+      });
+    const { result, unmount } = await renderHook(
+      () => useApiMutation(() => Promise.reject(new TypeError('nope')), { invalidate: [], area: 'trip.complete' }),
+      { wrapper },
+    );
+    await act(async () => {
+      await result.current.mutateAsync().catch(() => undefined);
+    });
+    await unmount();
+    expect(events).toMatchObject([{ severity: 'error', source: 'ui', area: 'trip.complete' }]);
   });
 
   it('a failed mutation is logged under area mutation', async () => {

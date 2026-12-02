@@ -102,6 +102,8 @@ export interface ApiMutationOptions<V, R> {
   toastError?: boolean;
   /** Calls with the same scope run one after another, in the order they were made (e.g. switch toggles). */
   scope?: string;
+  /** Log area `<feature>.<action>` for a failure of this action; `mutation` when not given. */
+  area?: string;
 }
 
 /**
@@ -118,6 +120,7 @@ export function useApiMutation<V = void, R = unknown>(fn: (variables: V, api: Ap
   return useMutation({
     mutationFn: (variables: V) => fn(variables, api),
     scope: options.scope === undefined ? undefined : { id: options.scope },
+    meta: { area: options.area },
     onSuccess: (result, variables) => {
       const { success } = options;
       if (success !== undefined) {
@@ -127,7 +130,7 @@ export function useApiMutation<V = void, R = unknown>(fn: (variables: V, api: Ap
     },
     onError: (error, variables) => {
       if (options.toastError !== false) {
-        toast(errorText(error, t, 'mutation'), 'error');
+        toast(errorText(error, t, options.area ?? 'mutation'), 'error');
       }
       options.onError?.(error, variables);
     },

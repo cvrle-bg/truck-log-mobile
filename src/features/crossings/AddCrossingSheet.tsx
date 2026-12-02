@@ -34,6 +34,7 @@ export function AddCrossingSheet() {
     invalidate: [queryKeys.schengen, queryKeys.cabin],
     success: 'Crossing added.',
     onSuccess: () => router.back(),
+    area: 'crossing.add',
     toastError: false,
   });
 

@@ -35,6 +35,7 @@ export default function RejectTripSheet() {
     invalidate: [queryKeys.cabin, queryKeys.planned, queryKeys.trip(ulid)],
     success: 'Trip declined. The owner has been told.',
     onSuccess: onDeclined,
+    area: 'planned.reject',
     toastError: false,
   });
 

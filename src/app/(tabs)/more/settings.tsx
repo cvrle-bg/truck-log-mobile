@@ -51,7 +51,7 @@ export default function SettingsScreen() {
   }, []);
 
   // Each toggle sends the whole object: one at a time, so a later toggle can never be overtaken by an earlier one.
-  const savePrefs = useApiMutation((next: NotificationPrefs, api) => api.setNotificationPrefs(next), { invalidate: [queryKeys.prefs], scope: 'prefs' });
+  const savePrefs = useApiMutation((next: NotificationPrefs, api) => api.setNotificationPrefs(next), { invalidate: [queryKeys.prefs], scope: 'prefs', area: 'notifications.prefs_save' });
   /** While a change is on its way the switch shows the value being sent; otherwise what the server has. */
   const shownPrefs = savePrefs.isPending ? savePrefs.variables : prefs;
 

@@ -68,6 +68,7 @@ function PickKind({ trip }: { trip: Trip }) {
   const start = useApiMutation((variables: StartVariables, api) => api.startPause(variables.tripUlid, variables.kind.code), {
     invalidate: [queryKeys.cabin, queryKeys.trip(trip.ulid)],
     success: 'Pause started.',
+    area: 'pause.start',
     onSuccess: onPauseStarted,
   });
 
