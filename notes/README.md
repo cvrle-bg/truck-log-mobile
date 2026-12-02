@@ -9,6 +9,7 @@
 - Tvoje: sertifikat u Xcode-u i Režim za programere na telefonu ([[plans/phase_2_native_build|Faza 2]])
 
 **Urađeno skoro:**
+- 02.12. Cloudflare token u svakom zahtevu; odbijanje ne odjavljuje vozača (grana `feature/api-access-token`)
 - 28.11. Logo na splash-u (vidi se u pravom buildu)
 - 28.11. Server i web: završetak tek posle poslednjeg statusa (`can_complete` u turi) — truck-log sesija
 - 28.11. Povuci nadole i drugi dodir na otvoren tab osvežavaju sve

@@ -24,6 +24,10 @@ Server je spreman (27.11.). Razlike servera od tipova aplikacije: `truck-log/.su
 - Obaveštenje `trip_completed` (bez cilja) kad turu završi vlasnik ili admin.
 - Detalji: `truck-log/.superpowers/sdd/2026-11-26-driver-api/fix-wave-report.md`.
 
+## Cloudflare token (02.12., grana `feature/api-access-token`)
+- Server `/api/v1` pušta samo aplikaciju i Postman (Cloudflare Access, servisni tokeni). Aplikacija šalje `CF-Access-Client-Id` / `CF-Access-Client-Secret` iz `EXPO_PUBLIC_CF_ACCESS_CLIENT_ID` / `_SECRET` u `.env`; samo jedna od dve → aplikacija se ne pokreće; nijedna → bez zaglavlja (lokalni server, mock).
+- Odgovor koji nije JSON: 5xx → „Nešto je pošlo naopako”; ostalo → nova greška `access.denied` („Ova verzija aplikacije ne može da se poveže sa serverom. Ažurirajte aplikaciju.”). Token vozača se ne briše.
+
 ## Šta treba da radi
 - **Prijava:** Email i lozinka; dolazi 2FA kod i zamena tokena na 7 dana. Token u sistemskom sefu (Keychain „samo ovaj uređaj”, Android Keystore), bez rezervnih kopija.
 - **CMR u aplikaciji:** CMR se učita sa prijavom samo u memoriju i prikaže u aplikaciji; nema čuvanja ni deljenja, samo screenshot. iPhone prikazuje PDF sam, Android preko pdf.js sa našeg servera.
@@ -35,5 +39,6 @@ Server je spreman (27.11.). Razlike servera od tipova aplikacije: `truck-log/.su
 - 26.11. CMR samo u aplikaciji, ništa se ne čuva.
 - 26.11. Praćenje kretanja samo tokom aktivne ture i pauze/statusa koji se ne kreće; putanja se ne šalje; ne okida „Na šlepu”.
 - 28.11. Obaveštenje „vožnja tokom pauze” vlasniku ne nosi broj telefona (server).
+- 02.12. API samo za aplikaciju i Postman: Cloudflare servisni token u svakom zahtevu (odluka u truck-log `notes/plans/driver_api.md`).
 
 ← [[README|Početna]]

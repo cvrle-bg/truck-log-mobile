@@ -2,6 +2,9 @@
 
 Jedan red po završenom poslu, najnovije gore. Plan sa detaljima i odlukama ostaje u `plans/` i posle završetka.
 
+## Decembar 2026
+- 02.12. Cloudflare servisni token u svakom zahtevu; odbijanje Cloudflare-a je posebna greška i ne odjavljuje vozača; pad servera ostaje „Nešto je pošlo naopako” — [[plans/real_server|Pravi server]]
+
 ## Novembar 2026
 - 28.11. Logo na splash-u: znak i ime „Toura”, svetli i tamni; vidi se u pravom buildu — [[plans/phone_test_fixes|Ispravke sa probe]]
 - 28.11. Beleške jednostavnije: planovi (sa odlukama), za kasnije, urađeno

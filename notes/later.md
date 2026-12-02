@@ -3,12 +3,14 @@
 Sve što nije urađeno. Kad nešto krene, prelazi u plan.
 
 ## Čeka tvoju odluku
+- **Lint:** projekat nema ESLint podešavanje; `npx expo lint` sam instalira `eslint` i menja `package.json`. Uvesti ga (nova zavisnost) ili ne?
 - **Tekst o praćenju i privatnost:** Tekst pre traženja dozvole „Uvek” i politiku privatnosti pre objave treba da pogleda pravnik.
 
 ## Na serveru (truck-log sesija)
 - (ništa — `trip_completed` urađen 28.11.)
 
 ## Sledeća faza (pravi build)
+- **Token za pravi build:** `.env` nije u git-u i nema `eas.json`; kad dođe EAS, `EXPO_PUBLIC_CF_ACCESS_CLIENT_ID` / `_SECRET` idu u EAS promenljive.
 - **Plaćen Apple nalog** (99 $/god): push na iPhone-u, TestFlight za druge vozače, App Store. Do tada iPhone preko Xcode-a (odluka 28.11., [[plans/phase_2_native_build|Faza 2]]).
 - **Push obaveštenja:** Obaveštenja sa servera stižu na telefon i kad je aplikacija zatvorena. Odlučeno 28.11. (promene sa weba): prvo „turu je završio neko drugi” (`trip_completed`), pa sva postojeća obaveštenja vozaču.
   
