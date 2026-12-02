@@ -1,4 +1,4 @@
-import { resolveAccessToken, resolveApiConfig } from '../config';
+import { resolveServiceToken, resolveApiConfig } from '../config';
 
 describe('resolveApiConfig', () => {
   it('falls back to the mock only in a development build', () => {
@@ -27,18 +27,18 @@ describe('resolveApiConfig', () => {
   });
 });
 
-describe('resolveAccessToken', () => {
+describe('resolveServiceToken', () => {
   it('is null when neither variable is set', () => {
-    expect(resolveAccessToken({})).toBeNull();
-    expect(resolveAccessToken({ id: '', secret: '' })).toBeNull();
+    expect(resolveServiceToken({})).toBeNull();
+    expect(resolveServiceToken({ id: '', secret: '' })).toBeNull();
   });
 
   it('takes both values', () => {
-    expect(resolveAccessToken({ id: 'a.access', secret: 's' })).toEqual({ clientId: 'a.access', clientSecret: 's' });
+    expect(resolveServiceToken({ id: 'a.access', secret: 's' })).toEqual({ clientId: 'a.access', clientSecret: 's' });
   });
 
   it('refuses one without the other', () => {
-    expect(() => resolveAccessToken({ id: 'a' })).toThrow('EXPO_PUBLIC_CF_ACCESS_CLIENT_');
-    expect(() => resolveAccessToken({ secret: 's' })).toThrow('EXPO_PUBLIC_CF_ACCESS_CLIENT_');
+    expect(() => resolveServiceToken({ id: 'a' })).toThrow('EXPO_PUBLIC_CF_ACCESS_CLIENT_');
+    expect(() => resolveServiceToken({ secret: 's' })).toThrow('EXPO_PUBLIC_CF_ACCESS_CLIENT_');
   });
 });

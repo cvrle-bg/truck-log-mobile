@@ -28,7 +28,7 @@ export function resolveApiConfig(env: { mode?: string; url?: string }, isDev: bo
   return { mode, url };
 }
 
-export interface AccessToken {
+export interface ServiceToken {
   clientId: string;
   clientSecret: string;
 }
@@ -37,7 +37,7 @@ export interface AccessToken {
  * The Cloudflare Access service token the API sits behind, from `EXPO_PUBLIC_CF_ACCESS_CLIENT_ID` / `..._SECRET`.
  * Both or neither: without them the app sends no Cloudflare headers; one without the other refuses to start.
  */
-export function resolveAccessToken(env: { id?: string; secret?: string }): AccessToken | null {
+export function resolveServiceToken(env: { id?: string; secret?: string }): ServiceToken | null {
   const clientId = env.id ?? '';
   const clientSecret = env.secret ?? '';
   if (clientId === '' && clientSecret === '') {
@@ -55,7 +55,7 @@ const config = resolveApiConfig({ mode: process.env.EXPO_PUBLIC_API_MODE, url: p
 export const API_MODE: ApiMode = config.mode;
 export const API_URL: string = config.url;
 
-export const ACCESS_TOKEN: AccessToken | null = resolveAccessToken({
+export const CF_SERVICE_TOKEN: ServiceToken | null = resolveServiceToken({
   id: process.env.EXPO_PUBLIC_CF_ACCESS_CLIENT_ID,
   secret: process.env.EXPO_PUBLIC_CF_ACCESS_CLIENT_SECRET,
 });

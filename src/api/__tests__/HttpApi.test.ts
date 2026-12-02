@@ -1,4 +1,4 @@
-import type { AccessToken } from '../config';
+import type { ServiceToken } from '../config';
 import { ApiError } from '../errors';
 import { HttpApi, REQUEST_TIMEOUT_MS, UPLOAD_TIMEOUT_MS } from '../http/HttpApi';
 import type { TokenStore } from '../http/tokenStore';
@@ -19,14 +19,14 @@ function json(status: number, body: unknown): Response {
   return new Response(body === null ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
-function setup(responder: (url: string, init: RequestInit) => Response | Promise<Response> = () => new Response(null, { status: 204 }), token: string | null = null, accessToken: AccessToken | null = null) {
+function setup(responder: (url: string, init: RequestInit) => Response | Promise<Response> = () => new Response(null, { status: 204 }), token: string | null = null, serviceToken: ServiceToken | null = null) {
   const calls: Call[] = [];
   const tokens = memoryTokens(token);
   const fetchFn = (async (url: string, init: RequestInit) => {
     calls.push({ url, init });
     return responder(url, init);
   }) as unknown as typeof fetch;
-  const api = new HttpApi({ baseUrl: 'https://x.test/api/v1', fetch: fetchFn, tokens, locale: () => 'sr', timezone: () => 'Europe/Belgrade', accessToken });
+  const api = new HttpApi({ baseUrl: 'https://x.test/api/v1', fetch: fetchFn, tokens, locale: () => 'sr', timezone: () => 'Europe/Belgrade', serviceToken });
   return { api, calls, tokens };
 }
 
@@ -287,6 +287,12 @@ describe('HttpApi and Cloudflare', () => {
   it('treats an HTML 403 as a Cloudflare refusal', async () => {
     const { api } = setup(() => html(403), 'tok-1');
     await expect(api.cabin()).rejects.toMatchObject({ code: 'access.denied' });
+  });
+
+  it('reads an HTML 5xx as a server error, not a refusal', async () => {
+    const { api, tokens } = setup(() => html(502), 'tok-1');
+    await expect(api.cabin()).rejects.toMatchObject({ code: 'unknown' });
+    expect(tokens.value).toBe('tok-1');
   });
 
   it('keeps the token on an HTML 401', async () => {

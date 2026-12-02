@@ -1,5 +1,5 @@
 import type { Api } from '../Api';
-import type { AccessToken } from '../config';
+import type { ServiceToken } from '../config';
 import { ApiError, isErrorCode } from '../errors';
 import type {
   AppNotification, Cabin, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
@@ -15,7 +15,7 @@ export interface HttpApiOptions {
   timezone: () => string;
   deviceName?: () => string;
   /** Cloudflare Access service token; sent on every request when set. */
-  accessToken?: AccessToken | null;
+  serviceToken?: ServiceToken | null;
 }
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -68,7 +68,7 @@ export class HttpApi implements Api {
       'Accept-Language': this.options.locale(),
       'X-Timezone': this.options.timezone(),
     };
-    const access = this.options.accessToken;
+    const access = this.options.serviceToken;
     if (access) {
       headers['CF-Access-Client-Id'] = access.clientId;
       headers['CF-Access-Client-Secret'] = access.clientSecret;
@@ -91,9 +91,10 @@ export class HttpApi implements Api {
       throw new ApiError('network');
     }
 
-    // The API answers JSON (or a bodiless 204); anything else is Cloudflare Access's own page, never a session verdict.
+    // The API answers JSON (or a bodiless 204). Anything else below 500 is Cloudflare Access's own page (never a session
+    // verdict); a 5xx page is a server outage, which Access never produces, so it stays an unknown error.
     if (response.status !== 204 && !(response.headers.get('Content-Type') ?? '').includes('application/json')) {
-      throw new ApiError('access.denied');
+      throw new ApiError(response.status >= 500 ? 'unknown' : 'access.denied');
     }
     if (response.status === 401) {
       // A wrong password at login; anywhere else the token is no longer valid (revoked, expired).
