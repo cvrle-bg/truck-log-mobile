@@ -106,7 +106,7 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
     try {
       await action();
     } catch (e) {
-      toast(errorText(e, t), 'error');
+      toast(errorText(e, t, 'trip.device_action'), 'error');
     }
   }
 
@@ -181,7 +181,7 @@ function CallDispatcher({ phone }: { phone: string | null }) {
       label={t('Call dispatcher')}
       onPress={() =>
         callNumber(phone).catch((e: unknown) => {
-          toast(errorText(e, t), 'error');
+          toast(errorText(e, t, 'trip.call_dispatcher'), 'error');
         })
       }
     />

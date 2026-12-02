@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
 import { ApiError } from './errors';
+import { isLogged, log } from '@/log/logger';
 import { isSessionEnded, signOutLocally } from './session';
 
 const MAX_RETRIES = 2;
@@ -18,14 +19,29 @@ export function shouldRetry(failureCount: number, error: unknown): boolean {
  * `overrides` replace default options (tests turn retries and caching off).
  */
 export function createQueryClient(overrides: DefaultOptions = {}): QueryClient {
+  const logFailure = (error: unknown, area: string): void => {
+    if (!isLogged(error)) {
+      log.error({ source: 'ui', area, message: 'background request failed', cause: error });
+    }
+  };
   const onError = (error: unknown): void => {
     if (isSessionEnded(error)) {
       signOutLocally(client);
     }
   };
   const client: QueryClient = new QueryClient({
-    queryCache: new QueryCache({ onError }),
-    mutationCache: new MutationCache({ onError }),
+    queryCache: new QueryCache({
+      onError: (error, query) => {
+        logFailure(error, `${String(query.queryKey[0])}.load`);
+        onError(error);
+      },
+    }),
+    mutationCache: new MutationCache({
+      onError: (error) => {
+        logFailure(error, 'mutation');
+        onError(error);
+      },
+    }),
     defaultOptions: {
       queries: { staleTime: 30_000, retry: shouldRetry, ...overrides.queries },
       mutations: { retry: false, ...overrides.mutations },

@@ -1,9 +1,12 @@
-import { focusManager, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { focusManager, QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { createElement, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
-import { ApiError } from '@/api/errors';
+import { ApiError, errorText } from '@/api/errors';
+import { t } from '@/i18n/t';
+import { addSink, log } from '@/log/logger';
+import type { LogEvent } from '@/log/types';
 import { createQueryClient, onAppStateChange, shouldRetry, useRefetchOnAppFocus } from '@/api/queryClient';
 
 describe('focusManager wiring', () => {
@@ -57,5 +60,50 @@ describe('shouldRetry', () => {
   it('never retries a domain error', () => {
     expect(shouldRetry(0, new ApiError('trip.not_planned'))).toBe(false);
     expect(shouldRetry(0, new ApiError('auth.invalid'))).toBe(false);
+  });
+});
+
+describe('cache failures', () => {
+  let events: LogEvent[];
+  let removeSink: () => void;
+  beforeEach(() => {
+    events = [];
+    removeSink = addSink({ write: (event) => void events.push(event) });
+  });
+  afterEach(() => removeSink());
+
+  async function failingQuery(error: unknown) {
+    const queryClient = createQueryClient({ queries: { retry: false } });
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: queryClient }, children);
+    const { unmount } = await renderHook(() => useQuery({ queryKey: ['cabin'], queryFn: () => Promise.reject(error) }), { wrapper });
+    await waitFor(() => expect(queryClient.getQueryState(['cabin'])?.status).toBe('error'));
+    await unmount();
+    queryClient.clear();
+  }
+
+  it('a background query failure is logged once', async () => {
+    await failingQuery(new TypeError('boom'));
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ severity: 'error', source: 'ui', area: 'cabin.load', error: { type: 'TypeError' } });
+  });
+
+  it('an error HttpApi already logged is not logged again by the cache or errorText', async () => {
+    const failure = new ApiError('network');
+    log.error({ source: 'api', area: 'api.request', message: 'failed', cause: failure });
+    await failingQuery(failure);
+    errorText(failure, t);
+    expect(events).toHaveLength(1);
+    expect(events[0].source).toBe('api');
+  });
+
+  it('a failed mutation is logged under area mutation', async () => {
+    const queryClient = createQueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: queryClient }, children);
+    const { result, unmount } = await renderHook(() => useMutation({ mutationFn: () => Promise.reject(new TypeError('nope')) }), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync().catch(() => undefined);
+    });
+    await unmount();
+    expect(events).toMatchObject([{ severity: 'error', source: 'ui', area: 'mutation' }]);
   });
 });

@@ -1,4 +1,5 @@
 import type { T } from '@/i18n/t';
+import { log } from '@/log/logger';
 
 export type ErrorCode =
   | 'trip.not_planned' | 'trip.already_active' | 'trip.truck_busy' | 'trip.not_behind_truck'
@@ -55,13 +56,28 @@ export function isErrorCode(code: unknown): code is ErrorCode {
   return typeof code === 'string' && Object.hasOwn(ERROR_KEYS, code);
 }
 
+/** The translated text of a code (pure: no logging). A code the app does not know is the generic „Something went wrong”. */
+export function codeText(code: ErrorCode, params: Record<string, string>, t: T): string {
+  return isErrorCode(code) ? t(ERROR_KEYS[code], params) : t(ERROR_KEYS.unknown);
+}
+
+/** Codes that are not a known domain outcome: logged as `error`, not `warn`. */
+const NON_DOMAIN_CODES: readonly string[] = ['unknown', 'network', 'access.denied'];
+
 /**
- * The translated text of an error. An error the app does not know — including a code a newer server sends — is
- * the generic „Something went wrong”: the server's own `message` is never shown.
+ * The translated text of an error, which also logs it (once per error object, however often a screen renders it).
+ * An error the app does not know — including a code a newer server sends — is the generic „Something went wrong”:
+ * the server's own `message` is never shown. `null` and other non-objects are „no error” and are not logged.
  */
-export function errorText(e: unknown, t: T): string {
-  if (e instanceof ApiError && isErrorCode(e.code)) {
-    return t(ERROR_KEYS[e.code], e.params);
+export function errorText(e: unknown, t: T, area = 'ui.message'): string {
+  if (typeof e === 'object' && e !== null) {
+    const domain = e instanceof ApiError && isErrorCode(e.code) && !NON_DOMAIN_CODES.includes(e.code);
+    const input = { source: 'ui', area, message: 'error shown to the driver', cause: e } as const;
+    if (domain) log.warn(input);
+    else log.error(input);
+  }
+  if (e instanceof ApiError) {
+    return codeText(e.code, e.params, t);
   }
   return t(ERROR_KEYS.unknown);
 }

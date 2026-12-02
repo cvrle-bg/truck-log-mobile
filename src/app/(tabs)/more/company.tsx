@@ -15,7 +15,7 @@ export default function CompanyScreen() {
 
   /** Opens the dialer; a phone that cannot dial (a tablet) gets the error toast, as in the cabin. */
   function call(phone: string): void {
-    callNumber(phone).catch((e: unknown) => toast(errorText(e, t), 'error'));
+    callNumber(phone).catch((e: unknown) => toast(errorText(e, t, 'company.call'), 'error'));
   }
 
   return (

@@ -4,6 +4,8 @@ import * as Notifications from 'expo-notifications';
 import { ApiError } from '@/api/errors';
 import { MockApi } from '@/api/mock/MockApi';
 import { ErrorBoundary } from '@/app/_layout';
+import { addSink } from '@/log/logger';
+import type { LogEvent } from '@/log/types';
 import { renderMoreRoutes } from '@/test/renderMoreRoutes';
 
 const SLOW = { timeout: 4000 };
@@ -75,5 +77,19 @@ describe('ErrorBoundary', () => {
     expect(screen.queryByText('boom')).not.toBeOnTheScreen();
     await fireEvent.press(screen.getByText('Try again'));
     expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('error boundary logs fatal app.render with the stack, once across renders', async () => {
+    const events: LogEvent[] = [];
+    const remove = addSink({ write: (event) => void events.push(event) });
+    const failure = new Error('boom');
+    const retry = jest.fn(() => Promise.resolve());
+    const { rerender } = await render(<ErrorBoundary error={failure} retry={retry} />);
+    await rerender(<ErrorBoundary error={failure} retry={retry} />);
+    remove();
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ severity: 'fatal', source: 'ui', area: 'app.render', error: { type: 'Error', message: 'boom' } });
+    expect(events[0].error?.stack).toContain('boom');
   });
 });

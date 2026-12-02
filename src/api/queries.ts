@@ -127,7 +127,7 @@ export function useApiMutation<V = void, R = unknown>(fn: (variables: V, api: Ap
     },
     onError: (error, variables) => {
       if (options.toastError !== false) {
-        toast(errorText(error, t), 'error');
+        toast(errorText(error, t, 'mutation'), 'error');
       }
       options.onError?.(error, variables);
     },

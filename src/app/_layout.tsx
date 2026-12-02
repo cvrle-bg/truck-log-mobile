@@ -77,8 +77,9 @@ function FullScreenError({ error, onRetry, testID }: { error: unknown; onRetry: 
 }
 
 /** A screen that throws while rendering shows the generic error with a retry instead of a crash. */
-export function ErrorBoundary({ retry }: ErrorBoundaryProps) {
-  return <FullScreenError testID="error-boundary" error={null} onRetry={() => void retry()} />;
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  log.fatal({ source: 'ui', area: 'app.render', message: 'screen crashed while rendering', cause: error });
+  return <FullScreenError testID="error-boundary" error={error} onRetry={() => void retry()} />;
 }
 
 /**

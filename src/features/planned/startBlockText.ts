@@ -1,4 +1,4 @@
-import { ApiError, errorText } from '@/api/errors';
+import { codeText } from '@/api/errors';
 import type { ApiErrorBody } from '@/api/types';
 import type { T } from '@/i18n/t';
 
@@ -14,5 +14,5 @@ const START_BLOCK_HINTS: Partial<Record<ApiErrorBody['code'], string>> = {
 /** Why the server does not let this trip start, as shown in place of the Start button. */
 export function startBlockText(block: ApiErrorBody, t: T): string {
   const hint = Object.hasOwn(START_BLOCK_HINTS, block.code) ? START_BLOCK_HINTS[block.code] : undefined;
-  return hint !== undefined ? t(hint, block.params) : errorText(new ApiError(block.code, block.params), t);
+  return hint !== undefined ? t(hint, block.params) : codeText(block.code, block.params, t);
 }

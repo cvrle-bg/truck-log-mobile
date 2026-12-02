@@ -62,7 +62,7 @@ function CompleteForm({ trip }: { trip: Trip }) {
         setCmr(file);
       }
     } catch (e) {
-      toast(errorText(e, t), 'error');
+      toast(errorText(e, t, 'cmr.pick'), 'error');
     }
   }
 
@@ -71,7 +71,7 @@ function CompleteForm({ trip }: { trip: Trip }) {
     try {
       await openLink(url ?? '');
     } catch (e) {
-      toast(errorText(e, t), 'error');
+      toast(errorText(e, t, 'cmr.open'), 'error');
     }
   }
 

@@ -1,4 +1,4 @@
-import { addSink } from '@/log/logger';
+import { addSink, isLogged } from '@/log/logger';
 import type { LogEvent } from '@/log/types';
 
 import { Linking } from 'react-native';
@@ -48,6 +48,7 @@ describe('link failures', () => {
     const error = await callNumber('+381 60 123 4567').catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(LinkOpenError);
+    expect(isLogged(error)).toBe(true);
     expect((error as Error).name).toBe('LinkOpenError');
     expect((error as Error).message).toBe('Could not open a tel link');
     expect(events).toMatchObject([{ severity: 'error', source: 'os', area: 'device.link', attributes: { scheme: 'tel' }, error: { type: 'Error', message: 'link open failed' } }]);

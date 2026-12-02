@@ -16,14 +16,16 @@ export async function openUrl(url: string): Promise<void> {
     await Linking.openURL(url);
   } catch (e) {
     const scheme = url.match(/^([a-z][a-z0-9+.-]*):/i)?.[1]?.toLowerCase() ?? 'unknown';
+    const failure = new LinkOpenError(scheme);
     log.error({
       source: 'os',
       area: 'device.link',
       message: 'link could not be opened',
       attributes: { scheme },
       error: { type: e instanceof Error ? e.name : typeof e, message: 'link open failed' },
+      cause: failure,
     });
-    throw new LinkOpenError(scheme);
+    throw failure;
   }
 }
 
