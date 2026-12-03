@@ -5,8 +5,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, loadSavedScenario, mock, saveScenario } from '../index';
 import { MockApi } from '../mock/MockApi';
 
-jest.mock('@react-native-async-storage/async-storage', () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
-
 describe('api entry', () => {
   beforeEach(() => AsyncStorage.clear());
 

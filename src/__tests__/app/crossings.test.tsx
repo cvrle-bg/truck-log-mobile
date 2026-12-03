@@ -11,8 +11,8 @@ import { renderCrossingRoutes } from '@/test/renderCrossingRoutes';
 import { palette } from '@/ui/theme';
 
 jest.mock('@react-native-community/datetimepicker', () => {
-  const { createElement } = require('react');
-  const { View } = require('react-native');
+  const { createElement } = jest.requireActual<typeof import('react')>('react');
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
   return {
     __esModule: true,
     default: (props: Record<string, unknown>) => createElement(View, props),

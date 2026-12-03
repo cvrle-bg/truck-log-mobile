@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import { getLocales } from 'expo-localization';
 import { router } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import { Alert, Linking, type AlertButton } from 'react-native';
@@ -588,8 +589,9 @@ describe('Settings', () => {
   });
 
   it('System follows the phone', async () => {
-    const { getLocales } = require('expo-localization');
-    jest.mocked(getLocales).mockReturnValue([{ languageTag: 'sr-RS', languageCode: 'sr', regionCode: 'RS', textDirection: 'ltr' }]);
+    jest.mocked(getLocales).mockReturnValue([
+      { languageTag: 'sr-RS', languageCode: 'sr', regionCode: 'RS', textDirection: 'ltr' } as unknown as ReturnType<typeof getLocales>[number],
+    ]);
     await AsyncStorage.setItem('language-choice', 'en');
     await openSettings();
     await waitFor(() => expect(within(screen.getByTestId('language-en')).getByText('✓')).toBeOnTheScreen());
