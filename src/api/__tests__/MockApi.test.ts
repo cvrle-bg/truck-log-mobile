@@ -322,7 +322,7 @@ describe('MockApi keeps its answers coherent (it plays the server)', () => {
   const DAY = 24 * 60 * 60_000;
 
   /** Days in the EU from a crossing list: each stay counts entry and exit day; an open stay counts up to today. */
-  function daysInEu(crossings: Array<{ direction: string; occurred_at: string }>): number {
+  function daysInEu(crossings: { direction: string; occurred_at: string }[]): number {
     const sorted = [...crossings].sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
     let days = 0;
     let entered: number | null = null;

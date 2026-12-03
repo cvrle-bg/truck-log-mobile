@@ -47,7 +47,7 @@ async function withSchengen(api: MockApi, changes: Partial<Schengen>): Promise<S
 
 function lastAlert(spy: jest.SpyInstance) {
   const [title, message, buttons] = spy.mock.calls[spy.mock.calls.length - 1];
-  return { title: title as string, message: message as string, buttons: buttons as Array<{ text: string; style?: string; onPress?: () => void }> };
+  return { title: title as string, message: message as string, buttons: buttons as { text: string; style?: string; onPress?: () => void }[] };
 }
 
 describe('EU crossings modal: usage card', () => {

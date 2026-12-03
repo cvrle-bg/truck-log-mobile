@@ -202,7 +202,7 @@ describe('HttpApi auth and headers', () => {
 
 describe('HttpApi endpoints', () => {
   const file = { uri: 'file:///cmr.jpg', name: 'cmr.jpg', mime: 'image/jpeg' };
-  const cases: Array<[string, (a: HttpApi) => Promise<unknown>, string, string, unknown?]> = [
+  const cases: [string, (a: HttpApi) => Promise<unknown>, string, string, unknown?][] = [
     ['updateMe', (a) => a.updateMe({ name: 'M', locale: 'sr' }), 'PATCH', '/me', { name: 'M', locale: 'sr' }],
     ['cabin', (a) => a.cabin(), 'GET', '/cabin'],
     ['plannedTrips', (a) => a.plannedTrips(), 'GET', '/trips/planned'],

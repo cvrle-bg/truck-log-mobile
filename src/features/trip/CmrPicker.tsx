@@ -16,7 +16,7 @@ export const CMR_MAX_BYTES = 10 * 1024 * 1024;
 
 type CmrSource = 'camera' | 'library' | 'pdf';
 
-const SOURCES: Array<{ source: CmrSource; label: string }> = [
+const SOURCES: { source: CmrSource; label: string }[] = [
   { source: 'camera', label: 'Take a photo' },
   { source: 'library', label: 'Choose from library' },
   { source: 'pdf', label: 'Choose a PDF' },

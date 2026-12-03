@@ -8,7 +8,7 @@ import { ListSection } from '@/ui/ListSection';
 export function CargoSections({ cargo }: { cargo: Cargo }) {
   const t = useT();
   const packages = [cargo.package_count === null ? null : numberLabel(cargo.package_count, t.locale), cargo.package_type].filter(Boolean).join(' × ');
-  const sections: Array<{ header: string; rows: Array<[label: string, value: string | null]> }> = [
+  const sections: { header: string; rows: [label: string, value: string | null][] }[] = [
     {
       header: 'Cargo',
       rows: [

@@ -11,7 +11,7 @@ export interface ScenarioData {
   /** place_name a status gets when it is reached, by status ulid */
   places: Record<Ulid, string | null>;
   /** Entry and exit of a stay added together: undoing either removes both (the server's removal plan). */
-  stays: Array<[entry: Ulid, exit: Ulid]>;
+  stays: [entry: Ulid, exit: Ulid][];
   pauseKinds: PauseKind[];
   schengen: Schengen;
   company: Company | null;
@@ -72,7 +72,7 @@ const TRUCK: Vehicle = { ulid: uid('VEHC', 1), name: 'MAN TGX 18.510', registrat
 const TRAILER: Vehicle = { ulid: uid('VEHC', 2), name: 'Schmitz Cargobull', registration_plate: 'BG 567-PR' };
 const OTHER_TRUCK: Vehicle = { ulid: uid('VEHC', 3), name: 'Volvo FH 500', registration_plate: 'BG 9876-CD' };
 
-export const STATUS_TEMPLATE: Array<{ name: string; kind_code: TripStatus['kind_code'] }> = [
+export const STATUS_TEMPLATE: { name: string; kind_code: TripStatus['kind_code'] }[] = [
   { name: 'Utovar', kind_code: 'loading' },
   { name: 'U tranzitu', kind_code: 'in_transit' },
   { name: 'Na granici', kind_code: 'at_border' },
@@ -82,7 +82,7 @@ export const STATUS_TEMPLATE: Array<{ name: string; kind_code: TripStatus['kind_
 ];
 
 /** Statuses of a trip; `reachedMinutesAgo[i]` marks the first statuses reached, with the place they were reached in. */
-function buildStatuses(key: string, reached: Array<{ minutesAgo: number; place: string | null }>, now: Date): TripStatus[] {
+function buildStatuses(key: string, reached: { minutesAgo: number; place: string | null }[], now: Date): TripStatus[] {
   return STATUS_TEMPLATE.map((s, i) => ({
     ulid: uid(`${key}S`, i + 1),
     name: s.name,
@@ -148,7 +148,7 @@ function nisSofija(now: Date): Trip {
 }
 
 /** The active Beograd → München trip; `reachedMinutesAgo` is one entry per status that is already reached. */
-export function activeTrip(now: Date, reachedMinutesAgo: number[], places: Array<string | null>): Trip {
+export function activeTrip(now: Date, reachedMinutesAgo: number[], places: (string | null)[]): Trip {
   const statuses = buildStatuses('BGMU', reachedMinutesAgo.map((m, i) => ({ minutesAgo: m, place: places[i] ?? null })), now);
   const reachedCount = reachedMinutesAgo.length;
   return {
@@ -174,7 +174,7 @@ export function activeTrip(now: Date, reachedMinutesAgo: number[], places: Array
  * Old crossings, one `[enteredDaysAgo, exitedDaysAgo]` pair per stay. Each stay counts every calendar day from
  * entry to exit, both included: (150→131) 20 + (100→81) 20 + (47→10) 38 = 78 days in the 180-day window.
  */
-export function crossings(now: Date, stays: Array<[entered: number, exited: number]> = [[150, 131], [100, 81], [47, 10]]): EuCrossing[] {
+export function crossings(now: Date, stays: [entered: number, exited: number][] = [[150, 131], [100, 81], [47, 10]]): EuCrossing[] {
   const c = (n: number, direction: EuCrossing['direction'], days: number): EuCrossing => ({
     ulid: uid('EUCR', n), direction, occurred_at: daysAgo(now, days), occurred_timezone: 'Europe/Belgrade', can_undo: false,
   });
@@ -202,7 +202,7 @@ export function requests(now: Date, companies: Company[]): CompanyRequest[] {
 }
 
 /** Where each status of a trip is reached, in status order (the server's reverse geocoding, played back). */
-export function placesFor(trip: Trip, names: Array<string | null>): Record<Ulid, string | null> {
+export function placesFor(trip: Trip, names: (string | null)[]): Record<Ulid, string | null> {
   return Object.fromEntries(trip.statuses.map((status, i) => [status.ulid, names[i] ?? null]));
 }
 

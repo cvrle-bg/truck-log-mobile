@@ -22,7 +22,7 @@ const CHECKED = '✓';
 const LANGUAGE_LABELS: Record<LanguageChoice, string> = { system: 'System', sr: 'Srpski', en: 'English' };
 
 /** Notification kinds the driver can switch off; the server keeps the values. */
-const PREF_LABELS: Array<{ key: keyof NotificationPrefs; label: string }> = [
+const PREF_LABELS: { key: keyof NotificationPrefs; label: string }[] = [
   { key: 'trips', label: 'Trips' },
   { key: 'status_checks', label: 'Status checks' },
   { key: 'company', label: 'Company requests' },

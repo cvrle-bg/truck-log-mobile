@@ -24,7 +24,7 @@ export interface Cabin { active: Trip | null; planned_total: number; awaiting_an
 export type CrossingDirection = 'enter' | 'exit';
 export interface EuCrossing { ulid: Ulid; direction: CrossingDirection; occurred_at: Iso; occurred_timezone: string | null; can_undo: boolean }
 export type SchengenLevel = 'clear' | 'watch' | 'tight' | 'over';
-export interface Schengen { days_used: number; days_remaining: number; limit_days: number; level: SchengenLevel; in_eu: boolean; window_start: string; window_end: string; crossings: EuCrossing[]; add_options: Array<'stay' | CrossingDirection> }
+export interface Schengen { days_used: number; days_remaining: number; limit_days: number; level: SchengenLevel; in_eu: boolean; window_start: string; window_end: string; crossings: EuCrossing[]; add_options: ('stay' | CrossingDirection)[] }
 export type NewCrossing = { kind: 'stay'; entered_at: Iso; exited_at: Iso } | { kind: 'single'; direction: CrossingDirection; at: Iso };
 export interface Company { ulid: Ulid; name: string; phone: string; address: string; city: string; country: string }
 export interface MyVehicles { truck: Vehicle | null; trailer: Vehicle | null }

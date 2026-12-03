@@ -15,7 +15,7 @@ interface ToastMessage {
 
 const VISIBLE_MS = 3000;
 /** Mounted hosts, oldest first. Only the newest one shows a toast (the modal's, while a modal is open). */
-const hosts: Array<(toast: ToastMessage) => void> = [];
+const hosts: ((toast: ToastMessage) => void)[] = [];
 let lastId = 0;
 
 /**
