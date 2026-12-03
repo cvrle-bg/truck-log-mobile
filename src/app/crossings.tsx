@@ -10,6 +10,7 @@ import { QueryError, QueryLoading } from '@/features/more/QueryMessage';
 import { calendarDay, happenedAt } from '@/format/time';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
+import { CloseButton } from '@/ui/CloseButton';
 import { useColors } from '@/ui/theme';
 import { ToastHost } from '@/ui/toast';
 
@@ -159,11 +160,7 @@ export default function CrossingsScreen() {
       <Stack.Screen
         options={{
           title: t('EU crossings'),
-          headerRight: () => (
-            <Pressable testID="close-crossings" onPress={() => router.back()} hitSlop={8} accessibilityRole="button">
-              <Text style={{ color: colors.tint, fontSize: 17 }}>{t('Close')}</Text>
-            </Pressable>
-          ),
+          headerRight: () => <CloseButton testID="close-crossings" onPress={() => router.back()} />,
         }}
       />
       <FlatList

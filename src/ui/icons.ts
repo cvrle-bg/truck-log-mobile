@@ -20,6 +20,7 @@ export const icons = {
   inbox: { ios: 'tray', android: 'inbox' },
   gear: { ios: 'gearshape', android: 'settings' },
   eu: { ios: 'globe.europe.africa', android: 'public' },
+  close: { ios: 'xmark', android: 'close' },
   warning: { ios: 'exclamationmark.triangle.fill', android: 'warning' },
 } as const satisfies Record<string, { ios: SFSymbol; android: AndroidSymbol }>;
 

@@ -415,11 +415,22 @@ describe('decline sheet', () => {
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['trip', NOVI_SAD] }));
   });
 
-  it('Cancel closes the sheet without calling the server', async () => {
+  it('the X reads „Zatvori” in Serbian and there is no Cancel button', async () => {
+    setLocale('sr');
+    await openSheet();
+
+    expect(screen.getByLabelText('Zatvori')).toBe(screen.getByTestId('close-reject'));
+    expect(screen.queryByTestId('cancel-reject')).toBeNull();
+    expect(screen.queryByText('Otkaži')).toBeNull();
+  });
+
+  it('the X closes the sheet without calling the server, and there is no Cancel button', async () => {
     const { api, getPathname } = await openSheet();
     const reject = jest.spyOn(api, 'rejectTrip');
 
-    await fireEvent.press(screen.getByTestId('cancel-reject'));
+    expect(screen.queryByTestId('cancel-reject')).toBeNull();
+    expect(screen.queryByText('Cancel')).toBeNull();
+    await fireEvent.press(screen.getByTestId('close-reject'));
 
     await waitFor(() => expect(getPathname()).toBe(`/planned/${NOVI_SAD}`));
     expect(reject).not.toHaveBeenCalled();

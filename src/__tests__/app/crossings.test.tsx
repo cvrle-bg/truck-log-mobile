@@ -308,6 +308,22 @@ describe('EU crossings modal: undo', () => {
   });
 });
 
+describe('EU crossings modal: close', () => {
+  it('the X in the header closes the modal, is labeled „Zatvori” in Serbian and has no text button', async () => {
+    setLocale('sr');
+    const { getPathname } = await renderCrossingRoutes('on_the_road', '/');
+    await fireEvent.press(await screen.findByTestId('schengen-badge'));
+    await screen.findByTestId('usage-card');
+    expect(getPathname()).toBe('/crossings');
+
+    expect(screen.queryByText('Zatvori')).toBeNull();
+    expect(screen.getByLabelText('Zatvori')).toBe(screen.getByTestId('close-crossings'));
+    await fireEvent.press(screen.getByTestId('close-crossings'));
+
+    await waitFor(() => expect(getPathname()).toBe('/'));
+  });
+});
+
 describe('Add crossing sheet', () => {
   async function openSheet(scenario: 'on_the_road' | 'schengen_tight', prepare?: (api: MockApi) => void) {
     const rendered = await renderCrossingRoutes(scenario, '/crossings', prepare);
@@ -417,14 +433,24 @@ describe('Add crossing sheet', () => {
     expect(getPathname()).toBe('/add-crossing');
   });
 
-  it('Cancel closes the sheet without adding', async () => {
+  it('the X closes the sheet without adding, and there is no Cancel button', async () => {
     const { api, getPathname } = await openSheet('on_the_road');
     const add = jest.spyOn(api, 'addCrossing');
 
-    await fireEvent.press(screen.getByTestId('cancel-crossing'));
+    expect(screen.queryByTestId('cancel-crossing')).toBeNull();
+    expect(screen.queryByText('Cancel')).toBeNull();
+    await fireEvent.press(screen.getByTestId('close-add-crossing'));
 
     await waitFor(() => expect(getPathname()).toBe('/crossings'));
     expect(add).not.toHaveBeenCalled();
+  });
+
+  it('the X reads „Zatvori” in Serbian', async () => {
+    setLocale('sr');
+    await openSheet('on_the_road');
+
+    expect(screen.getByLabelText('Zatvori')).toBe(screen.getByTestId('close-add-crossing'));
+    expect(screen.queryByText('Otkaži')).toBeNull();
   });
 
   it('Android: the date dialog is followed by the time dialog', async () => {

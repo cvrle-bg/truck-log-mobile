@@ -8,6 +8,7 @@ import { queryKeys, useApiMutation, useTrip } from '@/api/queries';
 import { haptic } from '@/device/haptics';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
+import { CloseButton } from '@/ui/CloseButton';
 import { useColors } from '@/ui/theme';
 
 /** Comfort only: the server checks the reason's length again and answers with its own error. */
@@ -50,7 +51,12 @@ export default function RejectTripSheet() {
 
   return (
     <View style={styles.sheet}>
-      <Text style={[styles.title, { color: colors.text }]}>{t('Decline this trip?')}</Text>
+      <View style={styles.titleRow}>
+        <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>
+          {t('Decline this trip?')}
+        </Text>
+        <CloseButton testID="close-reject" onPress={() => router.back()} />
+      </View>
       {trip ? <Text style={[styles.subtitle, { color: colors.secondaryText }]}>{`${trip.reference} · ${trip.name}`}</Text> : null}
       <Text style={[styles.hint, { color: colors.secondaryText }]}>{t('The owner will be told and the trip goes back to them. This cannot be undone.')}</Text>
       <TextInput
@@ -71,14 +77,14 @@ export default function RejectTripSheet() {
         </Text>
       ) : null}
       <BigButton testID="send-reject" tone="danger" label={t('Send')} disabled={!awaitingAnswer || reason.trim().length < COMFORT_MIN_LENGTH} loading={reject.isPending} onPress={send} />
-      <BigButton testID="cancel-reject" tone="neutral" label={t('Cancel')} onPress={() => router.back()} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  sheet: { gap: 12, paddingTop: 24, paddingBottom: 24 },
-  title: { marginHorizontal: 16, fontSize: 22, fontWeight: '700' },
+  sheet: { gap: 12, paddingTop: 16, paddingBottom: 24 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', paddingRight: 8 },
+  title: { flex: 1, marginHorizontal: 16, fontSize: 22, fontWeight: '700' },
   subtitle: { marginHorizontal: 16, fontSize: 15, fontVariant: ['tabular-nums'] },
   hint: { marginHorizontal: 16, fontSize: 15 },
   input: { marginHorizontal: 16, minHeight: 88, borderWidth: 1, borderRadius: 12, padding: 12, fontSize: 17, textAlignVertical: 'top' },

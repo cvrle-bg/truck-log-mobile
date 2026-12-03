@@ -8,6 +8,7 @@ import type { CrossingDirection, NewCrossing } from '@/api/types';
 import { haptic } from '@/device/haptics';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
+import { CloseButton } from '@/ui/CloseButton';
 import { PlatformIcon } from '@/ui/PlatformIcon';
 import { useColors } from '@/ui/theme';
 
@@ -66,7 +67,12 @@ export function AddCrossingSheet() {
 
   return (
     <View style={styles.sheet}>
-      <Text style={[styles.title, { color: colors.text }]}>{t('Add a crossing')}</Text>
+      <View style={styles.titleRow}>
+        <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>
+          {t('Add a crossing')}
+        </Text>
+        <CloseButton testID="close-add-crossing" onPress={() => router.back()} />
+      </View>
       <Text style={[styles.hint, { color: colors.secondaryText }]}>{t('Add a crossing you forgot to record. Ask your carrier to correct a mistake.')}</Text>
       <View style={styles.block}>
         <Text style={[styles.caption, { color: colors.secondaryText }]}>{t('Direction')}</Text>
@@ -102,14 +108,14 @@ export function AddCrossingSheet() {
         </Text>
       ) : null}
       <BigButton testID="send-crossing" label={t('Send')} disabled={!input} loading={add.isPending} onPress={send} />
-      <BigButton testID="cancel-crossing" tone="neutral" label={t('Cancel')} onPress={() => router.back()} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  sheet: { gap: 12, paddingTop: 24, paddingBottom: 24, paddingHorizontal: 0 },
-  title: { marginHorizontal: 16, fontSize: 22, fontWeight: '700' },
+  sheet: { gap: 12, paddingTop: 16, paddingBottom: 24, paddingHorizontal: 0 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', paddingRight: 8 },
+  title: { flex: 1, marginHorizontal: 16, fontSize: 22, fontWeight: '700' },
   hint: { marginHorizontal: 16, fontSize: 15 },
   block: { marginHorizontal: 16, gap: 8 },
   caption: { fontSize: 13 },
