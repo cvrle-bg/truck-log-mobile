@@ -325,6 +325,55 @@ describe('HttpApi and Cloudflare', () => {
   });
 });
 
+describe('error bodies on every status', () => {
+  it.each([
+    [403, 'forbidden'], [404, 'not_found'], [500, 'server.error'], [405, 'request.invalid'], [422, 'validation.invalid'],
+  ])('reads the code of a %i body', async (status, code) => {
+    const { api } = setup(() => json(status, { code, params: {} }), 'tok-1');
+    await expect(api.trip('T1')).rejects.toMatchObject({ code });
+  });
+
+  it('429 carries the seconds', async () => {
+    const { api } = setup(() => json(429, { code: 'auth.throttled', params: { seconds: 42 } }));
+    await expect(api.trip('T1')).rejects.toMatchObject({ code: 'auth.throttled', params: { seconds: '42' } });
+  });
+
+  it('a non-JSON 429 is too many attempts, 60 s', async () => {
+    const { api } = setup(() => new Response('<html>', { status: 429, headers: { 'Content-Type': 'text/html' } }));
+    await expect(api.trip('T1')).rejects.toMatchObject({ code: 'auth.throttled', params: { seconds: '60' } });
+  });
+
+  it('an unknown code on any status is unknown', async () => {
+    const { api } = setup(() => json(403, { code: 'brand.new', params: {} }));
+    await expect(api.trip('T1')).rejects.toMatchObject({ code: 'unknown' });
+  });
+
+  it('params sent as [] are empty', async () => {
+    const { api } = setup(() => json(422, { code: 'auth.invalid', params: [] }));
+    await expect(api.login('a@b.rs', 'x')).rejects.toMatchObject({ code: 'auth.invalid', params: {} });
+  });
+
+  it('401 still clears the token and is auth.expired', async () => {
+    const { api, tokens } = setup(() => json(401, { code: 'auth.expired', params: {} }), 'tok-1');
+    await expect(api.cabin()).rejects.toMatchObject({ code: 'auth.expired' });
+    expect(tokens.value).toBeNull();
+  });
+
+  it('server.error and request.invalid are logged as error, forbidden as warn', async () => {
+    const events: LogEvent[] = [];
+    const remove = addSink({ write: (e) => void events.push(e) });
+    try {
+      for (const [status, code] of [[500, 'server.error'], [405, 'request.invalid'], [403, 'forbidden']] as const) {
+        const { api } = setup(() => json(status, { code, params: {} }), 'tok-1');
+        await api.trip('T1').catch(() => undefined);
+      }
+    } finally {
+      remove();
+    }
+    expect(events.map((e) => e.severity)).toEqual(['error', 'error', 'warn']);
+  });
+});
+
 describe('HttpApi logging', () => {
   const removers: (() => void)[] = [];
   const attach = () => {

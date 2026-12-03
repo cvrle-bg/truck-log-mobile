@@ -1,8 +1,9 @@
 import { render } from '@testing-library/react-native';
 import { Text } from 'react-native';
 
-import { ApiError, errorText } from '@/api/errors';
-import { t } from '@/i18n/t';
+import { ApiError, codeText, ERROR_KEYS, errorText, isErrorCode, SERVER_ERROR_CODES, type ErrorCode } from '@/api/errors';
+import srTexts from '@/i18n/sr.json';
+import { t, translatorFor } from '@/i18n/t';
 import { addSink, isLogged } from '@/log/logger';
 import type { LogEvent } from '@/log/types';
 
@@ -49,6 +50,33 @@ describe('errorText', () => {
     errorText(new ApiError('access.denied'), t);
     expect(events.map((e) => e.severity)).toEqual(['warn', 'error', 'error', 'error']);
     expect(events[0].area).toBe('trip.start');
+  });
+
+  it('knows every server code, each with a Serbian text', () => {
+    const codes = [
+      'auth.email_unverified', 'auth.expired', 'auth.invalid', 'auth.not_driver', 'auth.throttled',
+      'auth.two_factor_invalid', 'auth.two_factor_required', 'auth.two_factor_setup_required',
+      'crossing.after_also_entry', 'crossing.after_also_exit', 'crossing.before_also_entry', 'crossing.before_also_exit',
+      'crossing.direction_not_offered', 'crossing.exit_before_entry', 'crossing.in_future', 'crossing.not_allowed',
+      'crossing.stay_overlaps', 'crossing.undo_expired', 'forbidden', 'not_found',
+      'pause.no_movement_alerts', 'pause.none_running', 'pause.not_allowed', 'pause.still_running', 'pause.unknown_kind',
+      'request.invalid', 'request.leave_company_first', 'request.unavailable', 'server.error',
+      'trip.all_statuses_done', 'trip.already_active', 'trip.already_answered', 'trip.cmr_required', 'trip.not_accepted',
+      'trip.not_active', 'trip.not_behind_truck', 'trip.not_planned', 'trip.pause_running', 'trip.status_already_reached',
+      'trip.statuses_pending', 'trip.truck_busy', 'validation.invalid', 'validation.reason_length',
+    ];
+    expect(codes).toHaveLength(43);
+    expect([...SERVER_ERROR_CODES]).toEqual(codes);
+    const sr = translatorFor('sr');
+    for (const code of codes) {
+      expect(isErrorCode(code)).toBe(true);
+      expect(Object.hasOwn(srTexts, ERROR_KEYS[code as ErrorCode])).toBe(true);
+      expect(codeText(code as ErrorCode, { seconds: '30', plate: 'BG 1' }, sr)).not.toMatch(/:[a-z_]+/);
+    }
+  });
+
+  it('auth.throttled shows the seconds', () => {
+    expect(codeText('auth.throttled', { seconds: '30' }, translatorFor('sr'))).toBe('Previše pokušaja. Pokušajte ponovo za 30 s.');
   });
 
   it('does not log an error that was already logged', () => {

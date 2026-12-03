@@ -2,7 +2,7 @@ import { File } from 'expo-file-system';
 
 import type { Api } from '../Api';
 import type { ServiceToken } from '../config';
-import { ApiError, isErrorCode } from '../errors';
+import { ApiError, isErrorCode, NON_DOMAIN_CODES } from '../errors';
 import type {
   AppNotification, Cabin, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
   MyVehicles, NewCrossing, NotificationPrefs, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, Ulid,
@@ -36,7 +36,7 @@ const LOGIN_PATH = '/login';
 /** One path segment: an id from a route param can never add `/`, `..` or `?` to the URL. */
 const segment = (value: string): string => encodeURIComponent(value);
 
-/** The `params` of a 422 body as plain strings; anything that is not a flat object is dropped. */
+/** The `params` of an error body as plain strings; anything that is not a flat object is dropped. */
 function errorParams(params: unknown): Record<string, string> {
   if (params === null || typeof params !== 'object' || Array.isArray(params)) {
     return {};
@@ -114,7 +114,7 @@ export class HttpApi implements Api {
   private logFailure(call: CallInfo, started: number, status: number, error: ApiError, response: string | undefined): void {
     const http = httpFields(call, started, { status, ...(response !== undefined ? { response } : {}) });
     const base = { source: 'api' as const, area: call.area, http, cause: error };
-    if (error.code === 'unknown' || error.code === 'access.denied') {
+    if (NON_DOMAIN_CODES.includes(error.code)) {
       log.error({ ...base, message: 'request failed' });
     } else {
       log.warn({ ...base, message: 'request refused' });
@@ -168,7 +168,7 @@ export class HttpApi implements Api {
     // The API answers JSON (or a bodiless 204). Anything else below 500 is Cloudflare Access's own page (never a session
     // verdict); a 5xx page is a server outage, which Access never produces, so it stays an unknown error.
     const failing = !response.ok || (status !== 204 && !contentType.includes('application/json'));
-    // The summary is taken from a clone before `validationError` consumes the body.
+    // The summary is taken from a clone before `errorFromBody` consumes the body.
     const summary = failing ? await this.bodySummary(response, contentType) : undefined;
     let badJson = false;
     try {
@@ -211,6 +211,10 @@ export class HttpApi implements Api {
 
   private async interpret<T>(response: Response, contentType: string, path: string, onBadJson: (text: string) => void): Promise<T> {
     if (response.status !== 204 && !contentType.includes('application/json')) {
+      if (response.status === 429) {
+        // A Cloudflare rate-limit page: the same verdict as the server's own throttle, with the default wait.
+        throw new ApiError('auth.throttled', { seconds: '60' });
+      }
       throw new ApiError(response.status >= 500 ? 'unknown' : 'access.denied');
     }
     if (response.status === 401) {
@@ -221,11 +225,8 @@ export class HttpApi implements Api {
       await this.clearToken();
       throw new ApiError('auth.expired');
     }
-    if (response.status === 422) {
-      throw await this.validationError(response);
-    }
     if (!response.ok) {
-      throw new ApiError('unknown');
+      throw await this.errorFromBody(response);
     }
     if (response.status === 204) {
       return undefined as T;
@@ -241,7 +242,7 @@ export class HttpApi implements Api {
   }
 
   /** `{code, params}` as an ApiError; a code this app does not know becomes `unknown` (never a blank or a crash). */
-  private async validationError(response: Response): Promise<ApiError> {
+  private async errorFromBody(response: Response): Promise<ApiError> {
     try {
       const data = (await response.json()) as { code?: unknown; params?: unknown } | null;
       if (data !== null && typeof data === 'object' && isErrorCode(data.code)) {
