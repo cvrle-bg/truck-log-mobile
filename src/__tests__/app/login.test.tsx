@@ -5,6 +5,8 @@ import { ApiError } from '@/api/errors';
 import { MockApi } from '@/api/mock/MockApi';
 import { DRIVER } from '@/api/mock/scenarios/base';
 import { setLocale } from '@/i18n/t';
+import { addSink } from '@/log/logger';
+import type { LogEvent } from '@/log/types';
 import { renderWithProviders } from '@/test/renderWithProviders';
 
 import LoginScreen from '@/app/login';
@@ -124,6 +126,22 @@ describe('login screen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Log in' }));
 
     expect(await screen.findByText('No connection. Try again.')).toBeOnTheScreen();
+  });
+
+  it('logs a login failure that is not an HttpApi event under auth.login', async () => {
+    const events: LogEvent[] = [];
+    const remove = addSink({ write: (event) => void events.push(event) });
+    const { api } = await renderLogin();
+    jest.spyOn(api, 'login').mockRejectedValue(new TypeError('secure store broke'));
+
+    await fillIn('marko@example.com', 'secret');
+    await fireEvent.press(screen.getByRole('button', { name: 'Log in' }));
+    await screen.findByRole('alert');
+    remove();
+
+    expect(events.filter((e) => e.severity === 'error')).toEqual([
+      expect.objectContaining({ area: 'auth.login', error: expect.objectContaining({ message: 'secure store broke' }) }),
+    ]);
   });
 
   it('is busy and blocks a second press while the server answers', async () => {

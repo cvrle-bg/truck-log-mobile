@@ -425,6 +425,49 @@ describe('HttpApi logging', () => {
     expect(events[0].message).toBe('timed out after 20000 ms');
   });
 
+  it('a 2xx body that is not valid JSON logs one error and still returns undefined', async () => {
+    const { events } = attach();
+    const { api } = setup(() => new Response('<<not json>>', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    await expect(api.cabin()).resolves.toBeUndefined();
+    const errors = events.filter((e) => e.severity === 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({
+      source: 'api', area: 'trip.cabin', message: 'request failed',
+      http: { method: 'GET', route: '/cabin', status: 200, response: 'application/json, 12 bytes' },
+    });
+    expect(JSON.stringify(errors[0])).not.toContain('not json');
+  });
+
+  it('a failing token store before the logout request is logged once and logout still completes', async () => {
+    const { events } = attach();
+    const broken: TokenStore = {
+      get: async () => { throw new Error('keychain locked'); },
+      set: async () => {},
+      clear: async () => {},
+    };
+    const api = new HttpApi({ baseUrl: 'https://x.test/api/v1', fetch: (async () => new Response(null, { status: 204 })) as unknown as typeof fetch, tokens: broken, locale: () => 'sr', timezone: () => 'Europe/Belgrade' });
+    await expect(api.logout()).resolves.toBeUndefined();
+    const errors = events.filter((e) => e.severity === 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({
+      source: 'os', area: 'auth.logout', message: 'logout could not be sent', error: { message: 'keychain locked' },
+    });
+  });
+
+  it('logs info after a login and after a logout, without personal data', async () => {
+    const { events, contexts } = attach();
+    const { api } = setup((url) => (url.endsWith('/login') ? json(200, { token: 'tok-SECRET', driver: { ulid: 'd1', name: 'Marko', email: 'driver@mail.rs' } }) : new Response(null, { status: 204 })));
+    await api.login('driver@mail.rs', 'pw-SECRET');
+    await api.logout();
+    const infos = events.filter((e) => e.severity === 'info');
+    expect(infos.map((e) => [e.source, e.area, e.message])).toEqual([
+      ['app', 'auth.login', 'logged in'],
+      ['app', 'auth.logout', 'logged out'],
+    ]);
+    expect(contexts[events.indexOf(infos[0])].user).toEqual({ id: 'd1' });
+    expect(JSON.stringify(infos)).not.toMatch(/Marko|driver@mail|SECRET/);
+  });
+
   it('login leaves no secret in any event', async () => {
     const { events } = attach();
     let n = 0;

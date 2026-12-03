@@ -8,18 +8,24 @@ type Globals = { ErrorUtils?: unknown; HermesInternal?: unknown };
 const g = globalThis as unknown as Globals;
 
 /** Loads a fresh copy of the logger and installer so the `installed` flag starts false. */
-function load(): { install: () => void; events: LogEvent[] } {
+function loadWithLogger(): { install: () => void; events: LogEvent[]; logger: typeof import('@/log/logger') } {
   const events: LogEvent[] = [];
   let install: () => void = () => {};
+  let logger!: typeof import('@/log/logger');
   jest.isolateModules(() => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const logger = require('@/log/logger') as typeof import('@/log/logger');
+    logger = require('@/log/logger') as typeof import('@/log/logger');
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const installer = require('@/log/install') as typeof import('@/log/install');
     const sink: Sink = { write: (event) => events.push(event) };
     logger.addSink(sink);
     install = installer.installLogging;
   });
+  return { install, events, logger };
+}
+
+function load(): { install: () => void; events: LogEvent[] } {
+  const { install, events } = loadWithLogger();
   return { install, events };
 }
 
@@ -89,6 +95,45 @@ describe('installLogging', () => {
       message: 'unhandled promise rejection',
       error: { type: 'Error', message: 'nope' },
     });
+  });
+
+  it('rejection of an already logged error still logs the unhandled rejection', () => {
+    const enable = jest.fn();
+    g.HermesInternal = { enablePromiseRejectionTracker: enable };
+    const { install, events, logger } = loadWithLogger();
+    install();
+    const failure = new Error('earlier failure');
+    logger.log.error({ source: 'api', area: 'trip.load', message: 'request failed', cause: failure });
+    const options = enable.mock.calls[0][0] as { onUnhandled: (id: number, reason: unknown) => void };
+    options.onUnhandled(1, failure);
+
+    expect(events.map((e) => e.area)).toEqual(['app.start', 'trip.load', 'app.unhandled_rejection']);
+    expect(events[2]).toMatchObject({ error: { type: 'Error', message: 'earlier failure' } });
+  });
+
+  it('in development the rejection is forwarded to the previous global handler as not fatal', () => {
+    const previous = jest.fn();
+    let current: ((error: unknown, isFatal?: boolean) => void) | undefined = previous;
+    g.ErrorUtils = {
+      getGlobalHandler: () => current,
+      setGlobalHandler: (handler: (error: unknown, isFatal?: boolean) => void) => {
+        current = handler;
+      },
+    };
+    const enable = jest.fn();
+    g.HermesInternal = { enablePromiseRejectionTracker: enable };
+    const { install, events } = load();
+    install();
+    const reason = new Error('nope');
+    (enable.mock.calls[0][0] as { onUnhandled: (id: number, reason: unknown) => void }).onUnhandled(1, reason);
+
+    expect(previous).toHaveBeenCalledTimes(1);
+    const [forwarded, isFatal] = previous.mock.calls[0] as [Error, boolean];
+    expect(forwarded.message).toContain('Uncaught (in promise)');
+    expect(forwarded.cause).toBe(reason);
+    expect(isFatal).toBe(false);
+    // forwarding bypasses our own wrapper: no fatal event for a rejection
+    expect(events.some((e) => e.severity === 'fatal')).toBe(false);
   });
 
   it('missing HermesInternal does not throw', () => {

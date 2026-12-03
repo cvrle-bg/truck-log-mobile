@@ -59,19 +59,40 @@ export function errorFields(value: unknown): LogEvent['error'] {
   return { type: typeof value, message: String(value) };
 }
 
+/** Paths of the app's sandbox and `file://` style URIs; the file name can hold a person's name. */
+const URI = /\b(?:file|content):\/\/\S+/g;
+const SANDBOX_PATH = /\/(?:var|private|data|Users|storage|sdcard)\/[^\s'"`)\]]*/g;
+const FILE_NAME = /[\w%.()-]+\.(?:pdf|jpe?g|png|heic)\b/gi;
+
+function scrub(text: string): string {
+  return text.replace(URI, '<path>').replace(SANDBOX_PATH, '<path>').replace(FILE_NAME, '<file>');
+}
+
+/** The one place that keeps paths and file names out of events: runs on every event before a sink sees it. */
+function scrubError(error: LogEvent['error']): LogEvent['error'] {
+  if (!error) return error;
+  return {
+    ...error,
+    message: scrub(error.message),
+    ...(error.stack !== undefined ? { stack: scrub(error.stack) } : {}),
+  };
+}
+
 function write(severity: Severity, input: LogInput): void {
   try {
     const { cause, ...rest } = input;
-    const track = RANK[severity] >= RANK.warn && typeof cause === 'object' && cause !== null;
-    if (track) {
-      if (logged.has(cause)) return;
+    if (RANK[severity] >= RANK.warn && typeof cause === 'object' && cause !== null) {
+      // A fatal event is never dropped (a crash must be reported even if the error was logged earlier), but it still
+      // marks the object so the screen that shows it stays silent.
+      if (logged.has(cause) && severity !== 'fatal') return;
       logged.add(cause);
     }
+    const error = rest.error === undefined && cause !== undefined ? errorFields(cause) : rest.error;
     const event: LogEvent = {
       ...rest,
       time: new Date().toISOString(),
       severity,
-      ...(rest.error === undefined && cause !== undefined ? { error: errorFields(cause) } : {}),
+      ...(error !== undefined ? { error: scrubError(error) } : {}),
     };
     for (const sink of sinks) {
       try {

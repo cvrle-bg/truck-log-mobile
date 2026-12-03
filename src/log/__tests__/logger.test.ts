@@ -87,6 +87,41 @@ describe('logger', () => {
     expect(isLogged(dbg)).toBe(false);
   });
 
+  it('fatal is never dropped by the once-per-error rule, and still marks the error', () => {
+    const { events } = attach();
+    const err = new Error('earlier');
+    log.error({ source: 'app', area: 'a.b', message: 'm', cause: err });
+    log.fatal({ source: 'app', area: 'a.c', message: 'crash', cause: err });
+    log.fatal({ source: 'app', area: 'a.c', message: 'crash', cause: err });
+    expect(events.map((e) => e.severity)).toEqual(['error', 'fatal', 'fatal']);
+
+    const fresh = new Error('fresh');
+    log.fatal({ source: 'app', area: 'a.c', message: 'crash', cause: fresh });
+    expect(isLogged(fresh)).toBe(true);
+    log.error({ source: 'app', area: 'a.b', message: 'm', cause: fresh });
+    expect(events).toHaveLength(4);
+  });
+
+  it('scrubs paths and file names from error message and stack of every event', () => {
+    const { events } = attach();
+    const err = new Error('Could not read file:///var/mobile/Containers/Data/Application/ABC-1/Library/Caches/ImageManipulator/Marko%20Petrovic%20CMR.pdf');
+    err.stack = 'Error: x\n    at /Users/dev/app/node_modules/foo.js:1:2\n    at /data/user/0/rs.toura/cache/a.jpg';
+    log.error({ source: 'os', area: 'cmr.prepare', message: 'm', cause: err });
+    log.warn({ source: 'os', area: 'cmr.pick', message: 'm', error: { type: 'Error', message: 'Failed to open scan.heic in /private/var/mobile/tmp/x', stack: 'at /var/mobile/a/b.png' } });
+    const [first, second] = events;
+    expect(first.error?.message).toBe('Could not read <path>');
+    expect(first.error?.stack).toBe('Error: x\n    at <path>\n    at <path>');
+    expect(second.error?.message).toBe('Failed to open <file> in <path>');
+    expect(second.error?.stack).toBe('at <path>');
+    expect(JSON.stringify(events)).not.toMatch(/Petrovic|Containers|\/Users\/dev/);
+  });
+
+  it('scrubs a document-picker style message with bare file names', () => {
+    const { events } = attach();
+    log.error({ source: 'os', area: 'cmr.pick', message: 'm', cause: new Error('Cannot copy CMR_Jovan_Jovanovic.PDF and photo.jpeg and a.JPG and b.png') });
+    expect(events[0].error?.message).toBe('Cannot copy <file> and <file> and <file> and <file>');
+  });
+
   it('isLogged is false for non-objects', () => {
     expect(isLogged(null)).toBe(false);
     expect(isLogged('text')).toBe(false);

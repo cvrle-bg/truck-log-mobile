@@ -25,6 +25,7 @@ export default function LoginScreen() {
   const passwordInput = useRef<TextInputInstance>(null);
 
   const login = useMutation({
+    meta: { area: 'auth.login' },
     mutationFn: () => api.login(email.trim(), password),
     onSuccess: (driver) => {
       queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== queryKeys.me[0] });

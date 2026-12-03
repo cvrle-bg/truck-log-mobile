@@ -1,6 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { DarkTheme, DefaultTheme, SplashScreen, Stack, ThemeProvider, type ErrorBoundaryProps } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -78,7 +78,13 @@ function FullScreenError({ error, onRetry, testID }: { error: unknown; onRetry: 
 
 /** A screen that throws while rendering shows the generic error with a retry instead of a crash. */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
-  log.fatal({ source: 'ui', area: 'app.render', message: 'screen crashed while rendering', cause: error });
+  // `fatal` is never dropped by the once-per-error rule, so the boundary itself logs once per error across re-renders.
+  // It logs before `FullScreenError` renders, which keeps `errorText` silent for this error.
+  const reported = useRef<unknown>(undefined);
+  if (reported.current !== error) {
+    reported.current = error;
+    log.fatal({ source: 'ui', area: 'app.render', message: 'screen crashed while rendering', cause: error });
+  }
   return <FullScreenError testID="error-boundary" error={error} onRetry={() => void retry()} />;
 }
 

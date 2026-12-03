@@ -6,7 +6,7 @@ import type {
   MyVehicles, NewCrossing, NotificationPrefs, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, Ulid,
 } from '../types';
 import { summarizeBody } from '@/log/httpBody';
-import { errorFields, log } from '@/log/logger';
+import { errorFields, isLogged, log } from '@/log/logger';
 import { newTraceparent } from '@/log/traceparent';
 import type { LogEvent } from '@/log/types';
 import type { TokenStore } from './tokenStore';
@@ -169,7 +169,9 @@ export class HttpApi implements Api {
     // The summary is taken from a clone before `validationError` consumes the body.
     const summary = failing ? await this.bodySummary(response, contentType) : undefined;
     try {
-      return await this.interpret<T>(response, contentType, path);
+      return await this.interpret<T>(response, contentType, path, (text) => {
+        if (!signal.aborted) this.logBadJson(call, started, status, contentType, text);
+      });
     } catch (e) {
       if (e instanceof ApiError && !signal.aborted) {
         this.logFailure(call, started, status, e, summary);
@@ -191,7 +193,19 @@ export class HttpApi implements Api {
     }
   }
 
-  private async interpret<T>(response: Response, contentType: string, path: string): Promise<T> {
+  /** A 2xx answer whose body is not the JSON the call expects; the caller still gets `undefined`. Never throws. */
+  private logBadJson(call: CallInfo, started: number, status: number, contentType: string, text: string): void {
+    try {
+      log.error({
+        source: 'api', area: call.area, message: 'request failed',
+        http: httpFields(call, started, { status, response: summarizeBody(contentType, text) }),
+      });
+    } catch {
+      // logging never breaks the call
+    }
+  }
+
+  private async interpret<T>(response: Response, contentType: string, path: string, onBadJson: (text: string) => void): Promise<T> {
     if (response.status !== 204 && !contentType.includes('application/json')) {
       throw new ApiError(response.status >= 500 ? 'unknown' : 'access.denied');
     }
@@ -212,9 +226,12 @@ export class HttpApi implements Api {
     if (response.status === 204) {
       return undefined as T;
     }
+    let text = '';
     try {
-      return (await response.json()) as T;
+      text = await response.text();
+      return JSON.parse(text) as T;
     } catch {
+      onBadJson(text);
       return undefined as T;
     }
   }
@@ -253,16 +270,21 @@ export class HttpApi implements Api {
     });
     await this.options.tokens.set(result.token);
     log.setUser(result.driver.ulid);
+    log.info({ source: 'app', area: 'auth.login', message: 'logged in' });
     return result.driver;
   }
 
   async logout(): Promise<void> {
     try {
       await this.request<void>('POST', '/logout', { area: 'auth.logout' });
-    } catch {
-      // the token is dropped locally regardless
+    } catch (e) {
+      // the token is dropped locally regardless; a request failure is already logged, a failure before it (secure store) is not
+      if (!isLogged(e)) {
+        log.error({ source: 'os', area: 'auth.logout', message: 'logout could not be sent', cause: e });
+      }
     }
     await this.clearToken();
+    log.info({ source: 'app', area: 'auth.logout', message: 'logged out' });
   }
 
   async me(): Promise<Driver | null> {
