@@ -6,8 +6,10 @@ describe('resolveApiConfig', () => {
     expect(() => resolveApiConfig({}, false)).toThrow('EXPO_PUBLIC_API_MODE');
   });
 
-  it('accepts an explicit mock mode in any build', () => {
-    expect(resolveApiConfig({ mode: 'mock' }, false).mode).toBe('mock');
+  it('accepts an explicit mock mode only in a development build', () => {
+    expect(resolveApiConfig({ mode: 'mock' }, true)).toEqual({ mode: 'mock', url: '' });
+    expect(() => resolveApiConfig({ mode: 'mock' }, false)).toThrow('development builds only');
+    expect(() => resolveApiConfig({ mode: 'mock', url: 'https://truck-log.example/api/v1' }, false)).toThrow('development builds only');
   });
 
   it('refuses a mode it does not know', () => {
