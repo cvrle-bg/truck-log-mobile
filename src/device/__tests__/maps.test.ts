@@ -5,7 +5,7 @@ import { ActionSheetIOS, Linking, Platform } from 'react-native';
 
 import type { TripStop } from '@/api/types';
 
-import { callNumber, openLink } from '../links';
+import { callNumber } from '../links';
 import { openNavigation } from '../maps';
 
 const stop: TripStop = {
@@ -103,12 +103,6 @@ describe('links', () => {
     await callNumber('+381 11 123 4567');
 
     expect(Linking.openURL).toHaveBeenCalledWith('tel:+381111234567');
-  });
-
-  it('openLink opens the url', async () => {
-    await openLink('https://example.com/cmr.pdf');
-
-    expect(Linking.openURL).toHaveBeenCalledWith('https://example.com/cmr.pdf');
   });
 });
 

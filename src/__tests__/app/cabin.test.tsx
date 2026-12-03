@@ -97,17 +97,18 @@ describe('cabin: on the road', () => {
     expect(screen.queryByText('You complete the trip after the last status.')).toBeNull();
   });
 
-  it('shows the CMR-uploaded row when the trip already has one, and opens it', async () => {
+  it('shows the CMR-uploaded row with the file name (no link), and pressing it opens nothing', async () => {
     const { api, queryClient } = await renderCabin();
     const cabin = await api.cabin();
     queryClient.setQueryData(['cabin'], {
       ...cabin,
-      active: { ...cabin.active!, cmr: { ulid: 'D1', type: 'cmr', file_name: 'cmr-0142.pdf', url: 'https://example.com/cmr-0142.pdf', mime: 'application/pdf', uploaded_at: '2026-11-26T08:00:00Z' } },
+      active: { ...cabin.active!, cmr: { ulid: 'D1', type: 'cmr', file_name: 'cmr-0142.pdf', mime: 'application/pdf', uploaded_at: '2026-11-26T08:00:00Z' } },
     });
 
     await fireEvent.press(await screen.findByTestId('cmr-uploaded'));
     expect(screen.getByText('CMR uploaded.')).toBeOnTheScreen();
-    expect(Linking.openURL).toHaveBeenCalledWith('https://example.com/cmr-0142.pdf');
+    expect(screen.getByText('cmr-0142.pdf')).toBeOnTheScreen();
+    expect(Linking.openURL).not.toHaveBeenCalled();
   });
 });
 
@@ -137,22 +138,6 @@ describe('cabin: completing follows the server flag', () => {
 
     await waitFor(() => expect(screen.queryByTestId('complete-after-statuses')).toBeNull());
     expect(screen.queryByTestId('complete-trip')).toBeNull();
-  });
-});
-
-describe('cabin: CMR link from the server', () => {
-  it('refuses a CMR link that is not https: error toast, nothing opened', async () => {
-    const { api, queryClient } = await renderCabin();
-    const cabin = await api.cabin();
-    queryClient.setQueryData(['cabin'], {
-      ...cabin,
-      active: { ...cabin.active!, cmr: { ulid: 'D1', type: 'cmr', file_name: 'cmr-0142.pdf', url: 'trucklog://planned/reject?trip=x', mime: 'application/pdf', uploaded_at: '2026-11-26T08:00:00Z' } },
-    });
-
-    await fireEvent.press(await screen.findByTestId('cmr-uploaded'));
-
-    expect(await screen.findByText('Something went wrong. Try again.')).toBeOnTheScreen();
-    expect(Linking.openURL).not.toHaveBeenCalled();
   });
 });
 

@@ -197,30 +197,17 @@ describe('complete trip screen', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['trip'] });
   });
 
-  it('shows the uploaded CMR and opens it', async () => {
+  it('shows the uploaded CMR with its file name (no link), and pressing it opens nothing', async () => {
     const { api, queryClient } = await renderComplete();
     const cabin = await api.cabin();
     queryClient.setQueryData(['cabin'], {
       ...cabin,
-      active: { ...cabin.active!, cmr_required_to_complete: false, cmr: { ulid: 'D1', type: 'cmr', file_name: 'cmr-0142.pdf', url: 'https://example.com/cmr-0142.pdf', mime: 'application/pdf', uploaded_at: '2026-11-26T08:00:00Z' } },
+      active: { ...cabin.active!, cmr_required_to_complete: false, cmr: { ulid: 'D1', type: 'cmr', file_name: 'cmr-0142.pdf', mime: 'application/pdf', uploaded_at: '2026-11-26T08:00:00Z' } },
     });
 
     await fireEvent.press(await screen.findByTestId('cmr-uploaded'));
 
-    expect(Linking.openURL).toHaveBeenCalledWith('https://example.com/cmr-0142.pdf');
-  });
-
-  it('refuses an uploaded CMR whose link is not https', async () => {
-    const { api, queryClient } = await renderComplete();
-    const cabin = await api.cabin();
-    queryClient.setQueryData(['cabin'], {
-      ...cabin,
-      active: { ...cabin.active!, cmr_required_to_complete: false, cmr: { ulid: 'D1', type: 'cmr', file_name: 'cmr-0142.pdf', url: 'sms:+381601234567', mime: 'application/pdf', uploaded_at: '2026-11-26T08:00:00Z' } },
-    });
-
-    await fireEvent.press(await screen.findByTestId('cmr-uploaded'));
-
-    expect(await screen.findByText('Something went wrong. Try again.')).toBeOnTheScreen();
+    expect(screen.getByText('cmr-0142.pdf')).toBeOnTheScreen();
     expect(Linking.openURL).not.toHaveBeenCalled();
   });
 

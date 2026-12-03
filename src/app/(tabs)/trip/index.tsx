@@ -9,7 +9,7 @@ import { queryKeys, useApiMutation, useCabin } from '@/api/queries';
 import type { Coords, Trip, TripStatus, Ulid } from '@/api/types';
 import { haptic } from '@/device/haptics';
 import { getQuickPosition } from '@/device/location';
-import { callNumber, openLink } from '@/device/links';
+import { callNumber } from '@/device/links';
 import { RunningPause } from '@/features/pause/RunningPause';
 import { EuCrossingButton } from '@/features/trip/EuCrossingButton';
 import { StatusTimeline } from '@/features/trip/StatusTimeline';
@@ -103,16 +103,6 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
     advance.mutate({ tripUlid: trip.ulid, statusUlid: trip.next_status_ulid }, { onSettled: () => (advancing.current = false) });
   }
 
-  /** Runs a device action (maps, dialer, document); a failure becomes the generic error toast. */
-  async function guarded(action: () => Promise<void>): Promise<void> {
-    try {
-      await action();
-    } catch (e) {
-      toast(errorText(e, t, 'trip.device_action'), 'error');
-    }
-  }
-
-  const cmrUrl = trip.cmr?.url ?? null;
   const pause = trip.open_pause;
 
   return (
@@ -131,9 +121,9 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
       <StatusTimeline statuses={trip.statuses} nextStatusUlid={pause ? null : trip.next_status_ulid} onAdvance={pressNextStatus} advancing={advance.isPending} />
 
       <View style={styles.finish}>
-        {cmrUrl ? (
+        {trip.cmr ? (
           <ListSection>
-            <ListRow testID="cmr-uploaded" chevron={false} icon="doc" title={t('CMR uploaded.')} subtitle={trip.cmr?.file_name} onPress={() => void guarded(() => openLink(cmrUrl))} />
+            <ListRow testID="cmr-uploaded" chevron={false} icon="doc" title={t('CMR uploaded.')} subtitle={trip.cmr.file_name} />
           </ListSection>
         ) : null}
         {/* The server decides (decided 28.11.: after the last status, no pause running); the hint shows only while statuses are left. */}

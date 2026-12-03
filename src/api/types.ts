@@ -7,7 +7,7 @@ export type StatusKindCode = 'awaiting_loading' | 'loading' | 'loaded' | 'in_tra
 export interface TripStatus { ulid: Ulid; name: string; position: number; kind_code: StatusKindCode | null; reached_at: Iso | null; reached_timezone: string | null; place_name: string | null }
 export interface TripStop { ulid: Ulid; type: 'pickup' | 'waypoint' | 'dropoff'; sequence: number; company: string; country: string; city: string; address: string; appointment_at: Iso | null; timezone: string | null; coords: Coords | null }
 export interface Vehicle { ulid: Ulid; name: string; registration_plate: string }
-export interface DocumentFile { ulid: Ulid; type: 'cmr'; file_name: string; url: string; mime: string; uploaded_at: Iso }
+export interface DocumentFile { ulid: Ulid; type: 'cmr'; file_name: string; mime: string; uploaded_at: Iso }
 export type PauseKindCode = 'break' | 'daily_rest' | 'weekly_rest' | 'fuel_food' | 'breakdown';
 export interface PauseKind { code: PauseKindCode; name: string; limit_minutes: number | null }
 export interface TripPause { ulid: Ulid; kind_code: PauseKindCode; started_at: Iso; ended_at: Iso | null; limit_minutes: number | null }

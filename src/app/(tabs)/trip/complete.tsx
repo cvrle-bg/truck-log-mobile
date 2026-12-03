@@ -6,7 +6,6 @@ import { errorText } from '@/api/errors';
 import { queryKeys, useApiMutation, useCabin } from '@/api/queries';
 import type { LocalFile, Trip } from '@/api/types';
 import { haptic } from '@/device/haptics';
-import { openLink } from '@/device/links';
 import { cancelPauseReminder } from '@/device/notifications';
 import { pickCmr } from '@/features/trip/CmrPicker';
 import { useT } from '@/i18n/useT';
@@ -67,15 +66,6 @@ function CompleteForm({ trip }: { trip: Trip }) {
     }
   }
 
-  /** Opens the uploaded CMR (an https link from the server); anything else, or a failure, is the error toast. */
-  async function openCmr(url: string | null): Promise<void> {
-    try {
-      await openLink(url ?? '');
-    } catch (e) {
-      toast(errorText(e, t, 'cmr.open'), 'error');
-    }
-  }
-
   function confirm(): void {
     haptic('select');
     Alert.alert(t('Complete trip'), t('Mark :reference (:route) as completed?', { reference: trip.reference, route: trip.name }), [
@@ -90,7 +80,7 @@ function CompleteForm({ trip }: { trip: Trip }) {
         header={t('CMR')}
         footer={t(trip.cmr_required_to_complete ? 'Attach the signed CMR to complete the trip. JPG, JPEG or PDF, up to 10 MB.' : 'Optional — you can upload it after completing. JPG, JPEG or PDF, up to 10 MB.')}
       >
-        {trip.cmr ? <ListRow testID="cmr-uploaded" chevron={false} icon="doc" title={t('CMR uploaded.')} subtitle={trip.cmr.file_name} onPress={() => void openCmr(trip.cmr?.url ?? null)} /> : null}
+        {trip.cmr ? <ListRow testID="cmr-uploaded" chevron={false} icon="doc" title={t('CMR uploaded.')} subtitle={trip.cmr.file_name} /> : null}
         <ListRow testID="pick-cmr" icon="camera" title={t('CMR')} value={cmr?.name ?? t('Not attached')} onPress={() => void chooseCmr()} />
       </ListSection>
       <BigButton testID="confirm-complete" tone="success" icon="check" label={t('Complete')} disabled={missingCmr} loading={complete.isPending} onPress={confirm} />
