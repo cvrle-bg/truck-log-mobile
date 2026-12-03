@@ -7,14 +7,17 @@ export interface ApiConfig {
 }
 
 /**
- * Which server the app talks to, from `EXPO_PUBLIC_API_MODE` / `EXPO_PUBLIC_API_URL`. Fails closed: only a
- * development build may fall back to the mock, a release build without an explicit mode does not start (it would
- * otherwise accept any password and save nothing), and the real server must be `https://` outside development
- * (the password and the token never go over plain HTTP).
+ * Which server the app talks to, from `EXPO_PUBLIC_API_MODE` / `EXPO_PUBLIC_API_URL`. Fails closed: the mock is
+ * for development builds only — a release build with no mode, or with `mock`, does not start (it would otherwise
+ * accept any password and save nothing) — and the real server must be `https://` outside development (the password
+ * and the token never go over plain HTTP).
  */
 export function resolveApiConfig(env: { mode?: string; url?: string }, isDev: boolean): ApiConfig {
   const mode = env.mode ?? (isDev ? 'mock' : undefined);
   if (mode === 'mock') {
+    if (!isDev) {
+      throw new Error('EXPO_PUBLIC_API_MODE "mock" is for development builds only; a release build needs "http".');
+    }
     return { mode, url: '' };
   }
   if (mode !== 'http') {
