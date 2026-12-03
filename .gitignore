@@ -47,3 +47,6 @@ example
 
 # Obsidian vault settings
 notes/.obsidian/
+
+# Claude Code personal settings
+.claude/settings.local.json
