@@ -11,9 +11,9 @@ import { Linking } from 'react-native';
 import { resetLanguageChoiceMemory } from '@/i18n/languagePreference';
 import { setLocale } from '@/i18n/t';
 
-jest.mock('@react-native-async-storage/async-storage', () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
+jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 
-jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+jest.mock('react-native-safe-area-context', () => jest.requireActual<{ default: unknown }>('react-native-safe-area-context/jest/mock').default);
 
 jest.mock('expo-haptics', () => ({
   ...jest.requireActual('expo-haptics'),
@@ -90,8 +90,9 @@ jest.mock('expo-secure-store', () => {
 
 /** Renders a plain View carrying the symbol name, so tests can read which glyph a component asked for. */
 jest.mock('expo-symbols', () => {
-  const { createElement } = require('react');
-  const { View } = require('react-native');
+  const { createElement } = jest.requireActual<typeof import('react')>('react');
+  // Typed loosely on purpose: the View carries the symbol's props (`name`, `tintColor`, `size`) for tests to read.
+  const { View } = jest.requireActual<{ View: import('react').ComponentType<Record<string, unknown>> }>('react-native');
   return {
     SymbolView: (props: { name: unknown; tintColor?: unknown; size?: number }) =>
       createElement(View, { testID: 'symbol-view', name: props.name, tintColor: props.tintColor, size: props.size }),
