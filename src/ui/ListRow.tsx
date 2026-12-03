@@ -1,4 +1,4 @@
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View, type ColorValue } from 'react-native';
 
 import type { IconName } from './icons';
 import { PlatformIcon } from './PlatformIcon';
@@ -13,6 +13,8 @@ interface ListRowProps {
   /** Right-hand value text, e.g. a count or a plate. */
   value?: string;
   icon?: IconName;
+  /** Color of the icon only (default: the neutral icon color); the title keeps its own color. */
+  iconColor?: ColorValue;
   onPress?: () => void;
   /** `false` for a row that acts on the spot (e.g. starts a pause) instead of opening a screen: no chevron. */
   chevron?: boolean;
@@ -23,12 +25,12 @@ interface ListRowProps {
 }
 
 /** One row in a `ListSection`. Pressable rows show a chevron (iOS, unless `chevron={false}`) and a ripple (Android); min height 52 for gloved fingers. */
-export function ListRow({ title, subtitle, value, icon, onPress, chevron = true, tone = 'default', disabled = false, testID }: ListRowProps) {
+export function ListRow({ title, subtitle, value, icon, iconColor, onPress, chevron = true, tone = 'default', disabled = false, testID }: ListRowProps) {
   const colors = useColors();
   const titleColor = tone === 'success' ? colors.success : tone === 'danger' ? colors.danger : colors.text;
   const content = (
     <View style={[styles.row, disabled && styles.disabled]}>
-      {icon ? <PlatformIcon name={icon} /> : null}
+      {icon ? <PlatformIcon name={icon} color={iconColor} /> : null}
       <View style={styles.texts}>
         <Text style={[styles.title, { color: titleColor }]}>{title}</Text>
         {subtitle ? <Text style={[styles.subtitle, { color: colors.secondaryText }]}>{subtitle}</Text> : null}

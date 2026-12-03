@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 import * as Location from 'expo-location';
 import { Linking } from 'react-native';
 
@@ -10,6 +10,7 @@ import { markStatuses } from '@/test/markStatuses';
 import { pullToRefresh } from '@/test/pullToRefresh';
 import { resetLocationPermissionMemory } from '@/device/location';
 import { setLocale } from '@/i18n/t';
+import { palette } from '@/ui/theme';
 import { addSink } from '@/log/logger';
 import type { LogEvent } from '@/log/types';
 
@@ -41,6 +42,19 @@ describe('cabin: on the road', () => {
     expect(screen.getByText('Next status')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Prošao granicu' })).toBeOnTheScreen();
     expect(screen.getAllByTestId(/^status-later-/)).toHaveLength(2);
+  });
+
+  it('a reached status has a green check; a later status has no icon', async () => {
+    await renderCabin();
+
+    const reached = screen.getAllByTestId(/^status-reached-/);
+    for (const row of reached) {
+      expect(within(row).getByTestId('symbol-view').props.tintColor).toEqual(palette('ios', 'light').success);
+    }
+    for (const row of screen.getAllByTestId(/^status-later-/)) {
+      expect(within(row).queryByTestId('symbol-view')).toBeNull();
+    }
+    expect(screen.getByText('Utovar')).toHaveStyle({ color: palette('ios', 'light').text });
   });
 
   it('dates a status reached on an earlier day (and year), so a multi-day trip reads unambiguously', async () => {

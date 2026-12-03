@@ -34,6 +34,7 @@ export function StatusTimeline({ statuses, nextStatusUlid, onAdvance, advancing 
               key={status.ulid}
               testID={`status-reached-${status.ulid}`}
               icon="check"
+              iconColor={colors.success}
               title={t(status.name)}
               subtitle={[happenedAt(status.reached_at ?? '', status.reached_timezone, t.locale), status.place_name].filter(Boolean).join(' · ')}
             />
