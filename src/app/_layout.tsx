@@ -1,12 +1,12 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { DarkTheme, DefaultTheme, SplashScreen, Stack, ThemeProvider, type ErrorBoundaryProps } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { api, loadSavedScenario, mock } from '@/api';
 import { ApiProvider } from '@/api/ApiContext';
-import { errorText } from '@/api/errors';
+import { ApiError, codeText, ERROR_KEYS, errorText } from '@/api/errors';
 import { useMe } from '@/api/queries';
 import { appQueryClient, useRefetchOnAppFocus } from '@/api/queryClient';
 import { loadLanguageChoice, resolveLocale } from '@/i18n/languagePreference';
@@ -62,14 +62,14 @@ function useLanguageReady(): boolean {
   return ready;
 }
 
-/** A full-screen error with a retry: the profile could not be loaded, or a screen crashed. */
-function FullScreenError({ error, onRetry, testID }: { error: unknown; onRetry: () => void; testID: string }) {
+/** A full-screen error with a retry: the profile could not be loaded, or a screen crashed. `text` is already translated. */
+function FullScreenError({ text, onRetry, testID }: { text: string; onRetry: () => void; testID: string }) {
   const t = useT();
   const colors = useColors();
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: colors.groupedBackground }]}>
       <View testID={testID} style={styles.error}>
-        <Text style={[styles.message, { color: colors.text }]}>{errorText(error, t)}</Text>
+        <Text style={[styles.message, { color: colors.text }]}>{text}</Text>
         <BigButton tone="neutral" label={t('Try again')} onPress={onRetry} />
       </View>
     </SafeAreaView>
@@ -78,14 +78,14 @@ function FullScreenError({ error, onRetry, testID }: { error: unknown; onRetry: 
 
 /** A screen that throws while rendering shows the generic error with a retry instead of a crash. */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
-  // `fatal` is never dropped by the once-per-error rule, so the boundary itself logs once per error across re-renders.
-  // It logs before `FullScreenError` renders, which keeps `errorText` silent for this error.
-  const reported = useRef<unknown>(undefined);
-  if (reported.current !== error) {
-    reported.current = error;
+  const t = useT();
+  // One `fatal` per error, after the screen is shown (`fatal` is never dropped, so it is logged here and nowhere else).
+  useEffect(() => {
     log.fatal({ source: 'ui', area: 'app.render', message: 'screen crashed while rendering', cause: error });
-  }
-  return <FullScreenError testID="error-boundary" error={error} onRetry={() => void retry()} />;
+  }, [error]);
+  // The text is taken without `errorText`, which would log the same crash a second time as `error`.
+  const text = error instanceof ApiError ? codeText(error.code, error.params, t) : t(ERROR_KEYS.unknown);
+  return <FullScreenError testID="error-boundary" text={text} onRetry={() => void retry()} />;
 }
 
 /**
@@ -93,6 +93,7 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
  * loaded (no signal at start), the driver is not sent to login — a stored token may be fine — but gets a retry.
  */
 export function RootNavigator() {
+  const t = useT();
   const { data: me, isPending, isError, error, refetch } = useMe();
 
   useEffect(() => {
@@ -105,7 +106,7 @@ export function RootNavigator() {
     return null;
   }
   if (isError && me === undefined) {
-    return <FullScreenError testID="me-error" error={error} onRetry={() => void refetch()} />;
+    return <FullScreenError testID="me-error" text={errorText(error, t)} onRetry={() => void refetch()} />;
   }
 
   const loggedIn = Boolean(me);
