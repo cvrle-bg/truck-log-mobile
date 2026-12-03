@@ -17,7 +17,8 @@ export const queryKeys = {
   trip: (ulid: Ulid) => ['trip', ulid],
   /** Every cached trip (prefix of `trip(ulid)`). */
   trips: ['trip'],
-  pauseKinds: ['pauseKinds'],
+  /** The kinds with one trip's limits. The prefix `['pauseKinds']` reaches every trip's. */
+  pauseKinds: (tripUlid: Ulid) => ['pauseKinds', tripUlid] as const,
   schengen: ['schengen'],
   company: ['company'],
   vehicles: ['vehicles'],
@@ -56,9 +57,14 @@ export function useTrip(ulid: Ulid) {
   return useQuery({ queryKey: queryKeys.trip(ulid), queryFn: () => api.trip(ulid), enabled: ulid !== '' });
 }
 
-export function usePauseKinds() {
+export function usePauseKinds(tripUlid: Ulid | null) {
   const api = useApi();
-  return useQuery({ queryKey: queryKeys.pauseKinds, queryFn: () => api.pauseKinds(), staleTime: Infinity });
+  return useQuery({
+    queryKey: queryKeys.pauseKinds(tripUlid ?? ''),
+    queryFn: () => api.pauseKinds(tripUlid ?? ''),
+    enabled: tripUlid !== null,
+    staleTime: Infinity,
+  });
 }
 
 export function useSchengen() {

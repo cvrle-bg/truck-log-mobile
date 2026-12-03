@@ -51,7 +51,11 @@ describe('scenarios', () => {
     const notifications = await api.notifications();
     expect(notifications.map((n) => n.kind).sort()).toEqual(['driver_requested', 'status_check', 'trip_assigned', 'trip_cancelled', 'vehicle_assigned']);
     expect(notifications.filter((n) => !n.read_at)).toHaveLength(2);
-    expect((await api.pauseKinds()).map((k) => [k.name, k.limit_minutes])).toEqual([['Pauza', 45], ['Dnevni odmor', 660], ['Nedeljni odmor', 2700], ['Gorivo / hrana', 30], ['Kvar', null]]);
+    const kinds = await api.pauseKinds((await api.cabin()).active!.ulid);
+    expect(kinds.map((k) => [k.code, k.name, k.limit_minutes, k.alerts_on_movement])).toEqual([
+      ['break', 'Pauza', 45, true], ['daily_rest', 'Dnevni odmor', 660, true], ['weekly_rest', 'Nedeljni odmor', 2700, true],
+      ['fuel_food', 'Gorivo / hrana', 30, true], ['breakdown', 'Kvar', null, false], ['towed', 'Na šlepu', null, false],
+    ]);
     expect((await api.me())?.name).toBe('Marko Petrović');
   });
 

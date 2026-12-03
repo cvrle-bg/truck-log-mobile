@@ -57,7 +57,7 @@ export default function PauseScreen() {
 function PickKind({ trip }: { trip: Trip }) {
   const t = useT();
   const colors = useColors();
-  const { data: kinds, error, refetch, isPending } = usePauseKinds();
+  const { data: kinds, error, refetch, isPending } = usePauseKinds(trip.ulid);
   const starting = useRef(false);
 
   /** Success handler of „start”: the reminder, when the kind has a limit; the driver's press may ask for the permission. */

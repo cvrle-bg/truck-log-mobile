@@ -27,6 +27,7 @@ describe('pause: no pause running', () => {
     expect(screen.getByText('Nedeljni odmor (45 h)')).toBeOnTheScreen();
     expect(screen.getByText('Gorivo / hrana (30 min)')).toBeOnTheScreen();
     expect(screen.getByText('Kvar')).toBeOnTheScreen();
+    expect(screen.getByText('Na šlepu')).toBeOnTheScreen();
     // A kind starts the pause at once: no submenu, so no chevron.
     expect(screen.queryByText('›')).toBeNull();
   });
@@ -87,6 +88,18 @@ describe('pause: no pause running', () => {
     expect(await screen.findByTestId('end-pause')).toBeOnTheScreen();
     expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
     expect(Notifications.getPermissionsAsync).not.toHaveBeenCalled();
+  });
+
+  it('starts the towed pause (no limit) with no reminder', async () => {
+    const { api } = await renderPause();
+    const start = jest.spyOn(api, 'startPause');
+
+    await fireEvent.press(await screen.findByTestId('pause-kind-towed'));
+
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+    expect(start.mock.calls[0][1]).toBe('towed');
+    expect(await screen.findByTestId('end-pause')).toBeOnTheScreen();
+    expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
   });
 
   it('shows the translated server error when starting is refused, and stays on the kinds', async () => {

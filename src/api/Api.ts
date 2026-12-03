@@ -17,7 +17,8 @@ export interface Api {
   advanceStatus(tripUlid: Ulid, expectedStatusUlid: Ulid): Promise<TripStatus>;
   sendStatusLocation(tripUlid: Ulid, statusUlid: Ulid, coords: Coords): Promise<void>;
   completeTrip(ulid: Ulid, cmr: LocalFile | null): Promise<void>;
-  pauseKinds(): Promise<PauseKind[]>;
+  /** Every kind of pause, with the limits of that trip. */
+  pauseKinds(tripUlid: Ulid): Promise<PauseKind[]>;
   startPause(tripUlid: Ulid, kind: PauseKindCode): Promise<TripPause>;
   endPause(tripUlid: Ulid): Promise<void>;
   schengen(): Promise<Schengen>;

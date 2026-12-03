@@ -195,11 +195,12 @@ export function schengen(now: Date): Schengen {
 }
 
 export const PAUSE_KINDS: PauseKind[] = [
-  { code: 'break', name: 'Pauza', limit_minutes: 45 },
-  { code: 'daily_rest', name: 'Dnevni odmor', limit_minutes: 660 },
-  { code: 'weekly_rest', name: 'Nedeljni odmor', limit_minutes: 2700 },
-  { code: 'fuel_food', name: 'Gorivo / hrana', limit_minutes: 30 },
-  { code: 'breakdown', name: 'Kvar', limit_minutes: null },
+  { code: 'break', name: 'Pauza', limit_minutes: 45, alerts_on_movement: true },
+  { code: 'daily_rest', name: 'Dnevni odmor', limit_minutes: 660, alerts_on_movement: true },
+  { code: 'weekly_rest', name: 'Nedeljni odmor', limit_minutes: 2700, alerts_on_movement: true },
+  { code: 'fuel_food', name: 'Gorivo / hrana', limit_minutes: 30, alerts_on_movement: true },
+  { code: 'breakdown', name: 'Kvar', limit_minutes: null, alerts_on_movement: false },
+  { code: 'towed', name: 'Na šlepu', limit_minutes: null, alerts_on_movement: false },
 ];
 
 export function requests(now: Date, companies: Company[]): CompanyRequest[] {

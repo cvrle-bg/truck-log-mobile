@@ -53,6 +53,8 @@ interface RequestOptions {
   area: string;
   /** Values for the `{name}` placeholders of the route template. */
   params?: Record<string, string>;
+  /** Query string values; not part of the logged route. */
+  query?: Record<string, string>;
   body?: unknown;
   timeoutMs?: number;
 }
@@ -85,7 +87,8 @@ export class HttpApi implements Api {
   constructor(private readonly options: HttpApiOptions) {}
 
   private async request<T>(method: Method, route: string, opts: RequestOptions): Promise<T> {
-    const path = buildPath(route, opts.params);
+    const queryString = new URLSearchParams(opts.query).toString();
+    const path = buildPath(route, opts.params) + (queryString === '' ? '' : `?${queryString}`);
     const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
     const { header, traceId } = newTraceparent();
     const call: CallInfo = { method, route, area: opts.area, traceId };
@@ -360,8 +363,8 @@ export class HttpApi implements Api {
     return this.request('POST', '/trips/{trip}/complete', { ...base, body: form, timeoutMs: UPLOAD_TIMEOUT_MS });
   }
 
-  pauseKinds(): Promise<PauseKind[]> {
-    return this.request('GET', '/pause-kinds', { area: 'pause.kinds' });
+  pauseKinds(tripUlid: Ulid): Promise<PauseKind[]> {
+    return this.request('GET', '/pause-kinds', { area: 'pause.kinds', query: { trip: tripUlid } });
   }
 
   startPause(tripUlid: Ulid, kind: PauseKindCode): Promise<TripPause> {

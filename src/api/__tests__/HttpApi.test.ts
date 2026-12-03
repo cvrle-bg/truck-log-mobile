@@ -214,7 +214,7 @@ describe('HttpApi endpoints', () => {
     ['startTrip', (a) => a.startTrip('T1'), 'POST', '/trips/T1/start'],
     ['advanceStatus', (a) => a.advanceStatus('T1', 'S1'), 'POST', '/trips/T1/advance-status', { expected_status_ulid: 'S1' }],
     ['sendStatusLocation', (a) => a.sendStatusLocation('T1', 'S1', { lat: 1.5, lng: 2.5 }), 'PUT', '/trips/T1/statuses/S1/location', { lat: 1.5, lng: 2.5 }],
-    ['pauseKinds', (a) => a.pauseKinds(), 'GET', '/pause-kinds'],
+    ['pauseKinds', (a) => a.pauseKinds('T1'), 'GET', '/pause-kinds?trip=T1'],
     ['startPause', (a) => a.startPause('T1', 'break'), 'POST', '/trips/T1/pauses', { kind: 'break' }],
     ['endPause', (a) => a.endPause('T1'), 'POST', '/trips/T1/pauses/end'],
     ['schengen', (a) => a.schengen(), 'GET', '/schengen'],
@@ -393,6 +393,21 @@ describe('HttpApi logging', () => {
     await api.cabin();
     for (const call of calls) expect(headers(call).traceparent).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
     expect(headers(calls[0]).traceparent).not.toBe(headers(calls[1]).traceparent);
+  });
+
+  it('pauseKinds sends the trip as a query value and logs the route without it', async () => {
+    const { events } = attach();
+    const { api, calls } = setup(() => json(200, []));
+    await api.pauseKinds('01JABCDEF');
+    expect(calls[0].url).toBe('https://x.test/api/v1/pause-kinds?trip=01JABCDEF');
+    expect(events[0]).toMatchObject({ area: 'pause.kinds', http: { method: 'GET', route: '/pause-kinds', status: 200 } });
+    expect(JSON.stringify(events[0])).not.toContain('01J');
+  });
+
+  it('pauseKinds encodes a value with & or /', async () => {
+    const { api, calls } = setup(() => json(200, []));
+    await api.pauseKinds('a&b/c');
+    expect(calls[0].url).toBe('https://x.test/api/v1/pause-kinds?trip=a%26b%2Fc');
   });
 
   it('success logs debug with the route template', async () => {

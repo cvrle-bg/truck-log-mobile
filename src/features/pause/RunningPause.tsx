@@ -18,7 +18,7 @@ import { ListSection } from '@/ui/ListSection';
  */
 export function RunningPause({ trip, pause }: { trip: Trip; pause: TripPause }) {
   const t = useT();
-  const { data: kinds } = usePauseKinds();
+  const { data: kinds } = usePauseKinds(trip.ulid);
   const now = useNow();
   const ending = useRef(false);
   const kindName = kinds?.find((kind) => kind.code === pause.kind_code)?.name ?? pause.kind_code;

@@ -12,7 +12,7 @@ import { scheduleReminderForPause } from './reminder';
  */
 export function usePauseReminderSync(): void {
   const { data: cabin } = useCabin();
-  const { data: kinds } = usePauseKinds();
+  const { data: kinds } = usePauseKinds(cabin?.active?.ulid ?? null);
   const pause = cabin?.active?.open_pause ?? null;
   const loaded = cabin !== undefined;
   const kindName = pause ? (kinds?.find((kind) => kind.code === pause.kind_code)?.name ?? null) : null;

@@ -21,7 +21,6 @@ describe('query hooks read through the Api from context', () => {
     ['useMe', useMe, 'me', queryKeys.me],
     ['useCabin', useCabin, 'cabin', queryKeys.cabin],
     ['usePlanned', usePlanned, 'plannedTrips', queryKeys.planned],
-    ['usePauseKinds', usePauseKinds, 'pauseKinds', queryKeys.pauseKinds],
     ['useSchengen', useSchengen, 'schengen', queryKeys.schengen],
     ['useCompany', useCompany, 'company', queryKeys.company],
     ['useMyVehicles', useMyVehicles, 'myVehicles', queryKeys.vehicles],
@@ -39,6 +38,27 @@ describe('query hooks read through the Api from context', () => {
     expect(spy).toHaveBeenCalledTimes(1);
     expect(result.current.query.data).toEqual(expected);
     expect(result.current.client.getQueryData(key)).toEqual(expected);
+  });
+
+  it('usePauseKinds reads the trip\'s kinds under [pauseKinds, ulid]', async () => {
+    const mockApi = api();
+    const trip = (await mockApi.cabin()).active as Trip;
+    const spy = jest.spyOn(mockApi, 'pauseKinds');
+    const { result } = await renderHook(() => ({ query: usePauseKinds(trip.ulid), client: useQueryClient() }), { wrapper: providersWrapper(mockApi) });
+
+    await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
+    expect(spy).toHaveBeenCalledWith(trip.ulid);
+    expect(queryKeys.pauseKinds(trip.ulid)).toEqual(['pauseKinds', trip.ulid]);
+    expect(result.current.client.getQueryData(['pauseKinds', trip.ulid])).toEqual(result.current.query.data);
+  });
+
+  it('usePauseKinds waits for a trip', async () => {
+    const mockApi = api();
+    const spy = jest.spyOn(mockApi, 'pauseKinds');
+    const { result } = await renderHook(() => usePauseKinds(null), { wrapper: providersWrapper(mockApi) });
+
+    expect(result.current.fetchStatus).toBe('idle');
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it('useTrip reads one trip under [trip, ulid]', async () => {

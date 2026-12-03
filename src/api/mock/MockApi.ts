@@ -213,7 +213,7 @@ export class MockApi implements Api {
     });
   }
 
-  pauseKinds(): Promise<PauseKind[]> {
+  pauseKinds(_tripUlid: Ulid): Promise<PauseKind[]> {
     return this.read(() => this.data.pauseKinds);
   }
 
