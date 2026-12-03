@@ -10,7 +10,6 @@ const REFRESH_MS = 30_000;
 export function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), REFRESH_MS);
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') {

@@ -8,4 +8,10 @@ module.exports = defineConfig([
     // Generated: native projects (expo prebuild), web export, Expo cache.
     ignores: ['ios/*', 'android/*', 'dist/*', '.expo/*'],
   },
+  {
+    // TypeScript already checks namespace members (`npm run typecheck`); this rule misses re-exported enums such as
+    // `Notifications.AndroidImportance` and is slow (typescript-eslint performance troubleshooting).
+    files: ['**/*.ts', '**/*.tsx'],
+    rules: { 'import/namespace': 'off' },
+  },
 ]);
