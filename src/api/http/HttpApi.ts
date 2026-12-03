@@ -168,8 +168,10 @@ export class HttpApi implements Api {
     const failing = !response.ok || (status !== 204 && !contentType.includes('application/json'));
     // The summary is taken from a clone before `validationError` consumes the body.
     const summary = failing ? await this.bodySummary(response, contentType) : undefined;
+    let badJson = false;
     try {
       return await this.interpret<T>(response, contentType, path, (text) => {
+        badJson = true;
         if (!signal.aborted) this.logBadJson(call, started, status, contentType, text);
       });
     } catch (e) {
@@ -178,7 +180,7 @@ export class HttpApi implements Api {
       }
       throw e;
     } finally {
-      if (!failing && !signal.aborted) {
+      if (!failing && !badJson && !signal.aborted) {
         log.debug({ source: 'api', area: call.area, message: 'request ok', http: httpFields(call, started, { status }) });
       }
     }

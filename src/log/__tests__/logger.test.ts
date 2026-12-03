@@ -122,6 +122,12 @@ describe('logger', () => {
     expect(events[0].error?.message).toBe('Cannot copy <file> and <file> and <file> and <file>');
   });
 
+  it('scrubs e-mail addresses and ph:// and assets-library:// URIs', () => {
+    const { events } = attach();
+    log.error({ source: 'os', area: 'a.b', message: 'm', cause: new Error('No access for marko.p@example.rs to ph://ABC-123/L0/001 or assets-library://asset/asset.JPG?id=1&ext=JPG') });
+    expect(events[0].error?.message).toBe('No access for <email> to <path> or <path>');
+  });
+
   it('isLogged is false for non-objects', () => {
     expect(isLogged(null)).toBe(false);
     expect(isLogged('text')).toBe(false);

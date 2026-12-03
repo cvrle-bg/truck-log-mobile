@@ -436,6 +436,7 @@ describe('HttpApi logging', () => {
       http: { method: 'GET', route: '/cabin', status: 200, response: 'application/json, 12 bytes' },
     });
     expect(JSON.stringify(errors[0])).not.toContain('not json');
+    expect(events.filter((e) => e.message === 'request ok')).toHaveLength(0);
   });
 
   it('a failing token store before the logout request is logged once and logout still completes', async () => {

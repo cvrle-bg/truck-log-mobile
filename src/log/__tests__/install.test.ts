@@ -111,7 +111,19 @@ describe('installLogging', () => {
     expect(events[2]).toMatchObject({ error: { type: 'Error', message: 'earlier failure' } });
   });
 
-  it('in development the rejection is forwarded to the previous global handler as not fatal', () => {
+  it('an unserializable rejection reason cannot throw in the callback', () => {
+    const enable = jest.fn();
+    g.HermesInternal = { enablePromiseRejectionTracker: enable };
+    const { install, events } = load();
+    install();
+    const onUnhandled = (enable.mock.calls[0][0] as { onUnhandled: (id: number, reason: unknown) => void }).onUnhandled;
+    expect(() => onUnhandled(1, Object.create(null))).not.toThrow();
+    expect(events.find((e) => e.area === 'app.unhandled_rejection')?.error).toEqual({
+      type: 'object', message: 'unserializable rejection reason',
+    });
+  });
+
+  it('the rejection is not forwarded to the previous global handler', () => {
     const previous = jest.fn();
     let current: ((error: unknown, isFatal?: boolean) => void) | undefined = previous;
     g.ErrorUtils = {
@@ -127,13 +139,9 @@ describe('installLogging', () => {
     const reason = new Error('nope');
     (enable.mock.calls[0][0] as { onUnhandled: (id: number, reason: unknown) => void }).onUnhandled(1, reason);
 
-    expect(previous).toHaveBeenCalledTimes(1);
-    const [forwarded, isFatal] = previous.mock.calls[0] as [Error, boolean];
-    expect(forwarded.message).toContain('Uncaught (in promise)');
-    expect(forwarded.cause).toBe(reason);
-    expect(isFatal).toBe(false);
-    // forwarding bypasses our own wrapper: no fatal event for a rejection
+    expect(previous).not.toHaveBeenCalled();
     expect(events.some((e) => e.severity === 'fatal')).toBe(false);
+    expect(events.some((e) => e.area === 'app.unhandled_rejection')).toBe(true);
   });
 
   it('missing HermesInternal does not throw', () => {

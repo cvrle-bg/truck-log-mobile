@@ -21,8 +21,8 @@ declare const HermesInternal:
 
 let installed = false;
 
-function installGlobalHandler(): GlobalHandler | undefined {
-  if (typeof ErrorUtils === 'undefined' || typeof ErrorUtils?.setGlobalHandler !== 'function') return undefined;
+function installGlobalHandler(): void {
+  if (typeof ErrorUtils === 'undefined' || typeof ErrorUtils?.setGlobalHandler !== 'function') return;
   const previous = ErrorUtils.getGlobalHandler?.();
   ErrorUtils.setGlobalHandler((error, isFatal) => {
     log.fatal({
@@ -35,30 +35,27 @@ function installGlobalHandler(): GlobalHandler | undefined {
     // Keeps React Native's own handling (the red box in development).
     previous?.(error, isFatal);
   });
-  return previous;
 }
 
 /**
- * `HermesInternal` keeps one set of tracker options and has no getter, so React Native's own development tracker
- * (`Libraries/promiseRejectionTrackingOptions`, which shows the LogBox "Uncaught (in promise)") cannot be fetched and
- * is replaced by ours. In development we reproduce what it does: pass the rejection to the global handler that was
- * installed before ours (React Native's `handleException`) as a non-fatal error with the reason as `cause`.
+ * `HermesInternal` keeps one set of tracker options and has no getter, so React Native's own development tracker is
+ * replaced by ours. It is not forwarded to: our console sink already produces the LogBox entry in development.
  */
-function installRejectionTracker(previousHandler: GlobalHandler | undefined): void {
+function installRejectionTracker(): void {
   // Skipped on runtimes without Hermes' tracker (e.g. JSC, tests): nothing to hook into there.
   if (typeof HermesInternal === 'undefined') return;
   HermesInternal?.enablePromiseRejectionTracker?.({
     allRejections: true,
     onUnhandled: (_id, reason) => {
-      // `error`, not `cause`: an unhandled rejection of an already logged error is still a (new) fact worth an event.
-      log.error({ source: 'app', area: 'app.unhandled_rejection', message: 'unhandled promise rejection', error: errorFields(reason) });
-      if (__DEV__) {
-        try {
-          previousHandler?.(new Error('Uncaught (in promise)', { cause: reason }), false);
-        } catch {
-          // the development warning must never break the app
-        }
+      let error: ReturnType<typeof errorFields>;
+      try {
+        error = errorFields(reason);
+      } catch {
+        // e.g. `Object.create(null)`, which cannot be turned into a string
+        error = { type: typeof reason, message: 'unserializable rejection reason' };
       }
+      // `error`, not `cause`: an unhandled rejection of an already logged error is still a (new) fact worth an event.
+      log.error({ source: 'app', area: 'app.unhandled_rejection', message: 'unhandled promise rejection', error });
     },
   });
 }
@@ -69,7 +66,8 @@ export function installLogging(): void {
   installed = true;
   setContext(deviceContext());
   if (__DEV__ && process.env.NODE_ENV !== 'test') addSink(consoleSink);
-  installRejectionTracker(installGlobalHandler());
+  installGlobalHandler();
+  installRejectionTracker();
   log.info({
     source: 'app',
     area: 'app.start',

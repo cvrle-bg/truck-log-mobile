@@ -60,12 +60,13 @@ export function errorFields(value: unknown): LogEvent['error'] {
 }
 
 /** Paths of the app's sandbox and `file://` style URIs; the file name can hold a person's name. */
-const URI = /\b(?:file|content):\/\/\S+/g;
+const URI = /\b(?:file|content|ph|assets-library):\/\/\S+/g;
+const EMAIL = /[^\s@<>()'"]+@[^\s@<>()'"]+\.[^\s@<>()'"]+/g;
 const SANDBOX_PATH = /\/(?:var|private|data|Users|storage|sdcard)\/[^\s'"`)\]]*/g;
 const FILE_NAME = /[\w%.()-]+\.(?:pdf|jpe?g|png|heic)\b/gi;
 
 function scrub(text: string): string {
-  return text.replace(URI, '<path>').replace(SANDBOX_PATH, '<path>').replace(FILE_NAME, '<file>');
+  return text.replace(URI, '<path>').replace(EMAIL, '<email>').replace(SANDBOX_PATH, '<path>').replace(FILE_NAME, '<file>');
 }
 
 /** The one place that keeps paths and file names out of events: runs on every event before a sink sees it. */
