@@ -3,13 +3,13 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { createElement, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
-import { ApiProvider } from '@/api/ApiContext';
 import { ApiError, errorText } from '@/api/errors';
 import { MockApi } from '@/api/mock/MockApi';
 import { useApiMutation } from '@/api/queries';
 import { t } from '@/i18n/t';
 import { addSink, log } from '@/log/logger';
 import type { LogEvent } from '@/log/types';
+import { providersWrapper } from '@/test/renderWithProviders';
 import { createQueryClient, onAppStateChange, shouldRetry, useRefetchOnAppFocus } from '@/api/queryClient';
 
 describe('focusManager wiring', () => {
@@ -101,11 +101,7 @@ describe('cache failures', () => {
 
   it('a failed useApiMutation is logged once under its own area', async () => {
     const queryClient = createQueryClient({ queries: { retry: false, gcTime: 0 }, mutations: { retry: false, gcTime: 0 } });
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(ApiProvider, {
-        api: new MockApi({ scenario: 'on_the_road', latencyMs: 0 }),
-        children: createElement(QueryClientProvider, { client: queryClient }, children),
-      });
+    const wrapper = providersWrapper(new MockApi({ scenario: 'on_the_road', latencyMs: 0 }), queryClient);
     const { result, unmount } = await renderHook(
       () => useApiMutation(() => Promise.reject(new TypeError('nope')), { invalidate: [], area: 'trip.complete' }),
       { wrapper },
