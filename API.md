@@ -29,15 +29,15 @@ Every non-2xx under `/api/v1` is JSON `{ "code": "<code>", "params": { ... } }`.
 
 | Status | `code` | App behaviour |
 |---|---|---|
-| 401 | `auth.expired` | token cleared, `ApiError('auth.expired')`; the app signs out on the phone (empty cache, no pause reminder) and shows login with „Your session has ended. Log in again.” |
-| 401 at `POST /login` | any | `ApiError('auth.invalid')` (the body is not read; the server answers a wrong password with 422 `auth.invalid`, see below) |
+| JSON 401 | `auth.expired` | token cleared, `ApiError('auth.expired')`; the app signs out on the phone (empty cache, no pause reminder) and shows login with „Your session has ended. Log in again.” |
+| JSON 401 at `POST /login` | any | `ApiError('auth.invalid')` (the body is not read; the server answers a wrong password with 422 `auth.invalid`, see below) |
 | 403 | `forbidden` | `ApiError(code)` |
 | 404 | `not_found` | `ApiError(code)` |
 | 422 | a domain code, or `validation.invalid` | `ApiError(code, params)`; the app shows its own translation of the code |
 | 429 | `auth.throttled`, `params.seconds` (int, from `Retry-After`, default 60) | `ApiError('auth.throttled', { seconds })`: „Too many attempts. Try again in N s.” |
 | 5xx | `server.error` | `ApiError('server.error')` |
 | any other 4xx | `request.invalid` | `ApiError('request.invalid')` |
-| non-JSON answer (Cloudflare's own page) | — | 5xx → `unknown`; 429 → `auth.throttled` with `seconds: '60'`; anything else → `access.denied` („Update the app.”). Never a session verdict, so the token is kept |
+| non-JSON answer (Cloudflare's own page) | — | 5xx → `unknown`; 429 → `auth.throttled` with `seconds: '60'`; anything else, a non-JSON 401 included → `access.denied` („Update the app.”). Never a session verdict, so the token is kept (only a JSON 401 ends the session) |
 | no response, or none within 20 s (90 s for `complete`) | — | `ApiError('network')` |
 
 Rules the app applies to every error body:
@@ -108,7 +108,7 @@ Routes the server has that the app does not call yet — used from task 17/18/19
 
 ## Response types
 
-Source of truth: `src/api/types.ts`. A `?` after a type means it may be `null`; `[]` is a list.
+Source of truth: `src/api/types.ts`. `| null` means the value may be null; a key ending in `?` (e.g. `trip_ulid?`) may be absent; `[]` is a list.
 
 ```ts
 Driver        { ulid, name, email, locale: 'sr' | 'en' | null }

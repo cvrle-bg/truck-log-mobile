@@ -326,7 +326,7 @@ describe('HttpApi and Cloudflare', () => {
 describe('error bodies on every status', () => {
   it.each([
     [403, 'forbidden'], [404, 'not_found'], [500, 'server.error'], [405, 'request.invalid'], [422, 'validation.invalid'],
-  ])('reads the code of a %i body', async (status, code) => {
+  ])('reads the code of a %i body: %s', async (status, code) => {
     const { api } = setup(() => json(status, { code, params: {} }), 'tok-1');
     await expect(api.trip('T1')).rejects.toMatchObject({ code });
   });
@@ -341,9 +341,30 @@ describe('error bodies on every status', () => {
     await expect(api.trip('T1')).rejects.toMatchObject({ code: 'auth.throttled', params: { seconds: '60' } });
   });
 
-  it('an unknown code on any status is unknown', async () => {
-    const { api } = setup(() => json(403, { code: 'brand.new', params: {} }));
+  it.each([
+    [403, 'unknown'], [404, 'unknown'], [429, 'unknown'], [500, 'unknown'],
+  ])('an unknown code on a %i body is %s', async (status, expected) => {
+    const { api } = setup(() => json(status, { code: 'brand.new', params: {} }));
+    await expect(api.trip('T1')).rejects.toMatchObject({ code: expected });
+  });
+
+  it.each(['access.denied', 'network', 'unknown'])('the app-only code %s in a 422 body is unknown', async (code) => {
+    const { api } = setup(() => json(422, { code, params: {} }));
     await expect(api.trip('T1')).rejects.toMatchObject({ code: 'unknown' });
+  });
+
+  it('a body {code: network} with 422 is unknown', async () => {
+    const { api } = setup(() => json(422, { code: 'network', params: {} }));
+    await expect(api.trip('T1')).rejects.toMatchObject({ code: 'unknown', params: {} });
+  });
+
+  it.each([
+    ['no params', {}],
+    ['params []', { params: [] }],
+    ['params without seconds', { params: { other: 'x' } }],
+  ])('a throttled body with %s gets 60 seconds', async (_title, extra) => {
+    const { api } = setup(() => json(429, { code: 'auth.throttled', ...extra }));
+    await expect(api.trip('T1')).rejects.toMatchObject({ code: 'auth.throttled', params: { seconds: '60' } });
   });
 
   it('params sent as [] are empty', async () => {

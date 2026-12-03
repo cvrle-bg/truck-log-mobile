@@ -2,7 +2,7 @@ import { File } from 'expo-file-system';
 
 import type { Api } from '../Api';
 import type { ServiceToken } from '../config';
-import { ApiError, isErrorCode, NON_DOMAIN_CODES } from '../errors';
+import { ApiError, SERVER_ERROR_CODES, NON_DOMAIN_CODES, type ErrorCode } from '../errors';
 import type {
   AppNotification, Cabin, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
   MyVehicles, NewCrossing, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, Ulid, Uuid,
@@ -46,6 +46,11 @@ function errorParams(params: unknown): Record<string, string> {
       .filter(([, value]) => typeof value === 'string' || typeof value === 'number')
       .map(([name, value]) => [name, String(value)]),
   );
+}
+
+/** A code the server sends; the app-only codes (`access.denied`, `network`, `unknown`) are not accepted from a body. */
+function isServerCode(code: unknown): code is ErrorCode {
+  return typeof code === 'string' && (SERVER_ERROR_CODES as readonly string[]).includes(code);
 }
 
 interface RequestOptions {
@@ -244,12 +249,16 @@ export class HttpApi implements Api {
     }
   }
 
-  /** `{code, params}` as an ApiError; a code this app does not know becomes `unknown` (never a blank or a crash). */
+  /** `{code, params}` as an ApiError; a code the server does not send (unknown to this app, or an app-only one) becomes `unknown`. */
   private async errorFromBody(response: Response): Promise<ApiError> {
     try {
       const data = (await response.json()) as { code?: unknown; params?: unknown } | null;
-      if (data !== null && typeof data === 'object' && isErrorCode(data.code)) {
-        return new ApiError(data.code, errorParams(data.params));
+      if (data !== null && typeof data === 'object' && isServerCode(data.code)) {
+        const params = errorParams(data.params);
+        if (data.code === 'auth.throttled' && params.seconds === undefined) {
+          params.seconds = '60';
+        }
+        return new ApiError(data.code, params);
       }
     } catch {
       // not an API error body
