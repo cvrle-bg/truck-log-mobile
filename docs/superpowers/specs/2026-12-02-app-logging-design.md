@@ -72,7 +72,7 @@ export interface LogEvent {
     type: string;          // 'ApiError', 'TypeError', the OS error's name/code
     message: string;
     code?: string;         // ApiError code ('validation.invalid'), OS error code
-    stack?: string;
+    stack?: string;        // error and fatal only; an expected refusal (warn and below) has none (03.12.)
   };
   http?: {                 // source 'api' only
     method: string;

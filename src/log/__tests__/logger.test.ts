@@ -66,6 +66,18 @@ describe('logger', () => {
     expect(events[1].error?.type).toBe('ApiError');
   });
 
+  it('keeps the stack only on error and fatal — an expected refusal (warn and below) carries type, message and code', () => {
+    const { events } = attach();
+    log.warn({ source: 'api', area: 'auth.login', message: 'request refused', cause: new ApiError('auth.invalid') });
+    log.info({ source: 'app', area: 'a.b', message: 'm', cause: new Error('info') });
+    log.debug({ source: 'app', area: 'a.b', message: 'm', error: { type: 'Error', message: 'dbg', stack: 'at x' } });
+    log.error({ source: 'api', area: 'trip.complete', message: 'request failed', cause: new ApiError('unknown') });
+    log.fatal({ source: 'ui', area: 'app.render', message: 'crash', cause: new Error('render') });
+    expect(events[0].error).toEqual({ type: 'ApiError', message: 'auth.invalid', code: 'auth.invalid' });
+    expect(events.slice(0, 3).map((e) => e.error?.stack)).toEqual([undefined, undefined, undefined]);
+    expect(events.slice(3).map((e) => typeof e.error?.stack)).toEqual(['string', 'string']);
+  });
+
   it('keeps an explicit error over the cause', () => {
     const { events } = attach();
     log.error({ source: 'os', area: 'a.b', message: 'm', error: { type: 'X', message: 'y' }, cause: new Error('z') });
@@ -107,7 +119,7 @@ describe('logger', () => {
     const err = new Error('Could not read file:///var/mobile/Containers/Data/Application/ABC-1/Library/Caches/ImageManipulator/Marko%20Petrovic%20CMR.pdf');
     err.stack = 'Error: x\n    at /Users/dev/app/node_modules/foo.js:1:2\n    at /data/user/0/rs.toura/cache/a.jpg';
     log.error({ source: 'os', area: 'cmr.prepare', message: 'm', cause: err });
-    log.warn({ source: 'os', area: 'cmr.pick', message: 'm', error: { type: 'Error', message: 'Failed to open scan.heic in /private/var/mobile/tmp/x', stack: 'at /var/mobile/a/b.png' } });
+    log.error({ source: 'os', area: 'cmr.pick', message: 'm', error: { type: 'Error', message: 'Failed to open scan.heic in /private/var/mobile/tmp/x', stack: 'at /var/mobile/a/b.png' } });
     const [first, second] = events;
     expect(first.error?.message).toBe('Could not read <path>');
     expect(first.error?.stack).toBe('Error: x\n    at <path>\n    at <path>');

@@ -69,13 +69,18 @@ function scrub(text: string): string {
   return text.replace(URI, '<path>').replace(EMAIL, '<email>').replace(SANDBOX_PATH, '<path>').replace(FILE_NAME, '<file>');
 }
 
-/** The one place that keeps paths and file names out of events: runs on every event before a sink sees it. */
-function scrubError(error: LogEvent['error']): LogEvent['error'] {
+/**
+ * The one place that keeps paths and file names out of events: runs on every event before a sink sees it. The stack
+ * stays only on `error` and `fatal` (a real fault); below that the error is an expected refusal (wrong password, a
+ * denied permission), where the stack always points at the same throw site and only fills the log.
+ */
+function scrubError(error: LogEvent['error'], severity: Severity): LogEvent['error'] {
   if (!error) return error;
+  const { stack, ...rest } = error;
   return {
-    ...error,
+    ...rest,
     message: scrub(error.message),
-    ...(error.stack !== undefined ? { stack: scrub(error.stack) } : {}),
+    ...(stack !== undefined && RANK[severity] >= RANK.error ? { stack: scrub(stack) } : {}),
   };
 }
 
@@ -93,7 +98,7 @@ function write(severity: Severity, input: LogInput): void {
       ...rest,
       time: new Date().toISOString(),
       severity,
-      ...(error !== undefined ? { error: scrubError(error) } : {}),
+      ...(error !== undefined ? { error: scrubError(error, severity) } : {}),
     };
     for (const sink of sinks) {
       try {
