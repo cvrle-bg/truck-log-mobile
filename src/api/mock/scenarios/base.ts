@@ -1,6 +1,6 @@
 import type {
   AppNotification, Cargo, Company, CompanyRequest, Driver, EuCrossing, MyVehicles, NotificationPrefs, PauseKind,
-  Schengen, Trip, TripStatus, TripStop, Ulid, Vehicle,
+  Pdfjs, Schengen, Tracking, Trip, TripStatus, TripStop, Ulid, Vehicle,
 } from '../../types';
 
 export interface ScenarioData {
@@ -20,6 +20,11 @@ export interface ScenarioData {
   notifications: AppNotification[];
   prefs: NotificationPrefs;
 }
+
+/** The tracking settings the server sends with the cabin (task 18 uses them), played back. */
+export const MOCK_TRACKING: Tracking = { pause_speed_kmh: 30, pause_sustain_min: 3, driver_repeat_min: 5, owner_after_min: 10, static_fence_m: 1000 };
+/** The pdf.js pins the server sends with the cabin; empty until task 18 decides. */
+export const MOCK_PDFJS: Pdfjs = { module_url: '', worker_url: '', module_sha384: '', worker_sha384: '' };
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -109,7 +114,7 @@ function plannedTrip(i: TripInput): Trip {
     ulid: uid(i.key, i.n), name: i.name, reference: i.reference, vehicle: i.vehicle, trailer: i.trailer,
     is_active: false, completed_at: null, accepted_at: i.accepted ? hoursAgo(i.now, 5) : null,
     statuses, stops: i.stops, cargo: i.cargo, cmr: null, open_pause: null,
-    next_status_ulid: null, current_status_ulid: null, cmr_required_to_complete: false, start_block: i.startBlock,
+    next_status_ulid: null, current_status_ulid: null, cmr_required_to_complete: false, can_complete: false, start_block: i.startBlock,
   };
 }
 
@@ -166,7 +171,7 @@ export function activeTrip(now: Date, reachedMinutesAgo: number[], places: (stri
     cmr: null, open_pause: null,
     current_status_ulid: reachedCount > 0 ? statuses[reachedCount - 1].ulid : null,
     next_status_ulid: statuses[reachedCount]?.ulid ?? null,
-    cmr_required_to_complete: true, start_block: null,
+    cmr_required_to_complete: true, can_complete: reachedCount === statuses.length, start_block: null,
   };
 }
 

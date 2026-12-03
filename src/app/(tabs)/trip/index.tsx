@@ -114,8 +114,6 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
 
   const cmrUrl = trip.cmr?.url ?? null;
   const pause = trip.open_pause;
-  /** Completing comes after the last status (decided 28.11.); the server refuses it before then too. */
-  const statusesLeft = trip.next_status_ulid !== null;
 
   return (
     <>
@@ -128,7 +126,7 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
       </View>
 
       {/* A running pause holds the trip (decided 28.11.): no crossing, status or completing until „End pause”; the server refuses them too. */}
-      {pause ? <RunningPause trip={trip} pause={pause} /> : <EuCrossingButton inEu={cabin.in_eu} canEnterEu={cabin.can_enter_eu} />}
+      {pause ? <RunningPause trip={trip} pause={pause} /> : <EuCrossingButton inEu={cabin.in_eu} canEnterEu={cabin.can_enter_eu} canExitEu={cabin.can_exit_eu} />}
 
       <StatusTimeline statuses={trip.statuses} nextStatusUlid={pause ? null : trip.next_status_ulid} onAdvance={pressNextStatus} advancing={advance.isPending} />
 
@@ -138,14 +136,15 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
             <ListRow testID="cmr-uploaded" chevron={false} icon="doc" title={t('CMR uploaded.')} subtitle={trip.cmr?.file_name} onPress={() => void guarded(() => openLink(cmrUrl))} />
           </ListSection>
         ) : null}
-        {pause ? null : statusesLeft ? (
-          <Text testID="complete-after-statuses" style={[styles.hint, { color: colors.secondaryText }]}>{t('You complete the trip after the last status.')}</Text>
-        ) : (
+        {/* The server decides (decided 28.11.: after the last status, no pause running); the hint shows only while statuses are left. */}
+        {pause ? null : trip.can_complete ? (
           <>
             <BigButton testID="complete-trip" tone="success" icon="check" label={t('Complete trip')} onPress={() => router.push('/trip/complete')} />
             {trip.cmr_required_to_complete ? <Text style={[styles.hint, { color: colors.secondaryText }]}>{t('You attach the signed CMR when completing.')}</Text> : null}
           </>
-        )}
+        ) : trip.next_status_ulid !== null ? (
+          <Text testID="complete-after-statuses" style={[styles.hint, { color: colors.secondaryText }]}>{t('You complete the trip after the last status.')}</Text>
+        ) : null}
       </View>
 
       <CallDispatcher phone={cabin.dispatcher_phone} />

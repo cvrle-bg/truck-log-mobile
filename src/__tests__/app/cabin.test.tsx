@@ -111,6 +111,35 @@ describe('cabin: on the road', () => {
   });
 });
 
+describe('cabin: completing follows the server flag', () => {
+  async function renderWithFlags(flags: { can_complete: boolean; next_status_ulid?: string | null }) {
+    const view = await renderCabin();
+    const cabin = await view.api.cabin();
+    view.queryClient.setQueryData(['cabin'], { ...cabin, active: { ...cabin.active!, ...flags } });
+    return view;
+  }
+
+  it('can_complete true: the Complete trip button', async () => {
+    await renderWithFlags({ can_complete: true });
+
+    expect(await screen.findByTestId('complete-trip')).toBeOnTheScreen();
+  });
+
+  it('can_complete false with a next status: the hint, no button', async () => {
+    await renderWithFlags({ can_complete: false });
+
+    expect(await screen.findByTestId('complete-after-statuses')).toBeOnTheScreen();
+    expect(screen.queryByTestId('complete-trip')).toBeNull();
+  });
+
+  it('can_complete false with no next status and no pause: neither button nor hint', async () => {
+    await renderWithFlags({ can_complete: false, next_status_ulid: null });
+
+    await waitFor(() => expect(screen.queryByTestId('complete-after-statuses')).toBeNull());
+    expect(screen.queryByTestId('complete-trip')).toBeNull();
+  });
+});
+
 describe('cabin: CMR link from the server', () => {
   it('refuses a CMR link that is not https: error toast, nothing opened', async () => {
     const { api, queryClient } = await renderCabin();
@@ -263,9 +292,19 @@ describe('cabin: EU crossing', () => {
 
   it('shows no EU button when the server allows neither', async () => {
     const { api, queryClient } = await renderCabin();
-    queryClient.setQueryData(['cabin'], { ...(await api.cabin()), in_eu: false, can_enter_eu: false });
+    queryClient.setQueryData(['cabin'], { ...(await api.cabin()), in_eu: false, can_enter_eu: false, can_exit_eu: false });
 
     await waitFor(() => expect(screen.queryByTestId('eu-crossing')).toBeNull());
+  });
+
+  it('inside the EU without can_exit_eu: no button; with it: "Exited the EU"', async () => {
+    const { api, queryClient } = await renderCabin('schengen_tight');
+    const cabin = await api.cabin();
+    queryClient.setQueryData(['cabin'], { ...cabin, can_exit_eu: false });
+    await waitFor(() => expect(screen.queryByTestId('eu-crossing')).toBeNull());
+
+    queryClient.setQueryData(['cabin'], { ...cabin, can_exit_eu: true });
+    expect(await screen.findByRole('button', { name: 'Exited the EU' })).toBeOnTheScreen();
   });
 });
 

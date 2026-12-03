@@ -1,5 +1,6 @@
 import { ApiError } from '../errors';
 import { MockApi } from '../mock/MockApi';
+import { MOCK_PDFJS, MOCK_TRACKING } from '../mock/scenarios/base';
 import { SCENARIOS, type ScenarioId } from '../mock/scenarios';
 import { markStatuses } from '@/test/markStatuses';
 
@@ -448,5 +449,43 @@ describe('MockApi keeps its answers coherent (it plays the server)', () => {
     await api.acceptRequest(request.ulid);
     expect((await api.company())?.name).toBe('Jovanović Logistika d.o.o.');
     expect((await api.cabin()).dispatcher_phone).toBe('+381 21 555 0182');
+  });
+});
+
+describe('MockApi flags computed at answer time', () => {
+  it('can_complete is true only with every status reached, no pause running and an active trip', async () => {
+    const api = make();
+    expect((await api.cabin()).active?.can_complete).toBe(false);
+    expect((await api.plannedTrips()).every((t) => t.can_complete === false)).toBe(true);
+    await markStatuses(api, 1);
+    expect((await api.cabin()).active?.can_complete).toBe(false);
+    const trip = (await api.cabin()).active!;
+    await api.advanceStatus(trip.ulid, trip.next_status_ulid!);
+    expect((await api.cabin()).active?.can_complete).toBe(true);
+    expect((await api.trip(trip.ulid)).can_complete).toBe(true);
+    await api.startPause(trip.ulid, 'break');
+    expect((await api.cabin()).active?.can_complete).toBe(false);
+    expect((await api.trip(trip.ulid)).can_complete).toBe(false);
+    await api.endPause(trip.ulid);
+    expect((await api.cabin()).active?.can_complete).toBe(true);
+  });
+
+  it('can_exit_eu is in_eu without a running pause; can_enter_eu is false while a pause runs', async () => {
+    const api = make('schengen_tight');
+    const trip = (await api.cabin()).active!;
+    expect(await api.cabin()).toMatchObject({ in_eu: true, can_exit_eu: true, can_enter_eu: false });
+    await api.startPause(trip.ulid, 'break');
+    expect(await api.cabin()).toMatchObject({ in_eu: true, can_exit_eu: false, can_enter_eu: false });
+
+    const outside = make();
+    expect(await outside.cabin()).toMatchObject({ in_eu: false, can_exit_eu: false, can_enter_eu: true });
+    await outside.startPause((await outside.cabin()).active!.ulid, 'break');
+    expect(await outside.cabin()).toMatchObject({ can_enter_eu: false, can_exit_eu: false });
+  });
+
+  it('the cabin carries the tracking settings and the pdf.js pins', async () => {
+    const cabin = await make().cabin();
+    expect(cabin.tracking).toEqual(MOCK_TRACKING);
+    expect(cabin.pdfjs).toEqual(MOCK_PDFJS);
   });
 });

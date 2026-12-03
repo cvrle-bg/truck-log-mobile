@@ -5,6 +5,7 @@ import type {
   MyVehicles, NewCrossing, NotificationPrefs, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, Ulid,
 } from '../types';
 import { SCENARIOS, type ScenarioData, type ScenarioId } from './scenarios';
+import { MOCK_PDFJS, MOCK_TRACKING } from './scenarios/base';
 
 export interface MockApiOptions {
   scenario: ScenarioId;
@@ -100,23 +101,35 @@ export class MockApi implements Api {
     });
   }
 
+  /** The trip as the server answers it: `can_complete` is worked out now, never read from what is stored. */
+  private answer(trip: Trip): Trip {
+    const canComplete = trip.is_active && trip.open_pause === null && trip.statuses.every((s) => s.reached_at !== null);
+    return { ...trip, can_complete: canComplete };
+  }
+
   cabin(): Promise<Cabin> {
-    return this.read(() => ({
-      active: this.data.active,
-      planned_total: this.data.planned.length,
-      awaiting_answer: this.data.planned.filter((t) => !t.accepted_at).length,
-      dispatcher_phone: this.data.cabin.dispatcher_phone,
-      in_eu: this.data.cabin.in_eu,
-      can_enter_eu: this.data.cabin.can_enter_eu,
-    }));
+    return this.read(() => {
+      const pauseRuns = this.data.active?.open_pause != null;
+      return {
+        active: this.data.active ? this.answer(this.data.active) : null,
+        planned_total: this.data.planned.length,
+        awaiting_answer: this.data.planned.filter((t) => !t.accepted_at).length,
+        dispatcher_phone: this.data.cabin.dispatcher_phone,
+        in_eu: this.data.cabin.in_eu,
+        can_enter_eu: this.data.cabin.can_enter_eu && !pauseRuns,
+        can_exit_eu: this.data.cabin.in_eu && !pauseRuns,
+        pdfjs: MOCK_PDFJS,
+        tracking: MOCK_TRACKING,
+      };
+    });
   }
 
   plannedTrips(): Promise<Trip[]> {
-    return this.read(() => this.data.planned);
+    return this.read(() => this.data.planned.map((t) => this.answer(t)));
   }
 
   trip(ulid: Ulid): Promise<Trip> {
-    return this.read(() => this.findTrip(ulid));
+    return this.read(() => this.answer(this.findTrip(ulid)));
   }
 
   acceptTrip(ulid: Ulid): Promise<void> {

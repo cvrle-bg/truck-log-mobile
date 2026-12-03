@@ -7,14 +7,16 @@ import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
 
 interface EuCrossingButtonProps {
-  /** The driver is in the EU now: offer „Exited the EU”. */
+  /** The driver is in the EU now: „Exited the EU” is offered only when the server also allows it. */
   inEu: boolean;
-  /** The server allows entering now: offer „Entered the EU”. Neither flag: nothing is shown. */
+  /** The server allows entering now: offer „Entered the EU”. */
   canEnterEu: boolean;
+  /** The server allows exiting now: offer „Exited the EU”. No allowed direction: nothing is shown. */
+  canExitEu: boolean;
 }
 
 /** One tap records the border crossing at the current time; the server then flips the Schengen counter. */
-export function EuCrossingButton({ inEu, canEnterEu }: EuCrossingButtonProps) {
+export function EuCrossingButton({ inEu, canEnterEu, canExitEu }: EuCrossingButtonProps) {
   const t = useT();
   const recording = useRef(false);
   const record = useApiMutation((direction: CrossingDirection, api) => api.recordBorderCrossing(direction), {
@@ -33,7 +35,7 @@ export function EuCrossingButton({ inEu, canEnterEu }: EuCrossingButtonProps) {
     record.mutate(direction, { onSettled: () => (recording.current = false) });
   }
 
-  const direction: CrossingDirection | null = inEu ? 'exit' : canEnterEu ? 'enter' : null;
+  const direction: CrossingDirection | null = inEu ? (canExitEu ? 'exit' : null) : canEnterEu ? 'enter' : null;
   if (direction === null) {
     return null;
   }

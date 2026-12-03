@@ -18,9 +18,14 @@ export interface Trip {
   is_active: boolean; completed_at: Iso | null; accepted_at: Iso | null;
   statuses: TripStatus[]; stops: TripStop[]; cargo: Cargo; cmr: DocumentFile | null; open_pause: TripPause | null;
   next_status_ulid: Ulid | null; current_status_ulid: Ulid | null; // computed by the server
-  cmr_required_to_complete: boolean; start_block: ApiErrorBody | null; // computed by the server
+  cmr_required_to_complete: boolean; can_complete: boolean; start_block: ApiErrorBody | null; // computed by the server
 }
-export interface Cabin { active: Trip | null; planned_total: number; awaiting_answer: number; dispatcher_phone: string | null; in_eu: boolean; can_enter_eu: boolean }
+export interface Tracking { pause_speed_kmh: number; pause_sustain_min: number; driver_repeat_min: number; owner_after_min: number; static_fence_m: number }
+export interface Pdfjs { module_url: string; worker_url: string; module_sha384: string; worker_sha384: string }
+export interface Cabin {
+  active: Trip | null; planned_total: number; awaiting_answer: number; dispatcher_phone: string | null;
+  in_eu: boolean; can_enter_eu: boolean; can_exit_eu: boolean; pdfjs: Pdfjs; tracking: Tracking;
+}
 export type CrossingDirection = 'enter' | 'exit';
 export interface EuCrossing { ulid: Ulid; direction: CrossingDirection; occurred_at: Iso; occurred_timezone: string | null; can_undo: boolean }
 export type SchengenLevel = 'clear' | 'watch' | 'tight' | 'over';
