@@ -36,7 +36,7 @@ describe('scenarios', () => {
     expect(planned.map((t) => t.name)).toEqual(['Novi Sad → Beč', 'Subotica → Budimpešta', 'Niš → Sofija']);
     expect(planned[0].accepted_at).toBeNull();
     expect(planned[1].start_block).toEqual({ code: 'trip.already_active', params: {} });
-    expect(planned[2].vehicle.registration_plate).toBe('BG 9876-CD');
+    expect(planned[2].vehicle?.registration_plate).toBe('BG 9876-CD');
     expect(planned[2].start_block).toEqual({ code: 'trip.not_behind_truck', params: { plate: 'BG 9876-CD' } });
 
     const schengen = await api.schengen();

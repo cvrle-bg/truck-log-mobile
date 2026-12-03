@@ -365,6 +365,20 @@ describe('cabin: other scenarios', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeOnTheScreen();
   });
 
+  it('a trip without a truck shows Vozilo: Nema and the status timeline, no crash', async () => {
+    setLocale('sr');
+    await renderCabin('on_the_road', async (api) => {
+      const cabin = api.cabin.bind(api);
+      jest.spyOn(api, 'cabin').mockImplementation(async () => {
+        const data = await cabin();
+        return { ...data, active: { ...data.active!, vehicle: null, trailer: null } };
+      });
+    });
+
+    expect(screen.getByText('Vozilo: Nema')).toBeOnTheScreen();
+    expect(screen.getAllByTestId(/^status-reached-/)).toHaveLength(3);
+  });
+
   it('is in Serbian when the locale is sr', async () => {
     setLocale('sr');
     await renderCabin();

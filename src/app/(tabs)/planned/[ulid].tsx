@@ -11,6 +11,7 @@ import { BackToDrive } from '@/features/planned/BackToDrive';
 import { startBlockText } from '@/features/planned/startBlockText';
 import { CargoSections } from '@/features/trip/CargoSections';
 import { StopsSection } from '@/features/trip/StopsSection';
+import { vehicleLine } from '@/features/trip/vehicleLine';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
 import { Screen } from '@/ui/Screen';
@@ -106,8 +107,7 @@ function PlannedTrip({ trip }: { trip: Trip }) {
         <Text style={[styles.name, { color: colors.text }]}>{trip.name}</Text>
         <Text style={[styles.reference, { color: colors.secondaryText }]}>{trip.reference}</Text>
         <Text testID="planned-plates" style={[styles.plates, { color: colors.secondaryText }]}>
-          {`${t('Vehicle')}: ${trip.vehicle.registration_plate}`}
-          {trip.trailer ? ` · ${t('Trailer')}: ${trip.trailer.registration_plate}` : ''}
+          {vehicleLine(trip, t)}
         </Text>
       </View>
 

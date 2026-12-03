@@ -51,6 +51,16 @@ describe('planned trips list', () => {
     expect(screen.queryByTestId('back-to-drive')).not.toBeOnTheScreen();
   });
 
+  it('a trip without a truck renders, its subtitle ends with · Nema', async () => {
+    setLocale('sr');
+    await renderPlannedRoutes('on_the_road', '/planned', (api) => {
+      const list = api.plannedTrips.bind(api);
+      jest.spyOn(api, 'plannedTrips').mockImplementation(async () => (await list()).map((trip, i) => (i === 0 ? { ...trip, vehicle: null } : trip)));
+    });
+
+    expect(await screen.findByText('TR-2026-0151 · Nema')).toBeOnTheScreen();
+  });
+
   it('Back to the drive switches to the Trip tab', async () => {
     const { getPathname } = await renderPlannedRoutes('on_the_road');
 
@@ -105,6 +115,16 @@ describe('planned trip detail', () => {
     expect(screen.getByText('Horgoš – Röszke')).toBeOnTheScreen();
     expect(screen.getByText('Temperatura u prikolici 15–25 °C.')).toBeOnTheScreen();
     expect(screen.getByTestId('planned-plates')).toHaveTextContent('Vehicle: BG 1234-AB · Trailer: BG 567-PR');
+  });
+
+  it('a trip without a truck shows the details with Vozilo: Nema', async () => {
+    setLocale('sr');
+    await renderPlannedRoutes('on_the_road', `/planned/${NOVI_SAD}`, (api) => {
+      const trip = api.trip.bind(api);
+      jest.spyOn(api, 'trip').mockImplementation(async (ulid) => ({ ...(await trip(ulid)), vehicle: null, trailer: null }));
+    });
+
+    expect(await screen.findByTestId('planned-plates')).toHaveTextContent('Vozilo: Nema');
   });
 
   it('offers Accept and Decline for a trip waiting for an answer, and no Start', async () => {

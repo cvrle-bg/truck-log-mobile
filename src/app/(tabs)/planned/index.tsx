@@ -48,7 +48,7 @@ export default function PlannedScreen() {
               key={trip.ulid}
               testID={`planned-${trip.ulid}`}
               title={trip.name}
-              subtitle={`${trip.reference} · ${trip.vehicle.registration_plate}`}
+              subtitle={`${trip.reference} · ${trip.vehicle?.registration_plate ?? t('None')}`}
               value={trip.accepted_at ? t('Accepted') : t('Awaiting your answer')}
               icon={trip.accepted_at ? 'check' : undefined}
               onPress={() => router.push({ pathname: '/planned/[ulid]', params: { ulid: trip.ulid } })}

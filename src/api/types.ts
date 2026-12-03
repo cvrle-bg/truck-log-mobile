@@ -14,7 +14,7 @@ export interface TripPause { ulid: Ulid; kind_code: PauseKindCode; started_at: I
 export interface Cargo { goods_description: string | null; package_count: number | null; package_type: string | null; gross_weight_kg: number | null; volume_m3: number | null; export_customs: string | null; import_customs: string | null; border_crossing: string | null; instructions: string | null }
 export interface ApiErrorBody { code: ErrorCode; params: Record<string, string> }
 export interface Trip {
-  ulid: Ulid; name: string; reference: string; vehicle: Vehicle; trailer: Vehicle | null;
+  ulid: Ulid; name: string; reference: string; vehicle: Vehicle | null; trailer: Vehicle | null;
   is_active: boolean; completed_at: Iso | null; accepted_at: Iso | null;
   statuses: TripStatus[]; stops: TripStop[]; cargo: Cargo; cmr: DocumentFile | null; open_pause: TripPause | null;
   next_status_ulid: Ulid | null; current_status_ulid: Ulid | null; // computed by the server

@@ -13,6 +13,7 @@ import { callNumber, openLink } from '@/device/links';
 import { RunningPause } from '@/features/pause/RunningPause';
 import { EuCrossingButton } from '@/features/trip/EuCrossingButton';
 import { StatusTimeline } from '@/features/trip/StatusTimeline';
+import { vehicleLine } from '@/features/trip/vehicleLine';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
 import { ListRow } from '@/ui/ListRow';
@@ -122,8 +123,7 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
         <Text style={[styles.name, { color: colors.text }]}>{trip.name}</Text>
         <Text style={[styles.reference, { color: colors.secondaryText }]}>{trip.reference}</Text>
         <Text style={[styles.plates, { color: colors.secondaryText }]}>
-          {`${t('Vehicle')}: ${trip.vehicle.registration_plate}`}
-          {trip.trailer ? ` · ${t('Trailer')}: ${trip.trailer.registration_plate}` : ''}
+          {vehicleLine(trip, t)}
         </Text>
       </View>
 
