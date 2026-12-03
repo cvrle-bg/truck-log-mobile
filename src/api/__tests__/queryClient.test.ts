@@ -76,7 +76,7 @@ describe('cache failures', () => {
   afterEach(() => removeSink());
 
   async function failingQuery(error: unknown) {
-    const queryClient = createQueryClient({ queries: { retry: false } });
+    const queryClient = createQueryClient({ queries: { retry: false, gcTime: 0 } });
     const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: queryClient }, children);
     const { unmount } = await renderHook(() => useQuery({ queryKey: ['cabin'], queryFn: () => Promise.reject(error) }), { wrapper });
     await waitFor(() => expect(queryClient.getQueryState(['cabin'])?.status).toBe('error'));
@@ -100,7 +100,7 @@ describe('cache failures', () => {
   });
 
   it('a failed useApiMutation is logged once under its own area', async () => {
-    const queryClient = createQueryClient();
+    const queryClient = createQueryClient({ queries: { retry: false, gcTime: 0 }, mutations: { retry: false, gcTime: 0 } });
     const wrapper = ({ children }: { children: ReactNode }) =>
       createElement(ApiProvider, {
         api: new MockApi({ scenario: 'on_the_road', latencyMs: 0 }),
@@ -114,17 +114,19 @@ describe('cache failures', () => {
       await result.current.mutateAsync().catch(() => undefined);
     });
     await unmount();
+    queryClient.clear();
     expect(events).toMatchObject([{ severity: 'error', source: 'ui', area: 'trip.complete' }]);
   });
 
   it('a failed mutation is logged under area mutation', async () => {
-    const queryClient = createQueryClient();
+    const queryClient = createQueryClient({ queries: { retry: false, gcTime: 0 }, mutations: { retry: false, gcTime: 0 } });
     const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: queryClient }, children);
     const { result, unmount } = await renderHook(() => useMutation({ mutationFn: () => Promise.reject(new TypeError('nope')) }), { wrapper });
     await act(async () => {
       await result.current.mutateAsync().catch(() => undefined);
     });
     await unmount();
+    queryClient.clear();
     expect(events).toMatchObject([{ severity: 'error', source: 'ui', area: 'mutation' }]);
   });
 });
