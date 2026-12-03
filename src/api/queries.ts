@@ -24,7 +24,6 @@ export const queryKeys = {
   vehicles: ['vehicles'],
   requests: ['requests'],
   notifications: ['notifications'],
-  prefs: ['prefs'],
 } as const;
 
 export function useMe() {
@@ -90,11 +89,6 @@ export function useRequests() {
 export function useNotifications() {
   const api = useApi();
   return useQuery({ queryKey: queryKeys.notifications, queryFn: () => api.notifications() });
-}
-
-export function usePrefs() {
-  const api = useApi();
-  return useQuery({ queryKey: queryKeys.prefs, queryFn: () => api.notificationPrefs() });
 }
 
 export interface ApiMutationOptions<V, R> {

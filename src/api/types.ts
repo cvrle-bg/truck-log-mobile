@@ -1,6 +1,7 @@
 import type { ErrorCode } from './errors';
 
 export type Ulid = string;
+export type Uuid = string; // the notification id: a UUID, though the server keeps it under the key `ulid`
 export type Iso = string; // ISO-8601 UTC
 export type Coords = { lat: number; lng: number };
 export type StatusKindCode = 'awaiting_loading' | 'loading' | 'loaded' | 'in_transit' | 'at_border' | 'awaiting_unloading' | 'unloading' | 'unloaded';
@@ -36,6 +37,5 @@ export interface MyVehicles { truck: Vehicle | null; trailer: Vehicle | null }
 export interface Driver { ulid: Ulid; name: string; email: string; locale: 'sr' | 'en' | null }
 export interface CompanyRequest { ulid: Ulid; company: Company; requested_at: Iso }
 export type NotificationKind = 'trip_assigned' | 'trip_cancelled' | 'trip_completed' | 'vehicle_assigned' | 'status_check' | 'driver_requested' | 'bond_ended';
-export interface AppNotification { ulid: Ulid; kind: NotificationKind; title: string; body: string; target: { screen: 'trip' | 'planned' | 'requests' | 'vehicles'; trip_ulid?: Ulid } | null; created_at: Iso; read_at: Iso | null }
-export interface NotificationPrefs { trips: boolean; status_checks: boolean; company: boolean }
+export interface AppNotification { ulid: Uuid; kind: NotificationKind; title: string; body: string; target: { screen: 'trip' | 'planned' | 'requests' | 'vehicles'; trip_ulid?: Ulid } | null; created_at: Iso; read_at: Iso | null }
 export interface LocalFile { uri: string; name: string; mime: string }

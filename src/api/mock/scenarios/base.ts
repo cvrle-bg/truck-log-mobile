@@ -1,6 +1,6 @@
 import type {
-  AppNotification, Cargo, Company, CompanyRequest, Driver, EuCrossing, MyVehicles, NotificationPrefs, PauseKind,
-  Pdfjs, Schengen, Tracking, Trip, TripStatus, TripStop, Ulid, Vehicle,
+  AppNotification, Cargo, Company, CompanyRequest, Driver, EuCrossing, MyVehicles, PauseKind,
+  Pdfjs, Schengen, Tracking, Trip, TripStatus, TripStop, Ulid, Uuid, Vehicle,
 } from '../../types';
 
 export interface ScenarioData {
@@ -18,7 +18,6 @@ export interface ScenarioData {
   vehicles: MyVehicles;
   requests: CompanyRequest[];
   notifications: AppNotification[];
-  prefs: NotificationPrefs;
 }
 
 /** The tracking settings the server sends with the cabin (task 18 uses them), played back. */
@@ -38,6 +37,11 @@ export const daysAgo = (now: Date, days: number): string => ago(now, days * DAY)
 /** Deterministic 26-character ULID-shaped id, readable in tests. */
 export function uid(tag: string, n = 0): Ulid {
   return `01K${tag.toUpperCase()}${String(n).padStart(2, '0')}`.padEnd(26, '0').slice(0, 26);
+}
+
+/** Deterministic UUID for the n-th mock notification (the server's notification ids are UUIDs). */
+export function notificationId(n: number): Uuid {
+  return `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 }
 
 function zoneOffsetMs(at: number, timeZone: string): number {
@@ -214,11 +218,11 @@ export function placesFor(trip: Trip, names: (string | null)[]): Record<Ulid, st
 
 export function buildNotifications(now: Date, noviSad: Trip, active: Trip): AppNotification[] {
   return [
-    { ulid: uid('NTFC', 1), kind: 'trip_assigned', title: 'Nova tura', body: 'Dodeljena vam je tura Novi Sad → Beč. Potvrdite je u aplikaciji.', target: { screen: 'planned', trip_ulid: noviSad.ulid }, created_at: minutesAgo(now, 25), read_at: null },
-    { ulid: uid('NTFC', 2), kind: 'status_check', title: 'Gde ste?', body: `Ažurirajte status ture ${active.name}.`, target: { screen: 'trip', trip_ulid: active.ulid }, created_at: hoursAgo(now, 2), read_at: null },
-    { ulid: uid('NTFC', 3), kind: 'vehicle_assigned', title: 'Novo vozilo', body: 'Dodeljen vam je kamion MAN TGX 18.510 (BG 1234-AB).', target: { screen: 'vehicles' }, created_at: daysAgo(now, 3), read_at: daysAgo(now, 3) },
-    { ulid: uid('NTFC', 4), kind: 'driver_requested', title: 'Zahtev prevoznika', body: 'Jovanović Logistika d.o.o. želi da vas doda kao vozača.', target: { screen: 'requests' }, created_at: daysAgo(now, 4), read_at: daysAgo(now, 4) },
-    { ulid: uid('NTFC', 5), kind: 'trip_cancelled', title: 'Tura otkazana', body: 'Tura Kragujevac → Zagreb je otkazana.', target: null, created_at: daysAgo(now, 6), read_at: daysAgo(now, 5) },
+    { ulid: notificationId(1), kind: 'trip_assigned', title: 'Nova tura', body: 'Dodeljena vam je tura Novi Sad → Beč. Potvrdite je u aplikaciji.', target: { screen: 'planned', trip_ulid: noviSad.ulid }, created_at: minutesAgo(now, 25), read_at: null },
+    { ulid: notificationId(2), kind: 'status_check', title: 'Gde ste?', body: `Ažurirajte status ture ${active.name}.`, target: { screen: 'trip', trip_ulid: active.ulid }, created_at: hoursAgo(now, 2), read_at: null },
+    { ulid: notificationId(3), kind: 'vehicle_assigned', title: 'Novo vozilo', body: 'Dodeljen vam je kamion MAN TGX 18.510 (BG 1234-AB).', target: { screen: 'vehicles' }, created_at: daysAgo(now, 3), read_at: daysAgo(now, 3) },
+    { ulid: notificationId(4), kind: 'driver_requested', title: 'Zahtev prevoznika', body: 'Jovanović Logistika d.o.o. želi da vas doda kao vozača.', target: { screen: 'requests' }, created_at: daysAgo(now, 4), read_at: daysAgo(now, 4) },
+    { ulid: notificationId(5), kind: 'trip_cancelled', title: 'Tura otkazana', body: 'Tura Kragujevac → Zagreb je otkazana.', target: null, created_at: daysAgo(now, 6), read_at: daysAgo(now, 5) },
   ];
 }
 
@@ -244,6 +248,5 @@ export function buildBase(now: Date): ScenarioData {
     vehicles: { truck: { ...TRUCK }, trailer: { ...TRAILER } },
     requests: requests(now, [OTHER_COMPANIES[0]]),
     notifications: buildNotifications(now, planned[0], active),
-    prefs: { trips: true, status_checks: true, company: true },
   };
 }

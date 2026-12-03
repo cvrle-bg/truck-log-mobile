@@ -205,7 +205,7 @@ describe('HttpApi auth and headers', () => {
 describe('HttpApi endpoints', () => {
   const file = { uri: 'file:///cmr.jpg', name: 'cmr.jpg', mime: 'image/jpeg' };
   const cases: [string, (a: HttpApi) => Promise<unknown>, string, string, unknown?][] = [
-    ['updateMe', (a) => a.updateMe({ name: 'M', locale: 'sr' }), 'PATCH', '/me', { name: 'M', locale: 'sr' }],
+    ['updateMe', (a) => a.updateMe({ name: 'M' }), 'PATCH', '/me', { name: 'M' }],
     ['cabin', (a) => a.cabin(), 'GET', '/cabin'],
     ['plannedTrips', (a) => a.plannedTrips(), 'GET', '/trips/planned'],
     ['trip', (a) => a.trip('T1'), 'GET', '/trips/T1'],
@@ -228,9 +228,7 @@ describe('HttpApi endpoints', () => {
     ['declineRequest', (a) => a.declineRequest('R1'), 'POST', '/company-requests/R1/decline'],
     ['leaveCompany', (a) => a.leaveCompany(), 'POST', '/company/leave'],
     ['notifications', (a) => a.notifications(), 'GET', '/notifications'],
-    ['markNotificationRead', (a) => a.markNotificationRead('N1'), 'POST', '/notifications/N1/read'],
-    ['notificationPrefs', (a) => a.notificationPrefs(), 'GET', '/notification-prefs'],
-    ['setNotificationPrefs', (a) => a.setNotificationPrefs({ trips: true, status_checks: false, company: true }), 'PUT', '/notification-prefs', { trips: true, status_checks: false, company: true }],
+    ['markNotificationRead', (a) => a.markNotificationRead('3f2c9a1e-5b7d-4c3a-9e1f-0a1b2c3d4e5f'), 'POST', '/notifications/3f2c9a1e-5b7d-4c3a-9e1f-0a1b2c3d4e5f/read'],
   ];
 
   it.each(cases.map((c) => [c[0], c[1], c[2], c[3], c[4]] as const))('%s hits the contract endpoint', async (_name, call, method, path, body) => {

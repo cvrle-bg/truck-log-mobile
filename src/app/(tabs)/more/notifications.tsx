@@ -2,7 +2,7 @@ import { useRouter } from 'expo-router';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { queryKeys, useApiMutation, useNotifications } from '@/api/queries';
-import type { AppNotification, Ulid } from '@/api/types';
+import type { AppNotification, Uuid } from '@/api/types';
 import { EmptyMessage, QueryError, QueryLoading } from '@/features/more/QueryMessage';
 import { notificationHref } from '@/features/more/notificationHref';
 import { dayAndTime } from '@/format/time';
@@ -17,7 +17,7 @@ export default function NotificationsScreen() {
   const colors = useColors();
   const router = useRouter();
   const { data: notifications, error, isPending, refetch } = useNotifications();
-  const markRead = useApiMutation((ulid: Ulid, api) => api.markNotificationRead(ulid), { invalidate: [queryKeys.notifications], area: 'notifications.read' });
+  const markRead = useApiMutation((id: Uuid, api) => api.markNotificationRead(id), { invalidate: [queryKeys.notifications], area: 'notifications.read' });
   const refreshControl = useRefreshControl();
 
   function open(notification: AppNotification): void {

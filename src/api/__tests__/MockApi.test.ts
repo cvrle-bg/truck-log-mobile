@@ -265,13 +265,15 @@ describe('MockApi actions', () => {
     expect(await api.company()).toBeNull();
   });
 
-  it('markNotificationRead sets read_at; notification prefs are stored', async () => {
+  it('notifications have UUID ids and markNotificationRead sets read_at', async () => {
     const api = make();
-    const unread = (await api.notifications()).find((n) => !n.read_at)!;
+    const all = await api.notifications();
+    for (const n of all) {
+      expect(n.ulid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    }
+    const unread = all.find((n) => !n.read_at)!;
     await api.markNotificationRead(unread.ulid);
     expect((await api.notifications()).find((n) => n.ulid === unread.ulid)?.read_at).toBe(NOW.toISOString());
-    await api.setNotificationPrefs({ trips: false, status_checks: true, company: false });
-    expect(await api.notificationPrefs()).toEqual({ trips: false, status_checks: true, company: false });
   });
 
   it('login accepts any password except "wrong"; logout then me returns null; login restores', async () => {
@@ -284,11 +286,11 @@ describe('MockApi actions', () => {
     expect((await api.me())?.name).toBe('Marko Petrović');
   });
 
-  it('updateMe changes name and locale', async () => {
+  it('updateMe changes the name and leaves the locale', async () => {
     const api = make();
-    const driver = await api.updateMe({ name: 'Marko P.', locale: 'en' });
-    expect(driver).toMatchObject({ name: 'Marko P.', locale: 'en' });
-    expect(await api.me()).toMatchObject({ name: 'Marko P.', locale: 'en' });
+    const driver = await api.updateMe({ name: 'Marko P.' });
+    expect(driver).toMatchObject({ name: 'Marko P.', locale: 'sr' });
+    expect(await api.me()).toMatchObject({ name: 'Marko P.', locale: 'sr' });
   });
 
   it('reads return copies: mutating a result does not change the data', async () => {

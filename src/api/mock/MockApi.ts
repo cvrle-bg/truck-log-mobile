@@ -2,7 +2,7 @@ import type { Api } from '../Api';
 import { ApiError } from '../errors';
 import type {
   AppNotification, Cabin, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
-  MyVehicles, NewCrossing, NotificationPrefs, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, Ulid,
+  MyVehicles, NewCrossing, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, Ulid, Uuid,
 } from '../types';
 import { SCENARIOS, type ScenarioData, type ScenarioId } from './scenarios';
 import { MOCK_PDFJS, MOCK_TRACKING } from './scenarios/base';
@@ -94,9 +94,9 @@ export class MockApi implements Api {
     return this.read(() => (this.loggedIn ? this.data.driver : null));
   }
 
-  updateMe(input: { name: string; locale: 'sr' | 'en' | null }): Promise<Driver> {
+  updateMe(input: { name: string }): Promise<Driver> {
     return this.act(() => {
-      this.data.driver = { ...this.data.driver, name: input.name, locale: input.locale };
+      this.data.driver = { ...this.data.driver, name: input.name };
       return this.data.driver;
     });
   }
@@ -356,22 +356,12 @@ export class MockApi implements Api {
     return this.read(() => this.data.notifications);
   }
 
-  markNotificationRead(ulid: Ulid): Promise<void> {
+  markNotificationRead(id: Uuid): Promise<void> {
     return this.act(() => {
-      const notification = this.data.notifications.find((n) => n.ulid === ulid);
+      const notification = this.data.notifications.find((n) => n.ulid === id);
       if (notification) {
         notification.read_at = this.iso();
       }
-    });
-  }
-
-  notificationPrefs(): Promise<NotificationPrefs> {
-    return this.read(() => this.data.prefs);
-  }
-
-  setNotificationPrefs(p: NotificationPrefs): Promise<void> {
-    return this.act(() => {
-      this.data.prefs = { ...p };
     });
   }
 }

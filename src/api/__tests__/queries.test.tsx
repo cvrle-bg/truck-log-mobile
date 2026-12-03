@@ -8,7 +8,7 @@ import { MockApi } from '@/api/mock/MockApi';
 import { uid } from '@/api/mock/scenarios/base';
 import {
   queryKeys, useApiMutation, useCabin, useCompany, useMe, useMyVehicles, useNotifications, usePauseKinds, usePlanned,
-  usePrefs, useRequests, useSchengen, useTrip,
+  useRequests, useSchengen, useTrip,
 } from '@/api/queries';
 import type { Trip, TripStatus } from '@/api/types';
 import { setLocale } from '@/i18n/t';
@@ -26,7 +26,6 @@ describe('query hooks read through the Api from context', () => {
     ['useMyVehicles', useMyVehicles, 'myVehicles', queryKeys.vehicles],
     ['useRequests', useRequests, 'companyRequests', queryKeys.requests],
     ['useNotifications', useNotifications, 'notifications', queryKeys.notifications],
-    ['usePrefs', usePrefs, 'notificationPrefs', queryKeys.prefs],
   ] as const)('%s calls api.%s under its key', async (_name, useHook, method, key) => {
     const mockApi = api();
     const spy = jest.spyOn(mockApi, method as keyof Api);
@@ -193,7 +192,7 @@ describe('useApiMutation', () => {
           }
           sent.push(value);
         },
-        { invalidate: [], scope: 'prefs' },
+        { invalidate: [], scope: 'toggles' },
       );
       return (
         <>

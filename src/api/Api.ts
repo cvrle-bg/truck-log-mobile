@@ -1,13 +1,13 @@
 import type {
   AppNotification, Cabin, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
-  MyVehicles, NewCrossing, NotificationPrefs, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, Ulid,
+  MyVehicles, NewCrossing, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, Ulid, Uuid,
 } from './types';
 
 export interface Api {
   login(email: string, password: string): Promise<Driver>;
   logout(): Promise<void>;
   me(): Promise<Driver | null>;
-  updateMe(input: { name: string; locale: 'sr' | 'en' | null }): Promise<Driver>;
+  updateMe(input: { name: string }): Promise<Driver>;
   cabin(): Promise<Cabin>;
   plannedTrips(): Promise<Trip[]>;
   trip(ulid: Ulid): Promise<Trip>;
@@ -33,7 +33,5 @@ export interface Api {
   declineRequest(ulid: Ulid): Promise<void>;
   leaveCompany(): Promise<void>;
   notifications(): Promise<AppNotification[]>;
-  markNotificationRead(ulid: Ulid): Promise<void>;
-  notificationPrefs(): Promise<NotificationPrefs>;
-  setNotificationPrefs(p: NotificationPrefs): Promise<void>;
+  markNotificationRead(id: Uuid): Promise<void>;
 }

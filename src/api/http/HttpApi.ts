@@ -5,7 +5,7 @@ import type { ServiceToken } from '../config';
 import { ApiError, isErrorCode, NON_DOMAIN_CODES } from '../errors';
 import type {
   AppNotification, Cabin, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
-  MyVehicles, NewCrossing, NotificationPrefs, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, Ulid,
+  MyVehicles, NewCrossing, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, Ulid, Uuid,
 } from '../types';
 import { summarizeBody } from '@/log/httpBody';
 import { errorFields, isLogged, log } from '@/log/logger';
@@ -311,7 +311,7 @@ export class HttpApi implements Api {
     }
   }
 
-  updateMe(input: { name: string; locale: 'sr' | 'en' | null }): Promise<Driver> {
+  updateMe(input: { name: string }): Promise<Driver> {
     return this.request('PATCH', '/me', { area: 'settings.profile', body: input });
   }
 
@@ -423,15 +423,7 @@ export class HttpApi implements Api {
     return this.request('GET', '/notifications', { area: 'notifications.list' });
   }
 
-  markNotificationRead(ulid: Ulid): Promise<void> {
-    return this.request('POST', '/notifications/{notification}/read', { area: 'notifications.read', params: { notification: ulid } });
-  }
-
-  notificationPrefs(): Promise<NotificationPrefs> {
-    return this.request('GET', '/notification-prefs', { area: 'notifications.prefs' });
-  }
-
-  setNotificationPrefs(p: NotificationPrefs): Promise<void> {
-    return this.request('PUT', '/notification-prefs', { area: 'notifications.prefs_save', body: p });
+  markNotificationRead(id: Uuid): Promise<void> {
+    return this.request('POST', '/notifications/{notification}/read', { area: 'notifications.read', params: { notification: id } });
   }
 }

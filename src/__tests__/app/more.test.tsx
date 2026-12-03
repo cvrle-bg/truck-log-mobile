@@ -22,11 +22,11 @@ jest.mock('@/api', () => {
 
 const REQUEST_1 = '01KRQST01'.padEnd(26, '0');
 const REQUEST_2 = '01KRQST02'.padEnd(26, '0');
-const NTFC_TRIP_ASSIGNED = '01KNTFC01'.padEnd(26, '0');
-const NTFC_STATUS_CHECK = '01KNTFC02'.padEnd(26, '0');
-const NTFC_VEHICLE = '01KNTFC03'.padEnd(26, '0');
-const NTFC_REQUEST = '01KNTFC04'.padEnd(26, '0');
-const NTFC_CANCELLED = '01KNTFC05'.padEnd(26, '0');
+const NTFC_TRIP_ASSIGNED = '00000000-0000-4000-8000-000000000001';
+const NTFC_STATUS_CHECK = '00000000-0000-4000-8000-000000000002';
+const NTFC_VEHICLE = '00000000-0000-4000-8000-000000000003';
+const NTFC_REQUEST = '00000000-0000-4000-8000-000000000004';
+const NTFC_CANCELLED = '00000000-0000-4000-8000-000000000005';
 const NOVI_SAD = '01KNSBC01'.padEnd(26, '0');
 const SLOW = { timeout: 4000 };
 
@@ -622,41 +622,16 @@ describe('Settings', () => {
     expect(read).not.toHaveBeenCalledWith('language-choice');
   });
 
-  it('the three switches show the server values', async () => {
-    const api = new MockApi({ scenario: 'on_the_road', latencyMs: 0 });
-    jest.spyOn(api, 'notificationPrefs').mockResolvedValue({ trips: true, status_checks: false, company: true });
-    await openSettings('on_the_road', api);
+  it('has no notification switches and no Notifications section', async () => {
+    await openSettings();
 
-    await waitFor(() => expect(screen.getByTestId('pref-status_checks').props.value).toBe(false));
-    expect(screen.getByTestId('pref-trips').props.value).toBe(true);
-    expect(screen.getByTestId('pref-company').props.value).toBe(true);
-  });
-
-  it.each([
-    ['trips', { trips: false, status_checks: true, company: true }],
-    ['status_checks', { trips: true, status_checks: false, company: true }],
-    ['company', { trips: true, status_checks: true, company: false }],
-  ] as const)('switching %s off sends the three values to the server', async (key, expected) => {
-    const { api } = await openSettings();
-    const setPrefs = jest.spyOn(api, 'setNotificationPrefs');
-    await waitFor(() => expect(screen.getByTestId(`pref-${key}`).props.value).toBe(true));
-
-    await fireEvent(screen.getByTestId(`pref-${key}`), 'valueChange', false);
-
-    await waitFor(() => expect(setPrefs).toHaveBeenCalledTimes(1));
-    expect(setPrefs).toHaveBeenCalledWith(expected);
-    await waitFor(() => expect(screen.getByTestId(`pref-${key}`).props.value).toBe(false));
-  });
-
-  it('puts the switch back and shows the error when the server refuses', async () => {
-    const { api } = await openSettings();
-    jest.spyOn(api, 'setNotificationPrefs').mockRejectedValueOnce(new ApiError('network'));
-    await waitFor(() => expect(screen.getByTestId('pref-trips').props.value).toBe(true));
-
-    await fireEvent(screen.getByTestId('pref-trips'), 'valueChange', false);
-
-    expect(await screen.findByText('No connection. Try again.')).toBeOnTheScreen();
-    await waitFor(() => expect(screen.getByTestId('pref-trips').props.value).toBe(true));
+    await screen.findByText('Security settings are on the web');
+    expect(screen.queryByTestId('pref-trips')).toBeNull();
+    expect(screen.queryByTestId('pref-status_checks')).toBeNull();
+    expect(screen.queryByTestId('pref-company')).toBeNull();
+    expect(screen.queryByText('Notifications')).toBeNull();
+    expect(screen.getByTestId('settings-name')).toBeOnTheScreen();
+    expect(screen.getByTestId('language-sr')).toBeOnTheScreen();
   });
 
   describe('test scenarios', () => {

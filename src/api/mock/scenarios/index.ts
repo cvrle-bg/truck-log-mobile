@@ -1,4 +1,4 @@
-import { activeTrip, buildBase, buildNotifications, COMPANY, crossings, daysAgo, minutesAgo, noviSadBec, OTHER_COMPANIES, requests, suboticaBudimpesta, uid, type ScenarioData } from './base';
+import { activeTrip, buildBase, buildNotifications, COMPANY, crossings, daysAgo, minutesAgo, noviSadBec, notificationId, OTHER_COMPANIES, requests, suboticaBudimpesta, uid, type ScenarioData } from './base';
 import type { AppNotification, EuCrossing } from '../../types';
 
 export type { ScenarioData } from './base';
@@ -50,12 +50,12 @@ function noCompany(now: Date): ScenarioData {
   data.cabin = { dispatcher_phone: null, in_eu: false, can_enter_eu: false };
   data.requests = requests(now, OTHER_COMPANIES);
   const requestNotifications = data.requests.map((request, i): AppNotification => ({
-    ulid: uid('NTFC', i + 1), kind: 'driver_requested', title: 'Zahtev prevoznika',
+    ulid: notificationId(i + 1), kind: 'driver_requested', title: 'Zahtev prevoznika',
     body: `${request.company.name} želi da vas doda kao vozača.`, target: { screen: 'requests' },
     created_at: minutesAgo(now, 30 + i * 600), read_at: null,
   }));
   const bondEnded: AppNotification = {
-    ulid: uid('NTFC', 9), kind: 'bond_ended', title: 'Kraj saradnje',
+    ulid: notificationId(9), kind: 'bond_ended', title: 'Kraj saradnje',
     body: `${COMPANY.name} vas je uklonio iz firme.`, target: null,
     created_at: daysAgo(now, 2), read_at: daysAgo(now, 2),
   };
