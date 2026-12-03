@@ -1,3 +1,5 @@
+import { File } from 'expo-file-system';
+
 import type { Api } from '../Api';
 import type { ServiceToken } from '../config';
 import { ApiError, isErrorCode } from '../errors';
@@ -350,8 +352,10 @@ export class HttpApi implements Api {
     if (!cmr) {
       return this.request('POST', '/trips/{trip}/complete', base);
     }
+    // Expo's global fetch (expo/fetch) takes a Blob-like part only — never React Native's `{ uri, name, type }`,
+    // which it refuses before sending. `File` reads the bytes itself; name and mime come from the file.
     const form = new FormData();
-    form.append('cmr', { uri: cmr.uri, name: cmr.name, type: cmr.mime } as unknown as Blob);
+    form.append('cmr', new File(cmr.uri));
     return this.request('POST', '/trips/{trip}/complete', { ...base, body: form, timeoutMs: UPLOAD_TIMEOUT_MS });
   }
 

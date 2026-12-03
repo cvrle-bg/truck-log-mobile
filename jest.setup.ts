@@ -72,6 +72,30 @@ jest.mock('expo-document-picker', () => ({
   getDocumentAsync: jest.fn(() => Promise.resolve({ canceled: true, assets: null })),
 }));
 
+/**
+ * A file on the phone, as expo-file-system's `File` (no native module in Jest): the uri it was made from, its name and
+ * mime from the extension, and `bytes()` — the Blob-like part Expo's fetch turns into multipart.
+ */
+jest.mock('expo-file-system', () => {
+  const MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf' };
+  class File {
+    readonly uri: string;
+    constructor(uri: string) {
+      this.uri = uri;
+    }
+    get name(): string {
+      return this.uri.split('/').pop() ?? '';
+    }
+    get type(): string {
+      return MIME[this.name.split('.').pop()?.toLowerCase() ?? ''] ?? '';
+    }
+    bytes(): Promise<Uint8Array> {
+      return Promise.resolve(new Uint8Array([1, 2, 3]));
+    }
+  }
+  return { File };
+});
+
 jest.mock('expo-secure-store', () => {
   const store = new Map<string, string>();
   return {

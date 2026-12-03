@@ -1,3 +1,5 @@
+import { File } from 'expo-file-system';
+
 import type { ServiceToken } from '../config';
 import { ApiError } from '../errors';
 import { HttpApi, REQUEST_TIMEOUT_MS, UPLOAD_TIMEOUT_MS } from '../http/HttpApi';
@@ -262,7 +264,12 @@ describe('HttpApi endpoints', () => {
     const { api, calls } = setup(undefined, 'tok');
     const append = jest.spyOn(FormData.prototype, 'append');
     await api.completeTrip('T1', file);
-    expect(append).toHaveBeenCalledWith('cmr', { uri: 'file:///cmr.jpg', name: 'cmr.jpg', type: 'image/jpeg' });
+    // A Blob-like File Expo's fetch can read (`bytes()`), never React Native's `{ uri, name, type }`, which it refuses.
+    const part = append.mock.calls[0][1] as unknown as { uri: string; name: string; type: string; bytes: () => Promise<Uint8Array> };
+    expect(append.mock.calls[0][0]).toBe('cmr');
+    expect(part).toBeInstanceOf(File);
+    expect(typeof part.bytes).toBe('function');
+    expect(part).toMatchObject({ uri: 'file:///cmr.jpg', name: 'cmr.jpg', type: 'image/jpeg' });
     append.mockRestore();
     expect(calls[0].url).toBe('https://x.test/api/v1/trips/T1/complete');
     expect(calls[0].init.method).toBe('POST');
