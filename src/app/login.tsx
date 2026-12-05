@@ -84,81 +84,81 @@ export default function LoginScreen() {
 
           {challenge === null ? (
             <>
-            <View style={styles.heading}>
-              <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>
-                {t('Log in to your account')}
-              </Text>
-              <Text style={[styles.subtitle, { color: colors.secondaryText }]}>{t('Enter your email and password below to log in')}</Text>
-            </View>
+              <View style={styles.heading}>
+                <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>
+                  {t('Log in to your account')}
+                </Text>
+                <Text style={[styles.subtitle, { color: colors.secondaryText }]}>{t('Enter your email and password below to log in')}</Text>
+              </View>
 
-            <View style={styles.field}>
-              <Text nativeID="email-label" style={[styles.label, { color: colors.text }]}>
-                {t('Email address')}
-              </Text>
-              <TextInput
-                testID="login-email"
-                accessibilityLabelledBy="email-label"
-                accessibilityLabel={t('Email address')}
-                value={email}
-                onChangeText={setEmail}
-                autoCapitalize="none"
-                autoCorrect={false}
-                autoComplete="email"
-                textContentType="username"
-                keyboardType="email-address"
-                returnKeyType="next"
-                submitBehavior="submit"
-                onSubmitEditing={() => passwordInput.current?.focus()}
-                style={inputStyle}
-              />
-            </View>
-
-            <View style={styles.field}>
-              <Text nativeID="password-label" style={[styles.label, { color: colors.text }]}>
-                {t('Password')}
-              </Text>
-              <View style={[inputStyle, styles.passwordBox]}>
+              <View style={styles.field}>
+                <Text nativeID="email-label" style={[styles.label, { color: colors.text }]}>
+                  {t('Email address')}
+                </Text>
                 <TextInput
-                  ref={passwordInput}
-                  testID="login-password"
-                  accessibilityLabelledBy="password-label"
-                  accessibilityLabel={t('Password')}
-                  value={password}
-                  onChangeText={setPassword}
-                  secureTextEntry={!showPassword}
-                  autoComplete="current-password"
-                  textContentType="password"
+                  testID="login-email"
+                  accessibilityLabelledBy="email-label"
+                  accessibilityLabel={t('Email address')}
+                  value={email}
+                  onChangeText={setEmail}
                   autoCapitalize="none"
                   autoCorrect={false}
-                  returnKeyType="go"
-                  onSubmitEditing={submit}
-                  style={[styles.passwordInput, { color: colors.text }]}
+                  autoComplete="email"
+                  textContentType="username"
+                  keyboardType="email-address"
+                  returnKeyType="next"
+                  submitBehavior="submit"
+                  onSubmitEditing={() => passwordInput.current?.focus()}
+                  style={inputStyle}
                 />
-                <Pressable
-                  testID="login-password-toggle"
-                  onPress={() => setShowPassword((shown) => !shown)}
-                  accessibilityRole="button"
-                  accessibilityLabel={showPassword ? t('Hide password') : t('Show password')}
-                  style={styles.eye}
-                >
-                  <PlatformIcon name={showPassword ? 'eyeOff' : 'eye'} size={22} color={colors.secondaryText} />
-                </Pressable>
               </View>
-            </View>
 
-            {login.isError ? (
-              <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>
-                {errorText(login.error, t)}
-              </Text>
-            ) : null}
+              <View style={styles.field}>
+                <Text nativeID="password-label" style={[styles.label, { color: colors.text }]}>
+                  {t('Password')}
+                </Text>
+                <View style={[inputStyle, styles.passwordBox]}>
+                  <TextInput
+                    ref={passwordInput}
+                    testID="login-password"
+                    accessibilityLabelledBy="password-label"
+                    accessibilityLabel={t('Password')}
+                    value={password}
+                    onChangeText={setPassword}
+                    secureTextEntry={!showPassword}
+                    autoComplete="current-password"
+                    textContentType="password"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="go"
+                    onSubmitEditing={submit}
+                    style={[styles.passwordInput, { color: colors.text }]}
+                  />
+                  <Pressable
+                    testID="login-password-toggle"
+                    onPress={() => setShowPassword((shown) => !shown)}
+                    accessibilityRole="button"
+                    accessibilityLabel={showPassword ? t('Hide password') : t('Show password')}
+                    style={styles.eye}
+                  >
+                    <PlatformIcon name={showPassword ? 'eyeOff' : 'eye'} size={22} color={colors.secondaryText} />
+                  </Pressable>
+                </View>
+              </View>
 
-            <View style={styles.button}>
-              <BigButton testID="login-submit" label={t('Log in')} onPress={submit} disabled={!canSubmit} loading={login.isPending} />
-            </View>
+              {login.isError ? (
+                <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>
+                  {errorText(login.error, t)}
+                </Text>
+              ) : null}
 
-            {api instanceof MockApi ? (
-              <Text style={[styles.hint, { color: colors.secondaryText }]}>{t('Test mode — any email and password')}</Text>
-            ) : null}
+              <View style={styles.button}>
+                <BigButton testID="login-submit" label={t('Log in')} onPress={submit} disabled={!canSubmit} loading={login.isPending} />
+              </View>
+
+              {api instanceof MockApi ? (
+                <Text style={[styles.hint, { color: colors.secondaryText }]}>{t('Test mode — any email and password')}</Text>
+              ) : null}
             </>
           ) : (
             <TwoFactorStep

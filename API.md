@@ -19,7 +19,7 @@ All timestamps are ISO-8601 UTC. All identifiers are ULIDs (26 letters or digits
 ## Server notes (security)
 
 - Serve `/api/v1` over `https://` at the exact `EXPO_PUBLIC_API_URL`, with no redirects (no http→https or trailing-slash redirects): a redirect could forward the `Authorization` header.
-- Tokens: one Sanctum token per `device_name` (the phone model); the app replaces it with `POST /token/refresh` every 7 days (task 17), and the server revokes a token after 60 days without use. The app also revokes a token it still holds (`POST /logout`) before logging in again.
+- Tokens: one Sanctum token per `device_name` (the phone model); the app replaces it with `POST /token/refresh` every 3 days (task 17), and the server revokes a token after 60 days without use. The app also revokes a token it still holds (`POST /logout`) before logging in again.
 - The CMR is fetched with the token from `GET /trips/{trip}/cmr` (task 18) and shown only inside the app; there is no URL for it and the token never goes into a URL.
 - The CMR upload: ignore the client's file name and mime type and check the content (JPG, JPEG or PDF, up to 10 MB). The app re-encodes photos as JPEG (no EXIF) and refuses PDFs over 10 MB before uploading.
 
