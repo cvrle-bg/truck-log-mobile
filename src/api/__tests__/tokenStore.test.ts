@@ -1,6 +1,8 @@
 import * as SecureStore from 'expo-secure-store';
 
 import { secureTokenStore } from '../http/tokenStore';
+import { addSink } from '@/log/logger';
+import type { LogEvent } from '@/log/types';
 
 describe('secureTokenStore', () => {
   it('keeps the token on this device only (never in a backup), readable after the first unlock', async () => {
@@ -40,6 +42,22 @@ describe('secureTokenStore', () => {
       expect(await secureTokenStore.issuedAt()).toBeNull();
       await SecureStore.setItemAsync('api-token-issued-at', 'yesterday', options);
       expect(await secureTokenStore.issuedAt()).toBeNull();
+    });
+
+    it('a failing issued-at write is logged without values and does not reject set', async () => {
+      const events: LogEvent[] = [];
+      const remove = addSink({ write: (e) => void events.push(e) });
+      try {
+        jest.mocked(SecureStore.setItemAsync).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('write failed'));
+        await expect(secureTokenStore.set('tok-SECRET')).resolves.toBeUndefined();
+      } finally {
+        remove();
+      }
+      const errors = events.filter((e) => e.severity === 'error');
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({ source: 'os', area: 'auth.token_store' });
+      expect(JSON.stringify(errors)).not.toContain('tok-SECRET');
+      expect(SecureStore.setItemAsync).toHaveBeenCalledWith('api-token', 'tok-SECRET', options);
     });
   });
 });

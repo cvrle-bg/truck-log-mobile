@@ -135,7 +135,7 @@ export class HttpApi implements Api {
     }
   }
 
-  private async send<T>(call: CallInfo, path: string, traceparent: string, body: unknown, signal: AbortSignal): Promise<T> {
+  private async send<T>(call: CallInfo, path: string, traceparent: string, body: unknown, signal: AbortSignal, resent = false): Promise<T> {
     const { method } = call;
     const token = await this.options.tokens.get();
     const headers: Record<string, string> = {
@@ -178,6 +178,15 @@ export class HttpApi implements Api {
     }
     const status = response.status;
     const contentType = response.headers.get('Content-Type') ?? '';
+
+    // A JSON 401 for a token that is no longer the stored one (a refresh replaced it while this request was in flight)
+    // says nothing about the new token: send the request once more with it.
+    if (status === 401 && !resent && path !== LOGIN_PATH && contentType.includes('application/json')) {
+      const current = await this.options.tokens.get();
+      if (current !== null && current !== token) {
+        return this.send<T>(call, path, traceparent, body, signal, true);
+      }
+    }
 
     // The API answers JSON (or a bodiless 204). Anything else below 500 is Cloudflare Access's own page (never a session
     // verdict); a 5xx page is a server outage, which Access never produces, so it stays an unknown error.
@@ -312,6 +321,18 @@ export class HttpApi implements Api {
   }
 
   private async refreshToken(): Promise<void> {
+    try {
+      await this.refreshTokenNow();
+    } catch (e) {
+      // a request failure is already logged; a secure-store failure before or after it is not
+      if (!isLogged(e)) {
+        log.error({ source: 'os', area: 'auth.refresh', message: 'token could not be refreshed', cause: e });
+      }
+      throw e;
+    }
+  }
+
+  private async refreshTokenNow(): Promise<void> {
     if (!(await this.options.tokens.get())) {
       return;
     }

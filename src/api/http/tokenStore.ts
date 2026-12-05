@@ -1,5 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 
+import { log } from '@/log/logger';
+
 export interface TokenStore {
   get(): Promise<string | null>;
   /** When the stored token was saved (ms since epoch); null when unknown. */
@@ -26,7 +28,12 @@ export const secureTokenStore: TokenStore = {
   },
   set: async (token) => {
     await SecureStore.setItemAsync(KEY, token, TOKEN_KEYCHAIN_OPTIONS);
-    await SecureStore.setItemAsync(ISSUED_AT_KEY, String(Date.now()), TOKEN_KEYCHAIN_OPTIONS);
+    try {
+      await SecureStore.setItemAsync(ISSUED_AT_KEY, String(Date.now()), TOKEN_KEYCHAIN_OPTIONS);
+    } catch (e) {
+      // The token is saved; without its time the app only refreshes it earlier than needed.
+      log.error({ source: 'os', area: 'auth.token_store', message: 'token time could not be saved', cause: e });
+    }
   },
   clear: async () => {
     await SecureStore.deleteItemAsync(KEY, TOKEN_KEYCHAIN_OPTIONS);

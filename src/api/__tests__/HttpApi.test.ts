@@ -4,6 +4,7 @@ import type { ServiceToken } from '../config';
 import { ApiError } from '../errors';
 import { HttpApi, REQUEST_TIMEOUT_MS, TOKEN_REFRESH_AFTER_MS, UPLOAD_TIMEOUT_MS } from '../http/HttpApi';
 import type { TokenStore } from '../http/tokenStore';
+import { createQueryClient } from '../queryClient';
 import { addSink, isLogged } from '@/log/logger';
 import type { LogContext, LogEvent } from '@/log/types';
 
@@ -94,19 +95,73 @@ describe('HttpApi token refresh', () => {
     expect(tokens.value).toBe('old');
   });
 
-  it('a late 401 for a request sent with the old token keeps the newer token', async () => {
+  /** `cabin()` is sent with `old`; while it hangs a refresh stores `new`; then the first answer is released. */
+  async function lateAnswer(afterRefresh: (url: string, init: RequestInit) => Response) {
     let release: (r: Response) => void = () => undefined;
-    const { api, tokens } = setup((url) => (url.endsWith('/token/refresh')
-      ? refreshed()
-      : new Promise<Response>((resolve) => { release = resolve; })), 'old');
+    let first = true;
+    const { api, calls, tokens } = setup((url, init) => {
+      if (url.endsWith('/token/refresh')) return refreshed();
+      if (first) {
+        first = false;
+        return new Promise<Response>((resolve) => { release = resolve; });
+      }
+      return afterRefresh(url, init);
+    }, 'old');
     const late = api.cabin();
-    const outcome = expect(late).rejects.toMatchObject({ code: 'auth.expired' });
+    late.catch(() => undefined);
     await new Promise((resolve) => setTimeout(resolve, 0));
     await api.refreshTokenIfDue();
     expect(tokens.value).toBe('new');
     release(json(401, { message: 'Unauthenticated.' }));
-    await outcome;
+    return { api, calls, tokens, late };
+  }
+
+  it('a late 401 for a request sent with the old token is re-sent once with the new token', async () => {
+    const { calls, tokens, late } = await lateAnswer(() => json(200, { active: null }));
+    await expect(late).resolves.toEqual({ active: null });
+    const cabinCalls = calls.filter((c) => c.url.endsWith('/cabin'));
+    expect(cabinCalls).toHaveLength(2);
+    expect(headers(cabinCalls[0]).Authorization).toBe('Bearer old');
+    expect(headers(cabinCalls[1]).Authorization).toBe('Bearer new');
     expect(tokens.value).toBe('new');
+  });
+
+  it('a re-sent request that answers 401 too clears the token and rejects auth.expired', async () => {
+    const { calls, tokens, late } = await lateAnswer(() => json(401, { message: 'Unauthenticated.' }));
+    await expect(late).rejects.toMatchObject({ code: 'auth.expired' });
+    expect(calls.filter((c) => c.url.endsWith('/cabin'))).toHaveLength(2);
+    expect(tokens.value).toBeNull();
+  });
+
+  it('the driver is not signed out by the query cache in that race', async () => {
+    const queryClient = createQueryClient({ queries: { retry: false } });
+    queryClient.setQueryData(['me'], { ulid: 'd1' });
+    const { tokens, late } = await lateAnswer(() => json(200, { active: null }));
+    // the same call, but through the cache whose onError signs the driver out
+    await expect(queryClient.fetchQuery({ queryKey: ['cabin'], queryFn: () => late })).resolves.toEqual({ active: null });
+    expect(queryClient.getQueryData(['me'])).toEqual({ ulid: 'd1' });
+    expect(tokens.value).toBe('new');
+    queryClient.clear();
+  });
+
+  it('a secure-store failure while checking the token is logged once and rejects', async () => {
+    const events: LogEvent[] = [];
+    const remove = addSink({ write: (e) => void events.push(e) });
+    try {
+      const broken: TokenStore = {
+        get: async () => 'old',
+        issuedAt: async () => { throw new Error('keychain locked'); },
+        set: async () => {},
+        clear: async () => {},
+      };
+      const api = new HttpApi({ baseUrl: 'https://x.test/api/v1', fetch: (async () => json(200, {})) as unknown as typeof fetch, tokens: broken, locale: () => 'sr', timezone: () => 'Europe/Belgrade' });
+      await expect(api.refreshTokenIfDue()).rejects.toThrow('keychain locked');
+    } finally {
+      remove();
+    }
+    const errors = events.filter((e) => e.severity === 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ source: 'os', area: 'auth.refresh' });
   });
 });
 
