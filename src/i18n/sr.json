@@ -67,6 +67,7 @@
   "Recovery code": "Rezervni kod",
   "Confirm": "Potvrdi",
   "Back": "Nazad",
+  "The code request has expired. Go back and enter your password again.": "Zahtev za kod je istekao. Vratite se i ponovo unesite lozinku.",
   "Log in to your account": "Prijavite se na svoj nalog",
   "Enter your email and password below to log in": "Unesite email i lozinku ispod da se prijavite",
   "Days in the EU, last 180 days": "Dani u EU, poslednjih 180 dana",

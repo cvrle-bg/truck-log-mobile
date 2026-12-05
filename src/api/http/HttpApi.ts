@@ -36,6 +36,7 @@ export const TOKEN_REFRESH_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
 
 const LOGIN_PATH = '/login';
 const TWO_FACTOR_PATH = '/login/two-factor';
+const REFRESH_PATH = '/token/refresh';
 /** A 401 on these is a refused sign-in, never an ended session. */
 const SIGN_IN_PATHS: readonly string[] = [LOGIN_PATH, TWO_FACTOR_PATH];
 
@@ -97,6 +98,8 @@ function httpFields(call: CallInfo, started: number, rest: Partial<HttpFields> =
 export class HttpApi implements Api {
   /** The refresh in flight, so two callers (mount and app focus) never refresh twice. */
   private refreshing: Promise<void> | null = null;
+  /** The last token swap a refresh made: a late 401 for `from` is re-sent only while `to` is still the stored token. */
+  private lastRefresh: { from: string; to: string } | null = null;
 
   constructor(private readonly options: HttpApiOptions) {}
 
@@ -182,11 +185,17 @@ export class HttpApi implements Api {
     const status = response.status;
     const contentType = response.headers.get('Content-Type') ?? '';
 
-    // A JSON 401 for a token that is no longer the stored one (a refresh replaced it while this request was in flight)
-    // says nothing about the new token: send the request once more with it.
+    // A JSON 401 for a token a refresh replaced while this request was in flight says nothing about the new token:
+    // send the request once more with it. A refresh still waiting for its answer is awaited first (the server may
+    // already have dropped the sent token); the refresh's own 401 never waits for itself. Only the swap a refresh made
+    // counts: a token stored for any other reason (another login) is never used for a request sent with an older one.
     if (status === 401 && !resent && !SIGN_IN_PATHS.includes(path) && contentType.includes('application/json')) {
+      if (path !== REFRESH_PATH) {
+        await this.settleRefresh();
+      }
       const current = await this.options.tokens.get();
-      if (current !== null && current !== token) {
+      const swap = this.lastRefresh;
+      if (token !== null && swap !== null && swap.from === token && swap.to === current) {
         return this.send<T>(call, path, traceparent, body, signal, true);
       }
     }
@@ -301,7 +310,13 @@ export class HttpApi implements Api {
     log.setUser(null);
   }
 
+  /** Lets a refresh in flight store (or drop) its token first, so its late answer never lands after a sign-in or sign-out. */
+  private async settleRefresh(): Promise<void> {
+    await this.refreshing?.catch(() => undefined);
+  }
+
   async login(email: string, password: string): Promise<LoginResult> {
+    await this.settleRefresh();
     // A token left on the phone (an earlier session) is revoked on the server before a new one is issued.
     if (await this.options.tokens.get()) {
       await this.logout();
@@ -364,23 +379,31 @@ export class HttpApi implements Api {
   }
 
   private async refreshTokenNow(): Promise<void> {
-    if (!(await this.options.tokens.get())) {
+    const sent = await this.options.tokens.get();
+    if (!sent) {
       return;
     }
     const issuedAt = await this.options.tokens.issuedAt();
     if (issuedAt !== null && Date.now() - issuedAt < TOKEN_REFRESH_AFTER_MS) {
       return;
     }
-    const result = await this.request<{ token: string }>('POST', '/token/refresh', { area: 'auth.refresh' });
+    const result = await this.request<{ token: string }>('POST', REFRESH_PATH, { area: 'auth.refresh' });
     if (typeof result?.token !== 'string') {
       // An answer without a token (already logged as a bad body): the old token stays.
       throw new ApiError('unknown');
     }
+    if ((await this.options.tokens.get()) !== sent) {
+      // The token was cleared or replaced meanwhile (a logout, another login): the answer is not for this session.
+      log.info({ source: 'app', area: 'auth.refresh', message: 'refresh answer dropped' });
+      return;
+    }
     await this.options.tokens.set(result.token);
+    this.lastRefresh = { from: sent, to: result.token };
     log.info({ source: 'app', area: 'auth.refresh', message: 'token refreshed' });
   }
 
   async logout(): Promise<void> {
+    await this.settleRefresh();
     try {
       await this.request<void>('POST', '/logout', { area: 'auth.logout' });
     } catch (e) {

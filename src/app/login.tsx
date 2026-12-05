@@ -4,11 +4,11 @@ import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleShee
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useApi } from '@/api/ApiContext';
-import { errorText } from '@/api/errors';
+import { ApiError, errorText } from '@/api/errors';
 import { MockApi } from '@/api/mock/MockApi';
 import { queryKeys } from '@/api/queries';
 import type { Driver, TwoFactorAnswer } from '@/api/types';
-import { TwoFactorStep } from '@/features/auth/TwoFactorStep';
+import { TWO_FACTOR_CHALLENGE_TTL_MS, TwoFactorStep } from '@/features/auth/TwoFactorStep';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
 import { PlatformIcon } from '@/ui/PlatformIcon';
@@ -35,6 +35,9 @@ export default function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   // Only here: never in a route param, never logged, and gone with „Back”.
   const [challenge, setChallenge] = useState<string | null>(null);
+  // When the challenge arrived (never logged): a refused answer past its lifetime means the request expired.
+  const [challengeAt, setChallengeAt] = useState<number | null>(null);
+  const [codeRequestExpired, setCodeRequestExpired] = useState(false);
   const passwordInput = useRef<TextInputInstance>(null);
 
   const signIn = (driver: Driver) => {
@@ -48,6 +51,8 @@ export default function LoginScreen() {
     onSuccess: (result) => {
       if (result.kind === 'two_factor') {
         setChallenge(result.challenge);
+        setChallengeAt(Date.now());
+        setCodeRequestExpired(false);
         return;
       }
       signIn(result.driver);
@@ -58,10 +63,19 @@ export default function LoginScreen() {
     meta: { area: 'auth.two_factor' },
     mutationFn: (variables: { challenge: string; answer: TwoFactorAnswer }) => api.loginTwoFactor(variables.challenge, variables.answer),
     onSuccess: signIn,
+    onError: (error) => {
+      // The server refuses an expired challenge with the same code as a wrong one; only the clock tells them apart.
+      setCodeRequestExpired(
+        error instanceof ApiError && error.code === 'auth.two_factor_invalid'
+          && challengeAt !== null && Date.now() - challengeAt >= TWO_FACTOR_CHALLENGE_TTL_MS,
+      );
+    },
   });
 
   const backToPassword = () => {
     setChallenge(null);
+    setChallengeAt(null);
+    setCodeRequestExpired(false);
     setPassword('');
     setShowPassword(false);
     login.reset();
@@ -166,6 +180,7 @@ export default function LoginScreen() {
               onBack={backToPassword}
               pending={twoFactor.isPending}
               error={twoFactor.error}
+              expired={codeRequestExpired}
             />
           )}
         </ScrollView>

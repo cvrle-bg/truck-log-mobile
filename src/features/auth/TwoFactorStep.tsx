@@ -13,15 +13,20 @@ interface TwoFactorStepProps {
   pending: boolean;
   /** The last failed answer (an ApiError, or anything else the call threw); `null` or `undefined` for none. */
   error: unknown;
+  /** That answer was refused after the challenge expired: say so instead of the error's own text. */
+  expired: boolean;
 }
 
 const CODE_LENGTH = 6;
+
+/** The server forgets a challenge after this; a refused answer later than that means the request expired. */
+export const TWO_FACTOR_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
 /**
  * Step 2 of the login: the six-digit authenticator code (sent by itself with the sixth digit) or, in the other mode,
  * a recovery code with a Confirm button. The challenge is not here: the login screen holds it.
  */
-export function TwoFactorStep({ onSubmit, onBack, pending, error }: TwoFactorStepProps) {
+export function TwoFactorStep({ onSubmit, onBack, pending, error, expired }: TwoFactorStepProps) {
   const t = useT();
   const colors = useColors();
   const [recoveryMode, setRecoveryMode] = useState(false);
@@ -105,7 +110,7 @@ export function TwoFactorStep({ onSubmit, onBack, pending, error }: TwoFactorSte
 
       {error ? (
         <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>
-          {errorText(error, t)}
+          {expired ? t('The code request has expired. Go back and enter your password again.') : errorText(error, t)}
         </Text>
       ) : null}
 

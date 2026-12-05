@@ -1,9 +1,10 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import type { Api } from '@/api/Api';
 import { ApiError } from '@/api/errors';
 import { MockApi } from '@/api/mock/MockApi';
 import { DRIVER } from '@/api/mock/scenarios/base';
+import { TWO_FACTOR_CHALLENGE_TTL_MS } from '@/features/auth/TwoFactorStep';
 import { setLocale } from '@/i18n/t';
 import { addSink } from '@/log/logger';
 import type { LogEvent } from '@/log/types';
@@ -270,6 +271,43 @@ describe('login screen', () => {
       expect(login).toHaveBeenCalledWith('marko@example.com', 'two-factor');
       expect(loginTwoFactor).toHaveBeenCalledTimes(1);
       expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    describe('an answer after the code request expired', () => {
+      beforeEach(() => jest.useFakeTimers({ advanceTimers: true }));
+      afterEach(() => jest.useRealTimers());
+
+      it('4:59 after the challenge a wrong code still shows the invalid-code text', async () => {
+        expect(TWO_FACTOR_CHALLENGE_TTL_MS).toBe(5 * 60 * 1000);
+        await toTwoFactorStep();
+        await act(() => jest.advanceTimersByTime(TWO_FACTOR_CHALLENGE_TTL_MS - 1000));
+
+        await fireEvent.changeText(screen.getByTestId('two-factor-code'), '000000');
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('The code is not valid.');
+      });
+
+      it('5:00 after the challenge it says the code request has expired', async () => {
+        await toTwoFactorStep();
+        await act(() => jest.advanceTimersByTime(TWO_FACTOR_CHALLENGE_TTL_MS));
+
+        await fireEvent.changeText(screen.getByTestId('two-factor-code'), '000000');
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('The code request has expired. Go back and enter your password again.');
+      });
+
+      it('says so in Serbian', async () => {
+        setLocale('sr');
+        await renderLogin();
+        await fillIn('marko@example.com', 'two-factor');
+        await fireEvent.press(screen.getByRole('button', { name: 'Prijavi se' }));
+        await screen.findByTestId('two-factor-code');
+        await act(() => jest.advanceTimersByTime(TWO_FACTOR_CHALLENGE_TTL_MS));
+
+        await fireEvent.changeText(screen.getByTestId('two-factor-code'), '000000');
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Zahtev za kod je istekao. Vratite se i ponovo unesite lozinku.');
+      });
     });
 
     it('shows the throttle text with the seconds', async () => {
