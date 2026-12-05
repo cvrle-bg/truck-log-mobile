@@ -7,6 +7,7 @@ export default function Layout() {
   return (
     <TabStack>
       <Stack.Screen name="index" options={{ headerLargeTitleEnabled: false }} />
+      <Stack.Screen name="cmr" options={{ presentation: 'modal', headerLargeTitleEnabled: false }} />
     </TabStack>
   );
 }

@@ -111,17 +111,19 @@ describe('cabin: on the road', () => {
     expect(screen.queryByText('You complete the trip after the last status.')).toBeNull();
   });
 
-  it('shows the CMR-uploaded row with the file name (no link), and pressing it opens nothing', async () => {
-    const { api, queryClient } = await renderCabin();
+  it('shows the CMR-uploaded row with the file name, and pressing it opens the CMR screen (never the browser)', async () => {
+    const { api, queryClient, getPathname } = await renderCabin();
     const cabin = await api.cabin();
     queryClient.setQueryData(['cabin'], {
       ...cabin,
       active: { ...cabin.active!, cmr: { ulid: 'D1', type: 'cmr', file_name: 'cmr-0142.pdf', mime: 'application/pdf', uploaded_at: '2026-11-26T08:00:00Z' } },
     });
-
-    await fireEvent.press(await screen.findByTestId('cmr-uploaded'));
-    expect(screen.getByText('CMR uploaded.')).toBeOnTheScreen();
+    expect(await screen.findByText('CMR uploaded.')).toBeOnTheScreen();
     expect(screen.getByText('cmr-0142.pdf')).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByTestId('cmr-uploaded'));
+
+    await waitFor(() => expect(getPathname()).toBe('/trip/cmr'));
     expect(Linking.openURL).not.toHaveBeenCalled();
   });
 });

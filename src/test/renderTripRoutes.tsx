@@ -7,6 +7,7 @@ import { ApiProvider } from '@/api/ApiContext';
 import { MockApi, type MockApiOptions } from '@/api/mock/MockApi';
 import { ToastHost } from '@/ui/toast';
 
+import CmrScreen from '@/app/(tabs)/trip/cmr';
 import CompleteTripScreen from '@/app/(tabs)/trip/complete';
 import TripDetailsScreen from '@/app/(tabs)/trip/details';
 import CabinScreen from '@/app/(tabs)/trip/index';
@@ -35,6 +36,7 @@ export async function renderTripRoutes(scenario: MockApiOptions['scenario'], ini
       'trip/index': CabinScreen,
       'trip/details': TripDetailsScreen,
       'trip/complete': CompleteTripScreen,
+      'trip/cmr': CmrScreen,
       '[...unmatched]': () => <Text>stub screen</Text>,
     },
     { initialUrl },

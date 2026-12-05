@@ -80,7 +80,7 @@ function CompleteForm({ trip }: { trip: Trip }) {
         header={t('CMR')}
         footer={t(trip.cmr_required_to_complete ? 'Attach the signed CMR to complete the trip. JPG, JPEG or PDF, up to 10 MB.' : 'Optional — you can upload it after completing. JPG, JPEG or PDF, up to 10 MB.')}
       >
-        {trip.cmr ? <ListRow testID="cmr-uploaded" chevron={false} icon="doc" title={t('CMR uploaded.')} subtitle={trip.cmr.file_name} /> : null}
+        {trip.cmr ? <ListRow testID="cmr-uploaded" icon="doc" title={t('CMR uploaded.')} subtitle={trip.cmr.file_name} onPress={() => router.push('/trip/cmr')} /> : null}
         <ListRow testID="pick-cmr" icon="camera" title={t('CMR')} value={cmr?.name ?? t('Not attached')} onPress={() => void chooseCmr()} />
       </ListSection>
       <BigButton testID="confirm-complete" tone="success" icon="check" label={t('Complete')} disabled={missingCmr} loading={complete.isPending} onPress={confirm} />

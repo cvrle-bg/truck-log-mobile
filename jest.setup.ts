@@ -123,6 +123,13 @@ jest.mock('expo-symbols', () => {
   };
 });
 
+/** A plain View carrying the props the CMR viewer locks down (`source`, `originWhitelist`, …), so tests can read them. */
+jest.mock('react-native-webview', () => {
+  const { createElement } = jest.requireActual<typeof import('react')>('react');
+  const { View } = jest.requireActual<{ View: import('react').ComponentType<Record<string, unknown>> }>('react-native');
+  return { WebView: (props: Record<string, unknown>) => createElement(View, { ...props, testID: 'webview' }) };
+});
+
 jest.mock('expo-localization', () => ({
   ...jest.requireActual('expo-localization'),
   getCalendars: jest.fn(),

@@ -123,7 +123,7 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
       <View style={styles.finish}>
         {trip.cmr ? (
           <ListSection>
-            <ListRow testID="cmr-uploaded" chevron={false} icon="doc" title={t('CMR uploaded.')} subtitle={trip.cmr.file_name} />
+            <ListRow testID="cmr-uploaded" icon="doc" title={t('CMR uploaded.')} subtitle={trip.cmr.file_name} onPress={() => router.push('/trip/cmr')} />
           </ListSection>
         ) : null}
         {/* The server decides (decided 28.11.: after the last status, no pause running); the hint shows only while statuses are left. */}
