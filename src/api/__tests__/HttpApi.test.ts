@@ -961,3 +961,96 @@ describe('HttpApi logging', () => {
     expect(events.find((e) => e.area === 'auth.token_clear')).toMatchObject({ severity: 'error', source: 'os' });
   });
 });
+
+describe('HttpApi CMR file', () => {
+  const file = (status: number, contentType: string, bytes: Uint8Array | string) =>
+    new Response(bytes as BodyInit, { status, headers: { 'Content-Type': contentType } });
+  const PDF_BYTES = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
+
+  it('asks for the file with its own accept header, and returns a PDF as base64', async () => {
+    const { api, calls } = setup(() => file(200, 'application/pdf', PDF_BYTES), 'tok-1');
+    await expect(api.cmrFile('T1')).resolves.toEqual({ mime: 'application/pdf', base64: 'JVBERg==' });
+    expect(calls[0].url).toBe('https://x.test/api/v1/trips/T1/cmr');
+    expect(calls[0].init.method).toBe('GET');
+    expect(headers(calls[0]).Accept).toBe('application/pdf, image/jpeg, image/png, application/json');
+    expect(headers(calls[0]).Authorization).toBe('Bearer tok-1');
+    expect(headers(calls[0]).traceparent).toMatch(/^00-/);
+  });
+
+  it('strips the content type parameters', async () => {
+    const { api } = setup(() => file(200, 'image/jpeg; charset=binary', new Uint8Array([1, 2, 3])), 'tok-1');
+    await expect(api.cmrFile('T1')).resolves.toEqual({ mime: 'image/jpeg', base64: 'AQID' });
+  });
+
+  it('encodes 100 000 bytes exactly like Node', async () => {
+    const bytes = new Uint8Array(100_000).map((_, i) => (i * 31 + 7) % 256);
+    const { api } = setup(() => file(200, 'image/png', bytes), 'tok-1');
+    const result = await api.cmrFile('T1');
+    expect(result.base64).toBe(Buffer.from(bytes).toString('base64'));
+  });
+
+  it('a 200 HTML page is an unknown error, logged with the content type only', async () => {
+    const events: LogEvent[] = [];
+    const remove = addSink({ write: (e) => void events.push(e) });
+    try {
+      const { api } = setup(() => file(200, 'text/html; charset=utf-8', '<html>Cloudflare</html>'), 'tok-1');
+      await expect(api.cmrFile('T1')).rejects.toMatchObject({ code: 'unknown' });
+    } finally {
+      remove();
+    }
+    const logged = events.find((e) => e.message === 'unexpected file type');
+    expect(logged?.severity).toBe('error');
+    expect(JSON.stringify(events)).not.toContain('Cloudflare');
+  });
+
+  it('a 200 JSON body is not a file', async () => {
+    const { api } = setup(() => json(200, { ok: true }), 'tok-1');
+    await expect(api.cmrFile('T1')).rejects.toMatchObject({ code: 'unknown' });
+  });
+
+  it('a 403 HTML page is access.denied, a 404 JSON is not_found', async () => {
+    const html = setup(() => new Response('<html>Access</html>', { status: 403, headers: { 'Content-Type': 'text/html' } }), 'tok-1');
+    await expect(html.api.cmrFile('T1')).rejects.toMatchObject({ code: 'access.denied' });
+    const missing = setup(() => json(404, { code: 'not_found', params: {} }), 'tok-1');
+    await expect(missing.api.cmrFile('T1')).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('a 401 clears the token like any other call', async () => {
+    const { api, tokens } = setup(() => json(401, { message: 'Unauthenticated.' }), 'tok-1');
+    await expect(api.cmrFile('T1')).rejects.toMatchObject({ code: 'auth.expired' });
+    expect(tokens.value).toBeNull();
+  });
+
+  it('a 401 after a refresh replaced the sent token is re-sent once with the new token', async () => {
+    let release: (r: Response) => void = () => undefined;
+    let first = true;
+    const { api, calls, tokens } = setup((url) => {
+      if (url.endsWith('/token/refresh')) return json(200, { token: 'new' });
+      if (first) {
+        first = false;
+        return new Promise<Response>((resolve) => { release = resolve; });
+      }
+      return file(200, 'application/pdf', PDF_BYTES);
+    }, 'old');
+    const pending = api.cmrFile('T1');
+    await tick();
+    await api.refreshTokenIfDue();
+    release(json(401, { message: 'Unauthenticated.' }));
+    await expect(pending).resolves.toMatchObject({ mime: 'application/pdf' });
+    expect(headers(calls[calls.length - 1]).Authorization).toBe('Bearer new');
+    expect(tokens.value).toBe('new');
+  });
+
+  it('never logs the bytes', async () => {
+    const events: LogEvent[] = [];
+    const remove = addSink({ write: (e) => void events.push(e) });
+    try {
+      const { api } = setup(() => file(200, 'application/pdf', PDF_BYTES), 'tok-1');
+      await api.cmrFile('T1');
+    } finally {
+      remove();
+    }
+    expect(events.length).toBeGreaterThan(0);
+    expect(JSON.stringify(events)).not.toContain('JVBERg');
+  });
+});

@@ -4,7 +4,7 @@ import type { Api } from '../Api';
 import type { ServiceToken } from '../config';
 import { ApiError, SERVER_ERROR_CODES, NON_DOMAIN_CODES, type ErrorCode } from '../errors';
 import type {
-  AppNotification, Cabin, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
+  AppNotification, Cabin, CmrFile, CmrMime, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
   LoginResult, MyVehicles, NewCrossing, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
 } from '../types';
 import { summarizeBody } from '@/log/httpBody';
@@ -69,6 +69,8 @@ interface RequestOptions {
   query?: Record<string, string>;
   body?: unknown;
   timeoutMs?: number;
+  /** A 2xx answer is a CMR file (PDF or image), not JSON; everything else follows the JSON rules. */
+  file?: boolean;
 }
 
 interface CallInfo {
@@ -76,6 +78,24 @@ interface CallInfo {
   route: string;
   area: string;
   traceId: string;
+  file: boolean;
+}
+
+const CMR_MIMES: readonly CmrMime[] = ['application/pdf', 'image/jpeg', 'image/png'];
+const CMR_ACCEPT = `${CMR_MIMES.join(', ')}, application/json`;
+const BASE64_SLICE = 32 * 1024;
+
+/** The media type of a Content-Type header: no parameters, lower case. */
+const mediaType = (contentType: string): string => contentType.split(';')[0].trim().toLowerCase();
+
+/** Bytes as base64: `String.fromCharCode` over slices (a single spread would overflow the call stack), then `btoa`. */
+function toBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += BASE64_SLICE) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + BASE64_SLICE));
+  }
+  return btoa(binary);
 }
 
 /** `/trips/{trip}/start` + `{ trip: 'x' }` → `/trips/x/start`. A missing param is a programming error. */
@@ -108,7 +128,7 @@ export class HttpApi implements Api {
     const path = buildPath(route, opts.params) + (queryString === '' ? '' : `?${queryString}`);
     const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
     const { header, traceId } = newTraceparent();
-    const call: CallInfo = { method, route, area: opts.area, traceId };
+    const call: CallInfo = { method, route, area: opts.area, traceId, file: opts.file === true };
     const started = Date.now();
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -145,7 +165,7 @@ export class HttpApi implements Api {
     const { method } = call;
     const token = await this.options.tokens.get();
     const headers: Record<string, string> = {
-      Accept: 'application/json',
+      Accept: call.file ? CMR_ACCEPT : 'application/json',
       traceparent,
       'Accept-Language': this.options.locale(),
       'X-Timezone': this.options.timezone(),
@@ -200,6 +220,11 @@ export class HttpApi implements Api {
       }
     }
 
+    // A file call's 2xx is the file itself; every other answer (401 above, errors, Cloudflare pages) takes the rules below.
+    if (call.file && response.ok) {
+      return (await this.readFile(call, started, status, contentType, response)) as T;
+    }
+
     // The API answers JSON (or a bodiless 204). Anything else below 500 is Cloudflare Access's own page (never a session
     // verdict); a 5xx page is a server outage, which Access never produces, so it stays an unknown error.
     const failing = !response.ok || (status !== 204 && !contentType.includes('application/json'));
@@ -221,6 +246,23 @@ export class HttpApi implements Api {
         log.debug({ source: 'api', area: call.area, message: 'request ok', http: httpFields(call, started, { status }) });
       }
     }
+  }
+
+  /** A 2xx file answer as base64; any other content type is an unknown error. The bytes are never logged. */
+  private async readFile(call: CallInfo, started: number, status: number, contentType: string, response: Response): Promise<CmrFile> {
+    const mime = mediaType(contentType);
+    const known = CMR_MIMES.find((m) => m === mime);
+    if (known === undefined) {
+      const error = new ApiError('unknown');
+      log.error({
+        source: 'api', area: call.area, message: 'unexpected file type',
+        http: httpFields(call, started, { status, response: mime === '' ? 'no content type' : mime }), cause: error,
+      });
+      throw error;
+    }
+    const base64 = toBase64(await response.arrayBuffer());
+    log.debug({ source: 'api', area: call.area, message: 'request ok', http: httpFields(call, started, { status }) });
+    return { mime: known, base64 };
   }
 
   /** Type and length, or code and param names; empty when the body cannot be read. */
@@ -482,6 +524,10 @@ export class HttpApi implements Api {
     const form = new FormData();
     form.append('cmr', new File(cmr.uri));
     return this.request('POST', '/trips/{trip}/complete', { ...base, body: form, timeoutMs: UPLOAD_TIMEOUT_MS });
+  }
+
+  cmrFile(tripUlid: Ulid): Promise<CmrFile> {
+    return this.request('GET', '/trips/{trip}/cmr', { area: 'cmr.load', params: { trip: tripUlid }, file: true });
   }
 
   pauseKinds(tripUlid: Ulid): Promise<PauseKind[]> {

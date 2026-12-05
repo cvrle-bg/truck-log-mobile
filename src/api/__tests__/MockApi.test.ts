@@ -1,5 +1,6 @@
 import { ApiError } from '../errors';
 import { MockApi } from '../mock/MockApi';
+import { CMR_SAMPLE_PDF_BASE64, CMR_SAMPLE_PNG_BASE64 } from '../mock/cmrSample';
 import { MOCK_PDFJS, MOCK_TRACKING } from '../mock/scenarios/base';
 import { SCENARIOS, type ScenarioId } from '../mock/scenarios';
 import { markStatuses } from '@/test/markStatuses';
@@ -507,5 +508,31 @@ describe('MockApi flags computed at answer time', () => {
     const cabin = await make().cabin();
     expect(cabin.tracking).toEqual(MOCK_TRACKING);
     expect(cabin.pdfjs).toEqual(MOCK_PDFJS);
+  });
+});
+
+describe('MockApi CMR file', () => {
+  const withCmr = (mime: string | null) => {
+    const api = make();
+    const data = (api as unknown as { data: { active: { ulid: string; cmr: unknown } } }).data;
+    data.active.cmr = mime === null ? null : { ulid: 'D1', type: 'cmr', file_name: 'cmr', mime, uploaded_at: NOW.toISOString() };
+    return { api, ulid: data.active.ulid };
+  };
+
+  it('plays the PDF for application/pdf', async () => {
+    const { api, ulid } = withCmr('application/pdf');
+    expect(await api.cmrFile(ulid)).toEqual({ mime: 'application/pdf', base64: CMR_SAMPLE_PDF_BASE64 });
+  });
+
+  it('plays the PNG for an image', async () => {
+    for (const mime of ['image/png', 'image/jpeg']) {
+      const { api, ulid } = withCmr(mime);
+      expect(await api.cmrFile(ulid)).toEqual({ mime: 'image/png', base64: CMR_SAMPLE_PNG_BASE64 });
+    }
+  });
+
+  it('answers not_found without a CMR', async () => {
+    const { api, ulid } = withCmr(null);
+    await expect(api.cmrFile(ulid)).rejects.toMatchObject({ code: 'not_found' });
   });
 });

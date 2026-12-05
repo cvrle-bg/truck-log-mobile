@@ -38,6 +38,10 @@ export interface Driver { ulid: Ulid; name: string; email: string; locale: 'sr' 
 export interface CompanyRequest { ulid: Ulid; company: Company; requested_at: Iso }
 export type NotificationKind = 'trip_assigned' | 'trip_cancelled' | 'trip_completed' | 'vehicle_assigned' | 'status_check' | 'driver_requested' | 'bond_ended';
 export interface AppNotification { ulid: Uuid; kind: NotificationKind; title: string; body: string; target: { screen: 'trip' | 'planned' | 'requests' | 'vehicles'; trip_ulid?: Ulid } | null; created_at: Iso; read_at: Iso | null }
+/** The types the server serves a CMR as; the viewer shows exactly these. */
+export type CmrMime = 'application/pdf' | 'image/jpeg' | 'image/png';
+/** The CMR file held in memory only (never written to disk). */
+export interface CmrFile { mime: CmrMime; base64: string }
 export interface LocalFile { uri: string; name: string; mime: string }
 
 /** What the first sign-in step returns: a session, or a challenge to answer with an authenticator or recovery code. */

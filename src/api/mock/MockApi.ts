@@ -1,10 +1,11 @@
 import type { Api } from '../Api';
 import { ApiError } from '../errors';
 import type {
-  AppNotification, Cabin, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
+  AppNotification, Cabin, CmrFile, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
   LoginResult, MyVehicles, NewCrossing, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
 } from '../types';
-import { SCENARIOS, type ScenarioData, type ScenarioId } from './scenarios';
+import { CMR_SAMPLE_PDF_BASE64, CMR_SAMPLE_PNG_BASE64 } from './cmrSample';
+import { SCENARIOS,type ScenarioData, type ScenarioId } from './scenarios';
 import { MOCK_PDFJS, MOCK_TRACKING } from './scenarios/base';
 
 export interface MockApiOptions {
@@ -233,6 +234,18 @@ export class MockApi implements Api {
         }
       }
       this.syncEuPosition();
+    });
+  }
+
+  cmrFile(tripUlid: Ulid): Promise<CmrFile> {
+    return this.read(() => {
+      const { cmr } = this.findTrip(tripUlid);
+      if (cmr === null) {
+        throw new ApiError('not_found');
+      }
+      return cmr.mime === 'application/pdf'
+        ? { mime: 'application/pdf', base64: CMR_SAMPLE_PDF_BASE64 }
+        : { mime: 'image/png', base64: CMR_SAMPLE_PNG_BASE64 };
     });
   }
 

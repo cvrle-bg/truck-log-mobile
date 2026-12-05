@@ -1,5 +1,5 @@
 import type {
-  AppNotification, Cabin, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
+  AppNotification, Cabin, CmrFile, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
   LoginResult, MyVehicles, NewCrossing, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
 } from './types';
 
@@ -21,6 +21,8 @@ export interface Api {
   advanceStatus(tripUlid: Ulid, expectedStatusUlid: Ulid): Promise<TripStatus>;
   sendStatusLocation(tripUlid: Ulid, statusUlid: Ulid, coords: Coords): Promise<void>;
   completeTrip(ulid: Ulid, cmr: LocalFile | null): Promise<void>;
+  /** The trip's CMR file; rejects `not_found` when it has none, `unknown` when the answer is not a PDF or image. */
+  cmrFile(tripUlid: Ulid): Promise<CmrFile>;
   /** Every kind of pause, with the limits of that trip. */
   pauseKinds(tripUlid: Ulid): Promise<PauseKind[]>;
   startPause(tripUlid: Ulid, kind: PauseKindCode): Promise<TripPause>;

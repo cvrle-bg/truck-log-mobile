@@ -19,6 +19,8 @@ export const queryKeys = {
   trips: ['trip'],
   /** The kinds with one trip's limits. The prefix `['pauseKinds']` reaches every trip's. */
   pauseKinds: (tripUlid: Ulid) => ['pauseKinds', tripUlid] as const,
+  /** One trip's CMR file (bytes in memory only; see `useCmrFile`). */
+  cmr: (tripUlid: Ulid) => ['cmr', tripUlid] as const,
   schengen: ['schengen'],
   company: ['company'],
   vehicles: ['vehicles'],
@@ -63,6 +65,19 @@ export function usePauseKinds(tripUlid: Ulid | null) {
     queryFn: () => api.pauseKinds(tripUlid ?? ''),
     enabled: tripUlid !== null,
     staleTime: Infinity,
+  });
+}
+
+/** The CMR file: not kept (`gcTime: 0`) so the bytes leave memory when the screen closes; a failure is retried by the user. */
+export function useCmrFile(tripUlid: Ulid) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.cmr(tripUlid),
+    queryFn: () => api.cmrFile(tripUlid),
+    enabled: tripUlid !== '',
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
   });
 }
 
