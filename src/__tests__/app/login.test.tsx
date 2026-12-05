@@ -177,6 +177,127 @@ describe('login screen', () => {
     ]);
   });
 
+  describe('two-factor step', () => {
+    async function toTwoFactorStep() {
+      const rendered = await renderLogin();
+      await fillIn('marko@example.com', 'two-factor');
+      await fireEvent.press(screen.getByRole('button', { name: 'Log in' }));
+      await screen.findByTestId('two-factor-code');
+      return rendered;
+    }
+
+    it('replaces the email and password fields with the code field, keeps the logo, and does not set me', async () => {
+      const { queryClient } = await toTwoFactorStep();
+
+      expect(screen.getByRole('header', { name: 'Two-factor code' })).toBeOnTheScreen();
+      expect(screen.getByText('Enter the 6-digit code from your authenticator app.')).toBeOnTheScreen();
+      expect(screen.queryByTestId('login-email')).toBeNull();
+      expect(screen.queryByTestId('login-password')).toBeNull();
+      expect(screen.getByRole('image', { name: 'Toura' })).toBeOnTheScreen();
+      expect(queryClient.getQueryData(['me'])).toBeUndefined();
+      const field = screen.getByTestId('two-factor-code');
+      expect(field.props.keyboardType).toBe('number-pad');
+      expect(field.props.textContentType).toBe('oneTimeCode');
+      expect(field.props.autoComplete).toBe('one-time-code');
+      expect(field.props.maxLength).toBe(6);
+    });
+
+    it('signs in by itself when the sixth digit is typed', async () => {
+      const { api, queryClient } = await toTwoFactorStep();
+      const loginTwoFactor = jest.spyOn(api, 'loginTwoFactor');
+
+      await fireEvent.changeText(screen.getByTestId('two-factor-code'), '12345');
+      expect(loginTwoFactor).not.toHaveBeenCalled();
+      await fireEvent.changeText(screen.getByTestId('two-factor-code'), '123456');
+
+      expect(loginTwoFactor).toHaveBeenCalledWith('mock-challenge', { code: '123456' });
+      await waitFor(() => expect(queryClient.getQueryData(['me'])).toEqual(DRIVER));
+    });
+
+    it('shows the invalid-code text and clears the field for a wrong code', async () => {
+      const { queryClient } = await toTwoFactorStep();
+
+      await fireEvent.changeText(screen.getByTestId('two-factor-code'), '000000');
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('The code is not valid.');
+      await waitFor(() => expect(screen.getByTestId('two-factor-code').props.value).toBe(''));
+      expect(queryClient.getQueryData(['me'])).toBeUndefined();
+    });
+
+    it('signs in with a recovery code and the Confirm button', async () => {
+      const { api, queryClient } = await toTwoFactorStep();
+      const loginTwoFactor = jest.spyOn(api, 'loginTwoFactor');
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Use a recovery code' }));
+      expect(screen.queryByTestId('two-factor-code')).toBeNull();
+      const field = screen.getByTestId('two-factor-recovery');
+      expect(field.props.autoCapitalize).toBe('none');
+      expect(field.props.autoCorrect).toBe(false);
+      await fireEvent.changeText(field, 'ABCDE-12345');
+      await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
+
+      expect(loginTwoFactor).toHaveBeenCalledWith('mock-challenge', { recovery_code: 'ABCDE-12345' });
+      await waitFor(() => expect(queryClient.getQueryData(['me'])).toEqual(DRIVER));
+    });
+
+    it('goes back from the recovery field to the authenticator field', async () => {
+      await toTwoFactorStep();
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Use a recovery code' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Use the authenticator code' }));
+
+      expect(screen.getByTestId('two-factor-code')).toBeOnTheScreen();
+    });
+
+    it('Back after an invalid answer keeps the email, clears the password and drops the challenge', async () => {
+      const { api } = await toTwoFactorStep();
+      const login = jest.spyOn(api, 'login');
+      const loginTwoFactor = jest.spyOn(api, 'loginTwoFactor');
+
+      await fireEvent.changeText(screen.getByTestId('two-factor-code'), '000000');
+      await screen.findByRole('alert');
+      await fireEvent.press(screen.getByTestId('two-factor-back'));
+
+      expect(screen.getByTestId('login-email').props.value).toBe('marko@example.com');
+      expect(screen.getByTestId('login-password').props.value).toBe('');
+      expect(screen.queryByTestId('two-factor-code')).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+
+      await fireEvent.changeText(screen.getByTestId('login-password'), 'two-factor');
+      await fireEvent.press(screen.getByRole('button', { name: 'Log in' }));
+      await screen.findByTestId('two-factor-code');
+
+      expect(login).toHaveBeenCalledWith('marko@example.com', 'two-factor');
+      expect(loginTwoFactor).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('shows the throttle text with the seconds', async () => {
+      const { api } = await toTwoFactorStep();
+      jest.spyOn(api, 'loginTwoFactor').mockRejectedValue(new ApiError('auth.throttled', { seconds: '60' }));
+
+      await fireEvent.changeText(screen.getByTestId('two-factor-code'), '123456');
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Too many attempts. Try again in 60 s.');
+    });
+
+    it('is in Serbian when the locale is sr', async () => {
+      setLocale('sr');
+      await renderLogin();
+      await fillIn('marko@example.com', 'two-factor');
+      await fireEvent.press(screen.getByRole('button', { name: 'Prijavi se' }));
+
+      expect(await screen.findByRole('header', { name: 'Kod za dvostruku potvrdu' })).toBeOnTheScreen();
+      expect(screen.getByText('Unesite šestocifreni kod iz aplikacije za autentifikaciju.')).toBeOnTheScreen();
+      expect(screen.getByRole('button', { name: 'Koristi rezervni kod' })).toBeOnTheScreen();
+      expect(screen.getByRole('button', { name: 'Nazad' })).toBeOnTheScreen();
+      await fireEvent.press(screen.getByRole('button', { name: 'Koristi rezervni kod' }));
+      expect(screen.getByLabelText('Rezervni kod')).toBeOnTheScreen();
+      expect(screen.getByRole('button', { name: 'Potvrdi' })).toBeOnTheScreen();
+      expect(screen.getByRole('button', { name: 'Koristi kod iz aplikacije' })).toBeOnTheScreen();
+    });
+  });
+
   it('is busy and blocks a second press while the server answers', async () => {
     const { api } = await renderLogin();
     const login = jest.spyOn(api, 'login').mockReturnValue(new Promise(() => undefined));

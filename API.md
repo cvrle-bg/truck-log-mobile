@@ -64,7 +64,9 @@ App-only codes (never sent by the server): `access.denied`, `network`, `unknown`
 
 | Method | Path | Body | Response |
 |---|---|---|---|
-| POST | `/login` | `{ email, password, device_name }` | `{ token: string, driver: Driver }` |
+| POST | `/login` | `{ email, password, device_name }` | `{ token: string, driver: Driver }`; an account with two-factor sign-in answers 422 `auth.two_factor_required` with `params.challenge` (random, valid 5 min): the app then shows the code step and never logs or stores the challenge |
+| POST | `/login/two-factor` | `{ challenge, code? \| recovery_code?, device_name }` | `{ token: string, driver: Driver }` (422 `auth.two_factor_invalid` for a wrong or expired challenge or code; 429 `auth.throttled`; 422 `auth.not_driver` / `auth.email_unverified` / `auth.two_factor_setup_required` if the account changed since the password) |
+| POST | `/token/refresh` | — (Bearer) | `{ token: string }`; the call's own token is deleted and the new one replaces it |
 | POST | `/logout` | — | 204 |
 | GET | `/me` | — | `Driver` |
 | PATCH | `/me` | `{ name }` | `Driver` |
@@ -96,12 +98,10 @@ App-only codes (never sent by the server): `access.denied`, `network`, `unknown`
 
 There is no `/notification-prefs`.
 
-Routes the server has that the app does not call yet — used from task 17/18/19 (not yet in the app):
+Routes the server has that the app does not call yet — used from task 18/19 (not yet in the app):
 
 | Method | Path | Task |
 |---|---|---|
-| POST | `/login/two-factor` | 17 |
-| POST | `/token/refresh` | 17 |
 | GET | `/trips/{trip}/cmr` | 18 |
 | PUT | `/trips/{trip}/pauses/{pause}/location` | 19 |
 | POST | `/trips/{trip}/pauses/{pause}/movement` | 19 |
