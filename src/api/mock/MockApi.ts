@@ -2,7 +2,7 @@ import type { Api } from '../Api';
 import { ApiError } from '../errors';
 import type {
   AppNotification, Cabin, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
-  MyVehicles, NewCrossing, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, Ulid, Uuid,
+  LoginResult, MyVehicles, NewCrossing, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
 } from '../types';
 import { SCENARIOS, type ScenarioData, type ScenarioId } from './scenarios';
 import { MOCK_PDFJS, MOCK_TRACKING } from './scenarios/base';
@@ -14,6 +14,11 @@ export interface MockApiOptions {
 }
 
 const DEFAULT_LATENCY_MS = 300;
+
+/** The mock's two-factor step: password `two-factor` asks for this challenge, which these answers satisfy. */
+const MOCK_CHALLENGE = 'mock-challenge';
+const MOCK_CODE = '123456';
+const MOCK_RECOVERY_CODE = 'ABCDE-12345';
 
 export class MockApi implements Api {
   private data: ScenarioData;
@@ -78,10 +83,24 @@ export class MockApi implements Api {
     return Promise.resolve();
   }
 
-  login(_email: string, password: string): Promise<Driver> {
+  login(_email: string, password: string): Promise<LoginResult> {
     return this.act(() => {
       if (password === 'wrong') {
         throw new ApiError('auth.invalid');
+      }
+      if (password === 'two-factor') {
+        return { kind: 'two_factor', challenge: MOCK_CHALLENGE } as const;
+      }
+      this.loggedIn = true;
+      return { kind: 'signed_in', driver: this.data.driver } as const;
+    });
+  }
+
+  loginTwoFactor(challenge: string, answer: TwoFactorAnswer): Promise<Driver> {
+    return this.act(() => {
+      const right = 'code' in answer ? answer.code === MOCK_CODE : answer.recovery_code === MOCK_RECOVERY_CODE;
+      if (challenge !== MOCK_CHALLENGE || !right) {
+        throw new ApiError('auth.two_factor_invalid');
       }
       this.loggedIn = true;
       return this.data.driver;

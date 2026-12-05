@@ -1,10 +1,12 @@
 import type {
   AppNotification, Cabin, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
-  MyVehicles, NewCrossing, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, Ulid, Uuid,
+  LoginResult, MyVehicles, NewCrossing, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
 } from './types';
 
 export interface Api {
-  login(email: string, password: string): Promise<Driver>;
+  login(email: string, password: string): Promise<LoginResult>;
+  /** The second step after a `two_factor` login result; `challenge` is the one it returned. */
+  loginTwoFactor(challenge: string, answer: TwoFactorAnswer): Promise<Driver>;
   logout(): Promise<void>;
   /** Swaps the stored token for a fresh one when it is older than 3 days; rejects `auth.expired` when the server no longer accepts it. */
   refreshTokenIfDue(): Promise<void>;

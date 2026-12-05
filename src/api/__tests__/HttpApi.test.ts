@@ -165,11 +165,86 @@ describe('HttpApi token refresh', () => {
   });
 });
 
+describe('HttpApi two-factor sign-in', () => {
+  const challengeBody = { code: 'auth.two_factor_required', params: { challenge: 'c40' } };
+  const signedIn = { token: 'tok-2fa', driver: { ulid: 'd1', name: 'Marko' } };
+
+  it('a 422 auth.two_factor_required with a challenge resolves two_factor and stores no token', async () => {
+    const { api, tokens } = setup(() => json(422, challengeBody));
+    await expect(api.login('a@b.rs', 'secret')).resolves.toEqual({ kind: 'two_factor', challenge: 'c40' });
+    expect(tokens.value).toBeNull();
+  });
+
+  it('the same 422 without a challenge rejects unknown', async () => {
+    const { api, tokens } = setup(() => json(422, { code: 'auth.two_factor_required', params: [] }));
+    await expect(api.login('a@b.rs', 'secret')).rejects.toMatchObject({ code: 'unknown' });
+    expect(tokens.value).toBeNull();
+  });
+
+  it('an empty challenge rejects unknown', async () => {
+    const { api } = setup(() => json(422, { code: 'auth.two_factor_required', params: { challenge: '' } }));
+    await expect(api.login('a@b.rs', 'secret')).rejects.toMatchObject({ code: 'unknown' });
+  });
+
+  it('loginTwoFactor sends the challenge, the code and a device name, and stores the token', async () => {
+    const { api, calls, tokens } = setup(() => json(200, signedIn));
+    const driver = await api.loginTwoFactor('c40', { code: '123456' });
+    expect(driver.name).toBe('Marko');
+    expect(calls[0].url).toBe('https://x.test/api/v1/login/two-factor');
+    expect(calls[0].init.method).toBe('POST');
+    const body = JSON.parse(calls[0].init.body as string);
+    expect(Object.keys(body).sort()).toEqual(['challenge', 'code', 'device_name']);
+    expect(body).toMatchObject({ challenge: 'c40', code: '123456' });
+    expect(typeof body.device_name).toBe('string');
+    expect(tokens.value).toBe('tok-2fa');
+  });
+
+  it('loginTwoFactor with a recovery code sends recovery_code and no code', async () => {
+    const { api, calls } = setup(() => json(200, signedIn));
+    await api.loginTwoFactor('c40', { recovery_code: 'R' });
+    const body = JSON.parse(calls[0].init.body as string);
+    expect(body).toMatchObject({ challenge: 'c40', recovery_code: 'R' });
+    expect(body).not.toHaveProperty('code');
+  });
+
+  it('a 422 auth.two_factor_invalid rejects with that code and stores nothing', async () => {
+    const { api, tokens } = setup(() => json(422, { code: 'auth.two_factor_invalid', params: [] }));
+    await expect(api.loginTwoFactor('c40', { code: '000000' })).rejects.toMatchObject({ code: 'auth.two_factor_invalid' });
+    expect(tokens.value).toBeNull();
+  });
+
+  it('a JSON 401 at /login/two-factor rejects auth.invalid and never clears the token', async () => {
+    const { api, tokens } = setup(() => json(401, { message: 'Unauthenticated.' }));
+    const clear = jest.spyOn(tokens, 'clear');
+    await expect(api.loginTwoFactor('c40', { code: '123456' })).rejects.toMatchObject({ code: 'auth.invalid' });
+    expect(clear).not.toHaveBeenCalled();
+  });
+
+  it('logs neither the challenge nor the code', async () => {
+    const events: LogEvent[] = [];
+    const remove = addSink({ write: (e) => void events.push(e) });
+    try {
+      const first = setup(() => json(422, challengeBody));
+      await first.api.login('a@b.rs', 'secret');
+      const ok = setup(() => json(200, signedIn));
+      await ok.api.loginTwoFactor('c40', { code: '123456' });
+      const bad = setup(() => json(422, { code: 'auth.two_factor_invalid', params: {} }));
+      await expect(bad.api.loginTwoFactor('c40', { code: '123456' })).rejects.toBeDefined();
+    } finally {
+      remove();
+    }
+    const all = JSON.stringify(events);
+    expect(events.length).toBeGreaterThan(0);
+    expect(all).not.toContain('c40');
+    expect(all).not.toContain('123456');
+  });
+});
+
 describe('HttpApi auth and headers', () => {
   it('login posts credentials with a device name and stores the token', async () => {
     const { api, calls, tokens } = setup(() => json(200, { token: 'tok-1', driver: { ulid: 'd1', name: 'Marko' } }));
-    const driver = await api.login('a@b.rs', 'secret');
-    expect(driver.name).toBe('Marko');
+    const result = await api.login('a@b.rs', 'secret');
+    expect(result).toMatchObject({ kind: 'signed_in', driver: { name: 'Marko' } });
     expect(calls[0].url).toBe('https://x.test/api/v1/login');
     expect(calls[0].init.method).toBe('POST');
     const body = JSON.parse(calls[0].init.body as string);

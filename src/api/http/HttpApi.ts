@@ -5,7 +5,7 @@ import type { ServiceToken } from '../config';
 import { ApiError, SERVER_ERROR_CODES, NON_DOMAIN_CODES, type ErrorCode } from '../errors';
 import type {
   AppNotification, Cabin, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
-  MyVehicles, NewCrossing, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, Ulid, Uuid,
+  LoginResult, MyVehicles, NewCrossing, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
 } from '../types';
 import { summarizeBody } from '@/log/httpBody';
 import { errorFields, isLogged, log } from '@/log/logger';
@@ -35,6 +35,9 @@ export const UPLOAD_TIMEOUT_MS = 90_000;
 export const TOKEN_REFRESH_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
 
 const LOGIN_PATH = '/login';
+const TWO_FACTOR_PATH = '/login/two-factor';
+/** A 401 on these is a refused sign-in, never an ended session. */
+const SIGN_IN_PATHS: readonly string[] = [LOGIN_PATH, TWO_FACTOR_PATH];
 
 /** One path segment: an id from a route param can never add `/`, `..` or `?` to the URL. */
 const segment = (value: string): string => encodeURIComponent(value);
@@ -181,7 +184,7 @@ export class HttpApi implements Api {
 
     // A JSON 401 for a token that is no longer the stored one (a refresh replaced it while this request was in flight)
     // says nothing about the new token: send the request once more with it.
-    if (status === 401 && !resent && path !== LOGIN_PATH && contentType.includes('application/json')) {
+    if (status === 401 && !resent && !SIGN_IN_PATHS.includes(path) && contentType.includes('application/json')) {
       const current = await this.options.tokens.get();
       if (current !== null && current !== token) {
         return this.send<T>(call, path, traceparent, body, signal, true);
@@ -241,8 +244,8 @@ export class HttpApi implements Api {
       throw new ApiError(response.status >= 500 ? 'unknown' : 'access.denied');
     }
     if (response.status === 401) {
-      // A wrong password at login; anywhere else the token is no longer valid (revoked, expired).
-      if (path === LOGIN_PATH) {
+      // A wrong password at login (or a refused second step); anywhere else the token is no longer valid (revoked, expired).
+      if (SIGN_IN_PATHS.includes(path)) {
         throw new ApiError('auth.invalid');
       }
       await this.clearToken(sentToken);
@@ -298,18 +301,46 @@ export class HttpApi implements Api {
     log.setUser(null);
   }
 
-  async login(email: string, password: string): Promise<Driver> {
+  async login(email: string, password: string): Promise<LoginResult> {
     // A token left on the phone (an earlier session) is revoked on the server before a new one is issued.
     if (await this.options.tokens.get()) {
       await this.logout();
     }
-    const device_name = this.options.deviceName?.() ?? 'Toura mobile';
-    const result = await this.request<{ token: string; driver: Driver }>('POST', LOGIN_PATH, {
-      area: 'auth.login', body: { email, password, device_name },
+    const device_name = this.deviceName();
+    let result: { token: string; driver: Driver };
+    try {
+      result = await this.request<{ token: string; driver: Driver }>('POST', LOGIN_PATH, {
+        area: 'auth.login', body: { email, password, device_name },
+      });
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'auth.two_factor_required') {
+        const challenge = e.params.challenge;
+        if (typeof challenge === 'string' && challenge !== '') {
+          return { kind: 'two_factor', challenge };
+        }
+        // A two-factor answer without a challenge cannot be continued.
+        throw new ApiError('unknown');
+      }
+      throw e;
+    }
+    return { kind: 'signed_in', driver: await this.startSession(result, 'auth.login') };
+  }
+
+  async loginTwoFactor(challenge: string, answer: TwoFactorAnswer): Promise<Driver> {
+    const result = await this.request<{ token: string; driver: Driver }>('POST', TWO_FACTOR_PATH, {
+      area: 'auth.two_factor', body: { challenge, ...answer, device_name: this.deviceName() },
     });
+    return this.startSession(result, 'auth.two_factor');
+  }
+
+  private deviceName(): string {
+    return this.options.deviceName?.() ?? 'Toura mobile';
+  }
+
+  private async startSession(result: { token: string; driver: Driver }, area: string): Promise<Driver> {
     await this.options.tokens.set(result.token);
     log.setUser(result.driver.ulid);
-    log.info({ source: 'app', area: 'auth.login', message: 'logged in' });
+    log.info({ source: 'app', area, message: 'logged in' });
     return result.driver;
   }
 

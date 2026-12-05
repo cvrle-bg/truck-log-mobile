@@ -279,11 +279,25 @@ describe('MockApi actions', () => {
   it('login accepts any password except "wrong"; logout then me returns null; login restores', async () => {
     const api = make();
     await expect(api.login('marko@example.rs', 'wrong')).rejects.toMatchObject({ code: 'auth.invalid' });
-    expect((await api.login('marko@example.rs', 'anything')).name).toBe('Marko Petrović');
+    expect(await api.login('marko@example.rs', 'anything')).toMatchObject({ kind: 'signed_in', driver: { name: 'Marko Petrović' } });
     await api.logout();
     expect(await api.me()).toBeNull();
     await api.login('marko@example.rs', 'anything');
     expect((await api.me())?.name).toBe('Marko Petrović');
+  });
+
+  it('password "two-factor" asks for a code; the right code or recovery code signs in, anything else is refused', async () => {
+    const api = make();
+    await api.logout();
+    await expect(api.login('marko@example.rs', 'two-factor')).resolves.toEqual({ kind: 'two_factor', challenge: 'mock-challenge' });
+    expect(await api.me()).toBeNull();
+    await expect(api.loginTwoFactor('mock-challenge', { code: '000000' })).rejects.toMatchObject({ code: 'auth.two_factor_invalid' });
+    await expect(api.loginTwoFactor('other', { code: '123456' })).rejects.toMatchObject({ code: 'auth.two_factor_invalid' });
+    expect(await api.me()).toBeNull();
+    expect((await api.loginTwoFactor('mock-challenge', { code: '123456' })).name).toBe('Marko Petrović');
+    expect((await api.me())?.name).toBe('Marko Petrović');
+    await api.logout();
+    expect((await api.loginTwoFactor('mock-challenge', { recovery_code: 'ABCDE-12345' })).name).toBe('Marko Petrović');
   });
 
   it('updateMe changes the name and leaves the locale', async () => {

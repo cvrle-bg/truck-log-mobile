@@ -36,9 +36,12 @@ export default function LoginScreen() {
   const login = useMutation({
     meta: { area: 'auth.login' },
     mutationFn: () => api.login(email.trim(), password),
-    onSuccess: (driver) => {
+    onSuccess: (result) => {
+      if (result.kind !== 'signed_in') {
+        return; // the two-factor step is built in the next task
+      }
       queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== queryKeys.me[0] });
-      queryClient.setQueryData(queryKeys.me, driver);
+      queryClient.setQueryData(queryKeys.me, result.driver);
     },
   });
 

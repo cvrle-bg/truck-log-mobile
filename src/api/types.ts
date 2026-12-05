@@ -39,3 +39,9 @@ export interface CompanyRequest { ulid: Ulid; company: Company; requested_at: Is
 export type NotificationKind = 'trip_assigned' | 'trip_cancelled' | 'trip_completed' | 'vehicle_assigned' | 'status_check' | 'driver_requested' | 'bond_ended';
 export interface AppNotification { ulid: Uuid; kind: NotificationKind; title: string; body: string; target: { screen: 'trip' | 'planned' | 'requests' | 'vehicles'; trip_ulid?: Ulid } | null; created_at: Iso; read_at: Iso | null }
 export interface LocalFile { uri: string; name: string; mime: string }
+
+/** What the first sign-in step returns: a session, or a challenge to answer with an authenticator or recovery code. */
+export type LoginResult = { kind: 'signed_in'; driver: Driver } | { kind: 'two_factor'; challenge: string };
+
+/** The second sign-in step: a code from the authenticator app, or a recovery code. */
+export type TwoFactorAnswer = { code: string } | { recovery_code: string };
