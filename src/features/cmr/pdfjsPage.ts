@@ -10,20 +10,24 @@ import type { Pdfjs } from '@/api/types';
  * only then started from a blob of the very bytes that were checked.
  */
 
-/** An `https:` URL of plain characters only (no quotes, spaces, credentials or markup), so it is safe in HTML and JS. */
-const HTTPS_URL = /^https:\/\/([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?)(?:\/[A-Za-z0-9._~%/-]*)?(?:\?[A-Za-z0-9._~%=&-]*)?$/i;
-const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+/**
+ * An `https:` URL of plain characters only (no quotes, spaces, credentials or markup), so it is safe in HTML and JS.
+ * The only port allowed is an explicit `:443`, dropped from the origin (the WebView reports the plain origin).
+ */
+const HTTPS_URL = /^https:\/\/([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::443)?(?:\/[A-Za-z0-9._~%/-]*)?(?:\?[A-Za-z0-9._~%=&-]*)?$/i;
+/** A SHA-384 in base64: exactly 64 characters, no padding. */
+const SHA384_BASE64 = /^[A-Za-z0-9+/]{64}$/;
 
 function httpsOrigin(url: string): string | null {
   const match = HTTPS_URL.exec(url);
   return match ? `https://${match[1].toLowerCase()}` : null;
 }
 
-/** The origins of usable pins, or null when a URL is not `https:` or a hash is not base64. */
+/** The origins of usable pins, or null when a URL is not `https:` (default port) or a hash is not a base64 SHA-384. */
 function readPins(pdfjs: Pdfjs): { module: string; worker: string } | null {
   const module = httpsOrigin(pdfjs.module_url);
   const worker = httpsOrigin(pdfjs.worker_url);
-  if (!module || !worker || !BASE64.test(pdfjs.module_sha384) || !BASE64.test(pdfjs.worker_sha384)) {
+  if (!module || !worker || !SHA384_BASE64.test(pdfjs.module_sha384) || !SHA384_BASE64.test(pdfjs.worker_sha384)) {
     return null;
   }
   return { module, worker };
@@ -45,7 +49,9 @@ function inlineScript(pdfjs: Pdfjs): string {
 (async () => {
   const pins = ${pins};
   const pages = document.getElementById('pages');
-  const post = (message) => window.ReactNativeWebView.postMessage(JSON.stringify(message));
+  const post = (message) => {
+    if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(message));
+  };
   const file = new Promise((resolve) => {
     const once = (event) => {
       document.removeEventListener('message', once);
@@ -89,6 +95,7 @@ function inlineScript(pdfjs: Pdfjs): string {
       canvas.height = Math.floor(viewport.height);
       pages.appendChild(canvas);
       await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport }).promise;
+      post({ type: 'progress' });
     }
     post({ type: 'ready', pages: pdf.numPages });
   } catch {
@@ -118,6 +125,8 @@ export function pdfjsPage(pdfjs: Pdfjs): string {
     `connect-src ${origins.worker}`,
     'img-src blob: data:',
     "style-src 'unsafe-inline'",
+    "base-uri 'none'",
+    "form-action 'none'",
   ].join('; ');
   return [
     '<!DOCTYPE html>',
@@ -137,11 +146,15 @@ export function pdfjsPage(pdfjs: Pdfjs): string {
   ].join('\n');
 }
 
-/** What the page said: `ready`, `error`, or null for anything else (ignored; nothing from the page is shown or logged). */
-export function pageMessage(data: string): 'ready' | 'error' | null {
+/**
+ * What the page said: `progress` (one more page drawn), `ready`, `error`, or null for anything else (ignored; nothing
+ * from the page is shown or logged).
+ */
+export function pageMessage(data: string): 'progress' | 'ready' | 'error' | null {
   try {
     const message: unknown = JSON.parse(data);
     if (typeof message === 'object' && message !== null && 'type' in message) {
+      if (message.type === 'progress') return 'progress';
       if (message.type === 'ready') return 'ready';
       if (message.type === 'error') return 'error';
     }

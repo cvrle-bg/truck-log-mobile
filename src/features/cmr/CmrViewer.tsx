@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState, type ComponentType, type Ref } from 'react';
-import { Image, Platform, ScrollView, StyleSheet, type LayoutChangeEvent } from 'react-native';
+import { useEffect, useMemo, useRef, useState, type ComponentType, type Ref } from 'react';
+import { ActivityIndicator, Image, Platform, ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import { WebView, type WebViewProps } from 'react-native-webview';
 
 import type { CmrFile, Pdfjs } from '@/api/types';
@@ -7,6 +7,13 @@ import type { CmrFile, Pdfjs } from '@/api/types';
 import { pageMessage, pdfjsOrigin, pdfjsPage } from './pdfjsPage';
 
 const PDF_PREFIX = 'data:application/pdf;base64,';
+/**
+ * react-native-webview hands a URL outside `originWhitelist` to `Linking.openURL` (the browser, Mail, Phone) without
+ * asking `onShouldStartLoadWithRequest`. `*` sends every URL to our exact check instead, which refuses all but the page.
+ */
+const EVERY_URL_TO_OUR_CHECK = ['*'];
+/** How long the Android page may stay silent (no page drawn yet) after it loaded before the viewer gives up. */
+const PAGE_SILENCE_MS = 30_000;
 
 /** The part of the WebView's ref the Android viewer uses. */
 interface WebViewHandle { postMessage: (data: string) => void }
@@ -44,9 +51,9 @@ export function CmrViewer({ file, pdfjs, onFail }: { file: CmrFile; pdfjs: Pdfjs
     return (
       <WebView
         source={{ uri }}
-        originWhitelist={['data:*']}
+        originWhitelist={EVERY_URL_TO_OUR_CHECK}
         javaScriptEnabled={false}
-        onShouldStartLoadWithRequest={(request) => request.url.startsWith(PDF_PREFIX)}
+        onShouldStartLoadWithRequest={(request) => request.url === uri}
         allowsLinkPreview={false}
         dataDetectorTypes="none"
         incognito
@@ -69,39 +76,85 @@ export function CmrViewer({ file, pdfjs, onFail }: { file: CmrFile; pdfjs: Pdfjs
 /**
  * Android: the pdf.js page at the module's https origin (a secure context, so the page can hash the worker). The page
  * may load nothing else as a document; the file goes in only by `postMessage` once the page has loaded, never in the
- * HTML or a URL. The page answers `ready` or `error`; anything else is ignored and nothing from it is shown or logged.
+ * HTML or a URL. The page answers `progress` (a page drawn), `ready` or `error`; anything else is ignored and nothing
+ * from it is shown or logged. A spinner covers the page until `ready`; 30 s without a word after the load is a failure.
  */
 function PdfjsViewer({ base64, pdfjs, onFail }: { base64: string; pdfjs: Pdfjs; onFail: () => void }) {
   const webview = useRef<WebViewHandle>(null);
+  const silence = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** `ready` or a failure came: later messages change nothing. */
+  const settled = useRef(false);
+  const [ready, setReady] = useState(false);
   const page = useMemo(() => ({ html: pdfjsPage(pdfjs), baseUrl: pdfjsOrigin(pdfjs) ?? '' }), [pdfjs]);
   const origin = page.baseUrl;
 
+  useEffect(() => {
+    const timer = silence;
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, []);
+
+  function stopWaiting(): void {
+    if (silence.current) {
+      clearTimeout(silence.current);
+      silence.current = null;
+    }
+  }
+
+  function fail(): void {
+    settled.current = true;
+    stopWaiting();
+    onFail();
+  }
+
+  function waitForPage(): void {
+    stopWaiting();
+    silence.current = setTimeout(fail, PAGE_SILENCE_MS);
+  }
+
+  function onPageMessage(data: string): void {
+    const message = pageMessage(data);
+    if (settled.current || message === null) {
+      return;
+    }
+    if (message === 'progress') {
+      waitForPage();
+    } else if (message === 'ready') {
+      settled.current = true;
+      stopWaiting();
+      setReady(true);
+    } else {
+      fail();
+    }
+  }
+
   return (
-    <WebViewWithRef
-      ref={webview}
-      source={page}
-      originWhitelist={[origin]}
-      javaScriptEnabled
-      onShouldStartLoadWithRequest={(request) => request.url === origin || request.url === `${origin}/`}
-      setSupportMultipleWindows={false}
-      allowFileAccess={false}
-      incognito
-      cacheEnabled={false}
-      onLoadEnd={(event) => {
-        // A failed load ends here too (its event has a `code`): the file goes only to the page that loaded.
-        if (!('code' in event.nativeEvent)) {
-          webview.current?.postMessage(base64);
-        }
-      }}
-      onMessage={(event) => {
-        if (pageMessage(event.nativeEvent.data) === 'error') {
-          onFail();
-        }
-      }}
-      onError={onFail}
-      onRenderProcessGone={onFail}
-      style={styles.fill}
-    />
+    <View style={styles.fill}>
+      <WebViewWithRef
+        ref={webview}
+        source={page}
+        originWhitelist={EVERY_URL_TO_OUR_CHECK}
+        javaScriptEnabled
+        onShouldStartLoadWithRequest={(request) => request.url === origin || request.url === `${origin}/`}
+        setSupportMultipleWindows={false}
+        allowFileAccess={false}
+        incognito
+        cacheEnabled={false}
+        onLoadEnd={(event) => {
+          // A failed load ends here too (its event has a `code`): the file goes only to the page that loaded.
+          if (!('code' in event.nativeEvent) && !settled.current) {
+            webview.current?.postMessage(base64);
+            waitForPage();
+          }
+        }}
+        onMessage={(event) => onPageMessage(event.nativeEvent.data)}
+        onError={fail}
+        onRenderProcessGone={fail}
+        style={styles.fill}
+      />
+      {ready ? null : <ActivityIndicator testID="cmr-pdf-loading" style={StyleSheet.absoluteFill} pointerEvents="none" />}
+    </View>
   );
 }
 
