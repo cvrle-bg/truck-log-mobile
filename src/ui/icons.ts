@@ -21,6 +21,8 @@ export const icons = {
   gear: { ios: 'gearshape', android: 'settings' },
   eu: { ios: 'globe.europe.africa', android: 'public' },
   close: { ios: 'xmark', android: 'close' },
+  eye: { ios: 'eye', android: 'visibility' },
+  eyeOff: { ios: 'eye.slash', android: 'visibility_off' },
   warning: { ios: 'exclamationmark.triangle.fill', android: 'warning' },
 } as const satisfies Record<string, { ios: SFSymbol; android: AndroidSymbol }>;
 

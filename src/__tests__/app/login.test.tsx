@@ -8,8 +8,13 @@ import { setLocale } from '@/i18n/t';
 import { addSink } from '@/log/logger';
 import type { LogEvent } from '@/log/types';
 import { renderWithProviders } from '@/test/renderWithProviders';
+import * as theme from '@/ui/theme';
 
 import LoginScreen from '@/app/login';
+
+// Jest turns every image into the same number; named stand-ins tell the light and the dark logo apart.
+jest.mock('../../../assets/images/toura-logo.png', () => ({ testUri: 'toura-logo.png' }));
+jest.mock('../../../assets/images/toura-logo-dark.png', () => ({ testUri: 'toura-logo-dark.png' }));
 
 const renderLogin = (options: { api?: Api } = {}) => renderWithProviders<MockApi>(<LoginScreen />, { route: 'login', ...options });
 
@@ -44,8 +49,36 @@ describe('login screen', () => {
     expect(screen.getByRole('header', { name: 'Prijavite se na svoj nalog' })).toBeOnTheScreen();
     expect(screen.getByLabelText('Email adresa')).toBeOnTheScreen();
     expect(screen.getByLabelText('Lozinka')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Prikaži lozinku' })).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Prijavi se' })).toBeOnTheScreen();
     expect(screen.getByText('Probni režim — bilo koji email i lozinka')).toBeOnTheScreen();
+  });
+
+  it('shows the Toura logo above the form, the light one in light mode', async () => {
+    await renderLogin();
+
+    expect(screen.getByRole('image', { name: 'Toura' }).props.source).toEqual({ testUri: 'toura-logo.png' });
+  });
+
+  it('shows the dark logo in dark mode', async () => {
+    jest.spyOn(theme, 'useScheme').mockReturnValue('dark');
+    await renderLogin();
+
+    expect(screen.getByRole('image', { name: 'Toura' }).props.source).toEqual({ testUri: 'toura-logo-dark.png' });
+  });
+
+  it('hides the password until the eye is pressed, and hides it again on the second press', async () => {
+    await renderLogin();
+    await fireEvent.changeText(screen.getByTestId('login-password'), 'secret');
+
+    expect(screen.getByTestId('login-password').props.secureTextEntry).toBe(true);
+    await fireEvent.press(screen.getByRole('button', { name: 'Show password' }));
+    expect(screen.getByTestId('login-password').props.secureTextEntry).toBe(false);
+    expect(screen.getByTestId('login-password').props.value).toBe('secret');
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Hide password' }));
+    expect(screen.getByTestId('login-password').props.secureTextEntry).toBe(true);
+    expect(screen.getByRole('button', { name: 'Show password' })).toBeOnTheScreen();
   });
 
   it('keeps the button disabled until both fields are filled', async () => {
