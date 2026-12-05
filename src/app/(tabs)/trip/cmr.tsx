@@ -1,4 +1,5 @@
 import { Stack, useRouter } from 'expo-router';
+import { useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { ApiError, errorText } from '@/api/errors';
@@ -17,17 +18,21 @@ export default function CmrScreen() {
   const cabin = useCabin();
   const tripUlid = cabin.data?.active?.ulid ?? '';
   const cmr = useCmrFile(tripUlid);
+  /** The Android pdf.js page said it could not show the file. */
+  const [viewerFailed, setViewerFailed] = useState(false);
 
   /** The trip is gone from the cabin (completed meanwhile): the CMR cannot be fetched, which is „not found”. */
   const error = cabin.error ?? cmr.error ?? (cabin.data && !cabin.data.active ? new ApiError('not_found') : null);
 
+  /** A file in hand that could not be shown asks for the cabin again (it may carry newer pdf.js pins) and reopens the viewer. */
   function retry(): void {
-    void (tripUlid === '' ? cabin.refetch() : cmr.refetch());
+    setViewerFailed(false);
+    void (tripUlid === '' || cmr.data ? cabin.refetch() : cmr.refetch());
   }
 
   function body() {
-    if (cabin.data && cmr.data && canShowCmr(cmr.data)) {
-      return <CmrViewer file={cmr.data} pdfjs={cabin.data.pdfjs} />;
+    if (cabin.data && cmr.data && !viewerFailed && canShowCmr(cmr.data, cabin.data.pdfjs)) {
+      return <CmrViewer file={cmr.data} pdfjs={cabin.data.pdfjs} onFail={() => setViewerFailed(true)} />;
     }
     if (error || cmr.data) {
       // Unknown error (e.g. an answer that is not a file) or a file this phone cannot show: say the CMR cannot be opened.

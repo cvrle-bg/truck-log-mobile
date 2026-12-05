@@ -123,11 +123,20 @@ jest.mock('expo-symbols', () => {
   };
 });
 
-/** A plain View carrying the props the CMR viewer locks down (`source`, `originWhitelist`, …), so tests can read them. */
+/**
+ * A plain View carrying the props the CMR viewer locks down (`source`, `originWhitelist`, …), so tests can read them.
+ * The ref's methods (`postMessage`) are `jest.fn()`s, also on the View as `methods`.
+ */
 jest.mock('react-native-webview', () => {
-  const { createElement } = jest.requireActual<typeof import('react')>('react');
+  const { createElement, useImperativeHandle, useMemo } = jest.requireActual<typeof import('react')>('react');
   const { View } = jest.requireActual<{ View: import('react').ComponentType<Record<string, unknown>> }>('react-native');
-  return { WebView: (props: Record<string, unknown>) => createElement(View, { ...props, testID: 'webview' }) };
+  return {
+    WebView: ({ ref, ...props }: Record<string, unknown> & { ref?: import('react').Ref<unknown> }) => {
+      const methods = useMemo(() => ({ postMessage: jest.fn() }), []);
+      useImperativeHandle(ref, () => methods, [methods]);
+      return createElement(View, { ...props, methods, testID: 'webview' });
+    },
+  };
 });
 
 jest.mock('expo-localization', () => ({

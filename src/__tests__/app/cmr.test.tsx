@@ -3,19 +3,29 @@ import { Platform } from 'react-native';
 
 import { ApiError } from '@/api/errors';
 import { queryKeys } from '@/api/queries';
-import type { CmrFile, DocumentFile } from '@/api/types';
+import type { Cabin, CmrFile, DocumentFile, Pdfjs } from '@/api/types';
 import { renderTripRoutes } from '@/test/renderTripRoutes';
 
 const DOCUMENT: DocumentFile = { ulid: 'D1', type: 'cmr', file_name: 'cmr-0142.pdf', mime: 'application/pdf', uploaded_at: '2026-11-26T08:00:00Z' };
+const PDF: CmrFile = { mime: 'application/pdf', base64: 'JVBERi0xLjQ=' };
+const PDFJS: Pdfjs = {
+  module_url: 'https://api.example.com/vendor/pdfjs/build/pdf.min.mjs',
+  worker_url: 'https://api.example.com/vendor/pdfjs/build/pdf.worker.min.mjs',
+  module_sha384: 'oqVuAfXRKap7fdgcCY5uykM6+R9GqQ8K/uxy9rx7HNQlGYl1kPzQho1wx4JwY8wC',
+  worker_sha384: 'Xm2Y/7p+L4r0vB3aT1cQe9WdZk8sHnJ5uF6gR2yE0iO3wA7bC4xD1fG9hK2lM5nP',
+};
+const ORIGIN = 'https://api.example.com';
 
-/** The cabin with the CMR attached, as the server shows it once the file is uploaded. */
-async function withCmr(view: Awaited<ReturnType<typeof renderTripRoutes>>) {
+/** The cabin with the CMR attached and the server's pdf.js pins, as the server shows it (and answers it again) once the file is uploaded. */
+async function withCmr(view: Awaited<ReturnType<typeof renderTripRoutes>>, pdfjs: Pdfjs) {
   const cabin = await view.api.cabin();
-  view.queryClient.setQueryData(queryKeys.cabin, { ...cabin, active: { ...cabin.active!, cmr: DOCUMENT } });
+  const withFile: Cabin = { ...cabin, pdfjs, active: { ...cabin.active!, cmr: DOCUMENT } };
+  jest.spyOn(view.api, 'cabin').mockResolvedValue(withFile);
+  view.queryClient.setQueryData<Cabin>(queryKeys.cabin, withFile);
   return cabin.active!.ulid;
 }
 
-async function renderCmr(file: CmrFile | ApiError) {
+async function renderCmr(file: CmrFile | ApiError, pdfjs: Pdfjs = PDFJS) {
   const view = await renderTripRoutes('on_the_road', '/trip');
   const spy = jest.spyOn(view.api, 'cmrFile');
   if (file instanceof ApiError) {
@@ -23,7 +33,7 @@ async function renderCmr(file: CmrFile | ApiError) {
   } else {
     spy.mockResolvedValue(file);
   }
-  const tripUlid = await withCmr(view);
+  const tripUlid = await withCmr(view, pdfjs);
   await fireEvent.press(await screen.findByTestId('cmr-uploaded'));
   await waitFor(() => expect(view.getPathname()).toBe('/trip/cmr'));
   return { ...view, spy, tripUlid };
@@ -53,11 +63,106 @@ describe('CMR screen', () => {
     expect(webview.props.onShouldStartLoadWithRequest({ url: webview.props.source.uri })).toBe(true);
   });
 
-  it('shows the error state, not a viewer, for a PDF on Android until the pdf.js viewer exists', async () => {
+  it('shows a PDF CMR on Android in the server’s pdf.js page, locked to the module origin', async () => {
     jest.replaceProperty(Platform, 'OS', 'android');
-    await renderCmr({ mime: 'application/pdf', base64: 'JVBERi0xLjQ=' });
+    await renderCmr(PDF);
+
+    const webview = await screen.findByTestId('webview');
+    expect(webview.props.source.baseUrl).toBe(ORIGIN);
+    expect(webview.props.source.html).toContain(`integrity="sha384-${PDFJS.module_sha384}"`);
+    expect(webview.props.source.html).not.toContain(PDF.base64);
+    expect(webview.props.javaScriptEnabled).toBe(true);
+    expect(webview.props.originWhitelist).toEqual([ORIGIN]);
+    expect(webview.props.setSupportMultipleWindows).toBe(false);
+    expect(webview.props.allowFileAccess).toBe(false);
+    expect(webview.props.incognito).toBe(true);
+    expect(webview.props.cacheEnabled).toBe(false);
+    expect(webview.props.onShouldStartLoadWithRequest({ url: ORIGIN })).toBe(true);
+    expect(webview.props.onShouldStartLoadWithRequest({ url: `${ORIGIN}/` })).toBe(true);
+    expect(webview.props.onShouldStartLoadWithRequest({ url: `${ORIGIN}/other` })).toBe(false);
+    expect(webview.props.onShouldStartLoadWithRequest({ url: `${ORIGIN}.evil.example/` })).toBe(false);
+    expect(webview.props.onShouldStartLoadWithRequest({ url: PDFJS.module_url })).toBe(false);
+    expect(webview.props.onShouldStartLoadWithRequest({ url: 'https://evil.example' })).toBe(false);
+  });
+
+  it('sends the file to the Android page only by message, once the page has loaded', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    await renderCmr(PDF);
+
+    const webview = await screen.findByTestId('webview');
+    expect(webview.props.methods.postMessage).not.toHaveBeenCalled();
+
+    // A failed load also ends in onLoadEnd: no file for it.
+    webview.props.onLoadEnd({ nativeEvent: { url: `${ORIGIN}/`, code: -2, description: 'failed' } });
+    expect(webview.props.methods.postMessage).not.toHaveBeenCalled();
+
+    await act(async () => {
+      webview.props.onLoadEnd({ nativeEvent: { url: `${ORIGIN}/` } });
+    });
+
+    expect(webview.props.methods.postMessage).toHaveBeenCalledTimes(1);
+    expect(webview.props.methods.postMessage).toHaveBeenCalledWith(PDF.base64);
+  });
+
+  it('ignores Android page messages other than ready and error', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    await renderCmr(PDF);
+
+    const webview = await screen.findByTestId('webview');
+    await act(async () => {
+      for (const data of ['{"type":"ready","pages":2}', 'not json', '{"type":"other"}', '"error"']) {
+        webview.props.onMessage({ nativeEvent: { data } });
+      }
+    });
+
+    expect(screen.getByTestId('webview')).toBeOnTheScreen();
+    expect(screen.queryByText('The CMR could not be opened.')).toBeNull();
+  });
+
+  it('shows the error state with Try again when the Android page says error; Try again asks for the cabin and opens the viewer again', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const view = await renderCmr(PDF);
+    const cabinSpy = jest.mocked(view.api.cabin);
+
+    const webview = await screen.findByTestId('webview');
+    cabinSpy.mockClear();
+    await act(async () => {
+      webview.props.onMessage({ nativeEvent: { data: '{"type":"error"}' } });
+    });
 
     expect(await screen.findByText('The CMR could not be opened.')).toBeOnTheScreen();
+    expect(screen.queryByTestId('webview')).toBeNull();
+
+    await fireEvent.press(screen.getByText('Try again'));
+
+    expect(await screen.findByTestId('webview')).toBeOnTheScreen();
+    expect(cabinSpy).toHaveBeenCalled();
+  });
+
+  it.each(['onError', 'onRenderProcessGone'])('shows the error state, not a blank WebView, on the Android WebView’s %s', async (callback) => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    await renderCmr(PDF);
+
+    const webview = await screen.findByTestId('webview');
+    await act(async () => {
+      webview.props[callback]({ nativeEvent: {} });
+    });
+
+    expect(await screen.findByText('The CMR could not be opened.')).toBeOnTheScreen();
+    expect(screen.getByText('Try again')).toBeOnTheScreen();
+    expect(screen.queryByTestId('webview')).toBeNull();
+  });
+
+  it.each<[string, Partial<Pdfjs>]>([
+    ['an http module URL', { module_url: 'http://api.example.com/vendor/pdfjs/build/pdf.min.mjs' }],
+    ['a hash with a quote', { module_sha384: 'oqVuAfXRKap7"><script>' }],
+    ['no pins (empty)', { module_url: '', worker_url: '', module_sha384: '', worker_sha384: '' }],
+  ])('shows the error state, not a viewer, for a PDF on Android when the cabin has %s', async (_name, change) => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    await renderCmr(PDF, { ...PDFJS, ...change });
+
+    expect(await screen.findByText('The CMR could not be opened.')).toBeOnTheScreen();
+    expect(screen.getByText('Try again')).toBeOnTheScreen();
     expect(screen.queryByTestId('webview')).toBeNull();
   });
 

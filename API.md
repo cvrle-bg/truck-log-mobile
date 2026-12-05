@@ -21,6 +21,7 @@ All timestamps are ISO-8601 UTC. All identifiers are ULIDs (26 letters or digits
 - Serve `/api/v1` over `https://` at the exact `EXPO_PUBLIC_API_URL`, with no redirects (no http→https or trailing-slash redirects): a redirect could forward the `Authorization` header.
 - Tokens: one Sanctum token per `device_name` (the phone model); the app replaces it with `POST /token/refresh` every 3 days (task 17), and the server revokes a token after 60 days without use. The app also revokes a token it still holds (`POST /logout`) before logging in again.
 - The CMR is fetched with the token from `GET /trips/{trip}/cmr` (task 18) and shown only inside the app; there is no URL for it and the token never goes into a URL.
+- A PDF CMR on Android is drawn by the server's pdf.js (`cabin.pdfjs`) in a WebView page at the module's origin. The app builds the page only from `https:` URLs and base64 hashes; the page's CSP allows scripts only from the module's origin plus its own inline script (by hash), and fetches only from the worker's origin. The module loads through `<script type="module" integrity="sha384-{module_sha384}">`, so the browser refuses it on a mismatch; the worker is fetched, its SHA-384 compared with `worker_sha384`, and only those checked bytes run as the worker. The file reaches the page only by message, never in the HTML or a URL. A mismatch, a failed load or pins that are not usable show „The CMR could not be opened.” with „Try again”. Serve both files over `https://` at stable URLs, without redirects, and change the hashes in the cabin together with the files.
 - The CMR upload: ignore the client's file name and mime type and check the content (JPG, JPEG or PDF, up to 10 MB). The app re-encodes photos as JPEG (no EXIF) and refuses PDFs over 10 MB before uploading.
 
 ## Errors
@@ -79,6 +80,7 @@ App-only codes (never sent by the server): `access.denied`, `network`, `unknown`
 | POST | `/trips/{trip}/advance-status` | `{ expected_status_ulid }` | `TripStatus` (422 `trip.status_already_reached` if it is not the trip's `next_status_ulid`; `trip.pause_running` while a pause runs) |
 | PUT | `/trips/{trip}/statuses/{status}/location` | `{ lat, lng }` | 204 |
 | POST | `/trips/{trip}/complete` | multipart, optional file field `cmr` | 204 (422 `trip.cmr_required`; for the trip's driver also `trip.pause_running` while a pause runs and `trip.statuses_pending` until every status is marked) |
+| GET | `/trips/{trip}/cmr` | — | the file itself: `Content-Type` `application/pdf`, `image/jpeg` or `image/png`, `Content-Disposition` inline, `Cache-Control: no-store` (404 `not_found` without a CMR; 403 `forbidden`); any other answer is shown as „The CMR could not be opened.” |
 | GET | `/pause-kinds?trip={ulid}` | — | `PauseKind[]` (the trip's limits; another driver's trip → 403 `forbidden`) |
 | POST | `/trips/{trip}/pauses` | `{ kind: PauseKindCode }` | `TripPause` |
 | POST | `/trips/{trip}/pauses/end` | — | 204 |
@@ -98,11 +100,10 @@ App-only codes (never sent by the server): `access.denied`, `network`, `unknown`
 
 There is no `/notification-prefs`.
 
-Routes the server has that the app does not call yet — used from task 18/19 (not yet in the app):
+Routes the server has that the app does not call yet — used from task 19 (not yet in the app):
 
 | Method | Path | Task |
 |---|---|---|
-| GET | `/trips/{trip}/cmr` | 18 |
 | PUT | `/trips/{trip}/pauses/{pause}/location` | 19 |
 | POST | `/trips/{trip}/pauses/{pause}/movement` | 19 |
 
