@@ -1,8 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getLocales } from 'expo-localization';
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
+import { AppState, type AppStateStatus } from 'react-native';
 
 import { mock } from '@/api';
+import { ApiError } from '@/api/errors';
 import { appQueryClient } from '@/api/queryClient';
 import { MockApi } from '@/api/mock/MockApi';
 
@@ -137,6 +139,37 @@ describe('root layout', () => {
     await act(() => appQueryClient.setQueryData(['me'], null));
 
     await waitFor(() => expect(app.getPathname()).toBe('/login'), SLOW);
+  });
+
+  it('refreshes the token once on mount and again whenever the app becomes active', async () => {
+    const refresh = jest.spyOn(scenarioApi, 'refreshTokenIfDue');
+    const listeners: ((state: AppStateStatus) => void)[] = [];
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+      listeners.push(listener as (state: AppStateStatus) => void);
+      return { remove: jest.fn() };
+    });
+    const app = await renderApp();
+    await waitFor(() => expect(app.getPathname()).toBe('/trip'), SLOW);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    await act(() => listeners.forEach((listener) => listener('background')));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(() => listeners.forEach((listener) => listener('active')));
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows login when the refresh says the session ended', async () => {
+    jest.spyOn(scenarioApi, 'refreshTokenIfDue').mockRejectedValue(new ApiError('auth.expired'));
+    const app = await renderApp();
+
+    await waitFor(() => expect(app.getPathname()).toBe('/login'), SLOW);
+  });
+
+  it('keeps the driver signed in when the refresh fails for another reason', async () => {
+    jest.spyOn(scenarioApi, 'refreshTokenIfDue').mockRejectedValue(new ApiError('network'));
+    const app = await renderApp();
+
+    await waitFor(() => expect(app.getPathname()).toBe('/trip'), SLOW);
   });
 
   it('keeps a logged-out driver out of the tabs and the crossings modal', async () => {

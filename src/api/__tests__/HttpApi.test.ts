@@ -2,19 +2,21 @@ import { File } from 'expo-file-system';
 
 import type { ServiceToken } from '../config';
 import { ApiError } from '../errors';
-import { HttpApi, REQUEST_TIMEOUT_MS, UPLOAD_TIMEOUT_MS } from '../http/HttpApi';
+import { HttpApi, REQUEST_TIMEOUT_MS, TOKEN_REFRESH_AFTER_MS, UPLOAD_TIMEOUT_MS } from '../http/HttpApi';
 import type { TokenStore } from '../http/tokenStore';
 import { addSink, isLogged } from '@/log/logger';
 import type { LogContext, LogEvent } from '@/log/types';
 
 type Call = { url: string; init: RequestInit };
 
-function memoryTokens(initial: string | null = null): TokenStore & { value: string | null } {
+function memoryTokens(initial: string | null = null): TokenStore & { value: string | null; issued: number | null } {
   const store = {
     value: initial,
+    issued: null as number | null,
     get: async () => store.value,
-    set: async (t: string) => { store.value = t; },
-    clear: async () => { store.value = null; },
+    issuedAt: async () => store.issued,
+    set: async (t: string) => { store.value = t; store.issued = Date.now(); },
+    clear: async () => { store.value = null; store.issued = null; },
   };
   return store;
 }
@@ -35,6 +37,78 @@ function setup(responder: (url: string, init: RequestInit) => Response | Promise
 }
 
 const headers = (c: Call) => c.init.headers as Record<string, string>;
+
+describe('HttpApi token refresh', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const refreshed = () => json(200, { token: 'new' });
+
+  it('refreshes a token older than 3 days with its own Bearer, and stores the new one', async () => {
+    expect(TOKEN_REFRESH_AFTER_MS).toBe(3 * DAY);
+    const { api, calls, tokens } = setup(refreshed, 'old');
+    tokens.issued = Date.now() - 4 * DAY;
+    await api.refreshTokenIfDue();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe('https://x.test/api/v1/token/refresh');
+    expect(calls[0].init.method).toBe('POST');
+    expect(headers(calls[0]).Authorization).toBe('Bearer old');
+    expect(tokens.value).toBe('new');
+    expect(Math.abs((tokens.issued ?? 0) - Date.now())).toBeLessThan(5000);
+  });
+
+  it('does nothing for a token younger than 3 days', async () => {
+    const { api, calls, tokens } = setup(refreshed, 'old');
+    tokens.issued = Date.now() - 2 * DAY;
+    await api.refreshTokenIfDue();
+    expect(calls).toHaveLength(0);
+    expect(tokens.value).toBe('old');
+  });
+
+  it('refreshes a token whose age is unknown', async () => {
+    const { api, calls, tokens } = setup(refreshed, 'old');
+    await api.refreshTokenIfDue();
+    expect(calls).toHaveLength(1);
+    expect(tokens.value).toBe('new');
+  });
+
+  it('does nothing without a token', async () => {
+    const { api, calls } = setup(refreshed);
+    await api.refreshTokenIfDue();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('two calls at once send one request', async () => {
+    const { api, calls } = setup(refreshed, 'old');
+    await Promise.all([api.refreshTokenIfDue(), api.refreshTokenIfDue()]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('a 401 clears the token and rejects auth.expired', async () => {
+    const { api, tokens } = setup(() => json(401, { message: 'Unauthenticated.' }), 'old');
+    await expect(api.refreshTokenIfDue()).rejects.toMatchObject({ code: 'auth.expired' });
+    expect(tokens.value).toBeNull();
+  });
+
+  it('a 503 keeps the token and rejects', async () => {
+    const { api, tokens } = setup(() => json(503, { message: 'down' }), 'old');
+    await expect(api.refreshTokenIfDue()).rejects.toBeInstanceOf(ApiError);
+    expect(tokens.value).toBe('old');
+  });
+
+  it('a late 401 for a request sent with the old token keeps the newer token', async () => {
+    let release: (r: Response) => void = () => undefined;
+    const { api, tokens } = setup((url) => (url.endsWith('/token/refresh')
+      ? refreshed()
+      : new Promise<Response>((resolve) => { release = resolve; })), 'old');
+    const late = api.cabin();
+    const outcome = expect(late).rejects.toMatchObject({ code: 'auth.expired' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await api.refreshTokenIfDue();
+    expect(tokens.value).toBe('new');
+    release(json(401, { message: 'Unauthenticated.' }));
+    await outcome;
+    expect(tokens.value).toBe('new');
+  });
+});
 
 describe('HttpApi auth and headers', () => {
   it('login posts credentials with a device name and stores the token', async () => {
@@ -533,6 +607,7 @@ describe('HttpApi logging', () => {
     const { events } = attach();
     const broken: TokenStore = {
       get: async () => { throw new Error('keychain locked'); },
+      issuedAt: async () => null,
       set: async () => {},
       clear: async () => {},
     };

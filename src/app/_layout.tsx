@@ -9,6 +9,7 @@ import { ApiProvider } from '@/api/ApiContext';
 import { ApiError, codeText, ERROR_KEYS, errorText } from '@/api/errors';
 import { useMe } from '@/api/queries';
 import { appQueryClient, useRefetchOnAppFocus } from '@/api/queryClient';
+import { useTokenRefresh } from '@/api/useTokenRefresh';
 import { loadLanguageChoice, resolveLocale } from '@/i18n/languagePreference';
 import { setLocale } from '@/i18n/t';
 import { useT } from '@/i18n/useT';
@@ -88,6 +89,12 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   return <FullScreenError testID="error-boundary" text={text} onRetry={() => void retry()} />;
 }
 
+/** Mounted only while logged in, so the token is refreshed for a signed-in driver and never at the login screen. */
+function TokenRefresh(): null {
+  useTokenRefresh();
+  return null;
+}
+
 /**
  * Logged in → the tabs (and the crossings modal); logged out → only the login screen. When the profile cannot be
  * loaded (no signal at start), the driver is not sent to login — a stored token may be fine — but gets a retry.
@@ -111,17 +118,20 @@ export function RootNavigator() {
 
   const loggedIn = Boolean(me);
   return (
-    <Stack screenOptions={{ headerShown: false }}>
-      <Stack.Protected guard={loggedIn} redirectTo="/login">
-        <Stack.Screen name="index" />
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="crossings" options={{ presentation: 'modal', headerShown: true }} />
-        <Stack.Screen name="add-crossing" options={{ presentation: 'formSheet', sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true, headerShown: false }} />
-      </Stack.Protected>
-      <Stack.Protected guard={!loggedIn}>
-        <Stack.Screen name="login" />
-      </Stack.Protected>
-    </Stack>
+    <>
+      {loggedIn && <TokenRefresh />}
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Protected guard={loggedIn} redirectTo="/login">
+          <Stack.Screen name="index" />
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="crossings" options={{ presentation: 'modal', headerShown: true }} />
+          <Stack.Screen name="add-crossing" options={{ presentation: 'formSheet', sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true, headerShown: false }} />
+        </Stack.Protected>
+        <Stack.Protected guard={!loggedIn}>
+          <Stack.Screen name="login" />
+        </Stack.Protected>
+      </Stack>
+    </>
   );
 }
 

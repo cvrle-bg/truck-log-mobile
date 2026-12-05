@@ -31,6 +31,9 @@ export const REQUEST_TIMEOUT_MS = 20_000;
 /** The CMR upload (a photo or PDF over a weak signal) gets longer. */
 export const UPLOAD_TIMEOUT_MS = 90_000;
 
+/** A token older than this is swapped for a fresh one (the server revokes tokens unused for 60 days). */
+export const TOKEN_REFRESH_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
+
 const LOGIN_PATH = '/login';
 
 /** One path segment: an id from a route param can never add `/`, `..` or `?` to the URL. */
@@ -89,6 +92,9 @@ function httpFields(call: CallInfo, started: number, rest: Partial<HttpFields> =
 }
 
 export class HttpApi implements Api {
+  /** The refresh in flight, so two callers (mount and app focus) never refresh twice. */
+  private refreshing: Promise<void> | null = null;
+
   constructor(private readonly options: HttpApiOptions) {}
 
   private async request<T>(method: Method, route: string, opts: RequestOptions): Promise<T> {
@@ -180,7 +186,7 @@ export class HttpApi implements Api {
     const summary = failing ? await this.bodySummary(response, contentType) : undefined;
     let badJson = false;
     try {
-      return await this.interpret<T>(response, contentType, path, (text) => {
+      return await this.interpret<T>(response, contentType, path, token, (text) => {
         badJson = true;
         if (!signal.aborted) this.logBadJson(call, started, status, contentType, text);
       });
@@ -217,7 +223,7 @@ export class HttpApi implements Api {
     }
   }
 
-  private async interpret<T>(response: Response, contentType: string, path: string, onBadJson: (text: string) => void): Promise<T> {
+  private async interpret<T>(response: Response, contentType: string, path: string, sentToken: string | null, onBadJson: (text: string) => void): Promise<T> {
     if (response.status !== 204 && !contentType.includes('application/json')) {
       if (response.status === 429) {
         // A Cloudflare rate-limit page: the same verdict as the server's own throttle, with the default wait.
@@ -230,7 +236,7 @@ export class HttpApi implements Api {
       if (path === LOGIN_PATH) {
         throw new ApiError('auth.invalid');
       }
-      await this.clearToken();
+      await this.clearToken(sentToken);
       throw new ApiError('auth.expired');
     }
     if (!response.ok) {
@@ -266,9 +272,16 @@ export class HttpApi implements Api {
     return new ApiError('unknown');
   }
 
-  /** Drops the stored token; a failing secure store must not keep the driver logged in or break the sign-out. */
-  private async clearToken(): Promise<void> {
+  /**
+   * Drops the stored token; a failing secure store must not keep the driver logged in or break the sign-out.
+   * With `sentToken` (a 401 answer), the token goes only if it is still the one that request sent: a refresh that
+   * finished meanwhile stored a newer one, which this late answer says nothing about.
+   */
+  private async clearToken(sentToken?: string | null): Promise<void> {
     try {
+      if (sentToken !== undefined && (await this.options.tokens.get()) !== sentToken) {
+        return;
+      }
       await this.options.tokens.clear();
     } catch (e) {
       log.error({ source: 'os', area: 'auth.token_clear', message: 'token store could not be cleared', cause: e });
@@ -289,6 +302,30 @@ export class HttpApi implements Api {
     log.setUser(result.driver.ulid);
     log.info({ source: 'app', area: 'auth.login', message: 'logged in' });
     return result.driver;
+  }
+
+  refreshTokenIfDue(): Promise<void> {
+    this.refreshing ??= this.refreshToken().finally(() => {
+      this.refreshing = null;
+    });
+    return this.refreshing;
+  }
+
+  private async refreshToken(): Promise<void> {
+    if (!(await this.options.tokens.get())) {
+      return;
+    }
+    const issuedAt = await this.options.tokens.issuedAt();
+    if (issuedAt !== null && Date.now() - issuedAt < TOKEN_REFRESH_AFTER_MS) {
+      return;
+    }
+    const result = await this.request<{ token: string }>('POST', '/token/refresh', { area: 'auth.refresh' });
+    if (typeof result?.token !== 'string') {
+      // An answer without a token (already logged as a bad body): the old token stays.
+      throw new ApiError('unknown');
+    }
+    await this.options.tokens.set(result.token);
+    log.info({ source: 'app', area: 'auth.refresh', message: 'token refreshed' });
   }
 
   async logout(): Promise<void> {

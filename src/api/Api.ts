@@ -6,6 +6,8 @@ import type {
 export interface Api {
   login(email: string, password: string): Promise<Driver>;
   logout(): Promise<void>;
+  /** Swaps the stored token for a fresh one when it is older than 3 days; rejects `auth.expired` when the server no longer accepts it. */
+  refreshTokenIfDue(): Promise<void>;
   me(): Promise<Driver | null>;
   updateMe(input: { name: string }): Promise<Driver>;
   cabin(): Promise<Cabin>;

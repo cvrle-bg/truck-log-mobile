@@ -74,6 +74,10 @@ export class MockApi implements Api {
     return this.data.active;
   }
 
+  refreshTokenIfDue(): Promise<void> {
+    return Promise.resolve();
+  }
+
   login(_email: string, password: string): Promise<Driver> {
     return this.act(() => {
       if (password === 'wrong') {
