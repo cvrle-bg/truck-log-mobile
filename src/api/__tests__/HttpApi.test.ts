@@ -594,6 +594,11 @@ describe('HttpApi endpoints', () => {
     ['sendStatusLocation', (a) => a.sendStatusLocation('T1', 'S1', { lat: 1.5, lng: 2.5 }), 'PUT', '/trips/T1/statuses/S1/location', { lat: 1.5, lng: 2.5 }],
     ['sendPauseLocation start', (a) => a.sendPauseLocation('T1', 'P1', 'start', { lat: 1.5, lng: 2.5 }), 'PUT', '/trips/T1/pauses/P1/location', { point: 'start', lat: 1.5, lng: 2.5 }],
     ['sendPauseLocation end', (a) => a.sendPauseLocation('T1', 'P1', 'end', { lat: 1.5, lng: 2.5 }), 'PUT', '/trips/T1/pauses/P1/location', { point: 'end', lat: 1.5, lng: 2.5 }],
+    [
+      'reportMovement',
+      (a) => a.reportMovement('T1', 'P1', { detectedAt: '2026-12-05T10:00:00.000Z', coords: { lat: 1.5, lng: 2.5 }, speedKmh: 50 }),
+      'POST', '/trips/T1/pauses/P1/movement', { detected_at: '2026-12-05T10:00:00.000Z', lat: 1.5, lng: 2.5, speed_kmh: 50 },
+    ],
     ['pauseKinds', (a) => a.pauseKinds('T1'), 'GET', '/pause-kinds?trip=T1'],
     ['startPause', (a) => a.startPause('T1', 'break'), 'POST', '/trips/T1/pauses', { kind: 'break' }],
     ['endPause', (a) => a.endPause('T1'), 'POST', '/trips/T1/pauses/end'],

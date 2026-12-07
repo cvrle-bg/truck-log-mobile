@@ -11,6 +11,7 @@ import { haptic } from '@/device/haptics';
 import { getQuickPosition } from '@/device/location';
 import { callNumber } from '@/device/links';
 import { RunningPause } from '@/features/pause/RunningPause';
+import { saveFencePoint } from '@/features/tracking/store';
 import { EuCrossingButton } from '@/features/trip/EuCrossingButton';
 import { StatusTimeline } from '@/features/trip/StatusTimeline';
 import { vehicleLine } from '@/features/trip/vehicleLine';
@@ -73,6 +74,8 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
       const coords: Coords | null = await getQuickPosition();
       if (coords) {
         await api.sendStatusLocation(tripUlid, statusUlid, coords);
+        // The center of the status zone, used when this is a standing status (loading, at the border, …).
+        await saveFencePoint(statusUlid, coords);
         // The server names the place from these coordinates: refetch so the status shows it now.
         void queryClient.invalidateQueries({ queryKey: queryKeys.cabin });
       }

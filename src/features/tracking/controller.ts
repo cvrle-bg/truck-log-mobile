@@ -1,0 +1,192 @@
+import * as Location from 'expo-location';
+import { Alert } from 'react-native';
+
+import type { Cabin, PauseKind } from '@/api/types';
+import { t } from '@/i18n/t';
+import { log } from '@/log/logger';
+
+import { trackingT } from './alerts';
+import { STANDING_STATUSES, initialState, needsLocationUpdates, regionsFor, syncState, type Region, type TrackingTarget } from './rules';
+import { clearTrackingStore, forgetTarget, loadState, loadTarget, saveState, saveTarget, type SavedFencePoint, type SavedPausePoint } from './store';
+
+/** The system's zones (geofencing) around the pause start and the standing status. */
+export const ZONE_TASK = 'toura-zones';
+/** Location updates, only after the truck left the pause zone (or for a pause with no start point). */
+export const LOCATION_TASK = 'toura-location';
+
+/**
+ * What to watch now, from the cabin: the open pause when its kind has movement alerts (centered on its saved start
+ * point, or none), and the current status when it is a standing one with its saved point. `null` = nothing.
+ */
+export function targetFromCabin(
+  cabin: Cabin,
+  kinds: PauseKind[] | undefined,
+  fencePoint: SavedFencePoint | null,
+  pausePoint: SavedPausePoint | null,
+): TrackingTarget | null {
+  const trip = cabin.active;
+  if (!trip) {
+    return null;
+  }
+  const open = trip.open_pause;
+  const alerts = open !== null && kinds?.find((kind) => kind.code === open.kind_code)?.alerts_on_movement === true;
+  const pause = open && alerts
+    ? { ulid: open.ulid, startedAt: open.started_at, center: pausePoint?.pauseUlid === open.ulid ? pausePoint.coords : null }
+    : null;
+  const status = trip.statuses.find((s) => s.ulid === trip.current_status_ulid);
+  const standing = status?.kind_code != null && STANDING_STATUSES.includes(status.kind_code);
+  const fence = status && standing && fencePoint?.statusUlid === status.ulid ? { statusUlid: status.ulid, center: fencePoint.coords } : null;
+  if (!pause && !fence) {
+    return null;
+  }
+  return { tripUlid: trip.ulid, pause, fence, tracking: cabin.tracking };
+}
+
+/** The one ask of this app run (explanation, then the system prompts); its answer holds until the app restarts. */
+let asking: Promise<boolean> | null = null;
+
+/** Test hook: a fresh app run that has not asked yet. */
+export function resetTrackingPermissionMemory(): void {
+  asking = null;
+}
+
+function logRefused(message: string): false {
+  log.warn({ source: 'os', area: 'tracking.permission', message });
+  return false;
+}
+
+/** Our explanation first; `true` for „Continue”, `false` for „Not now” or a dismissed alert (Android back). */
+function explain(): Promise<boolean> {
+  return new Promise((resolve) => {
+    Alert.alert(
+      t('Location while the app is closed'),
+      t('During a pause and at a stop, Toura checks whether the truck moves, also when the app is closed. Your route is not sent — only where the truck started to drive during a pause.'),
+      [
+        { text: t('Not now'), style: 'cancel', onPress: () => resolve(false) },
+        { text: t('Continue'), onPress: () => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    );
+  });
+}
+
+async function askOnce(canAskAgain: boolean): Promise<boolean> {
+  if (!canAskAgain) {
+    return logRefused('background location permission refused earlier');
+  }
+  if (!(await explain())) {
+    return logRefused('background location explanation declined');
+  }
+  if (!(await Location.requestForegroundPermissionsAsync()).granted) {
+    return logRefused('location permission refused');
+  }
+  if (!(await Location.requestBackgroundPermissionsAsync()).granted) {
+    return logRefused('background location permission refused');
+  }
+  return true;
+}
+
+/** Granted already → yes, silently; otherwise asked at most once per app run. Refused → tracking stays off; nothing blocks. */
+async function ensureBackgroundPermission(): Promise<boolean> {
+  const current = await Location.getBackgroundPermissionsAsync();
+  if (current.granted) {
+    return true;
+  }
+  asking ??= askOnce(current.canAskAgain);
+  return asking;
+}
+
+const sameRegions = (a: Region[], b: Region[]): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** Starts the location updates unless they run already (from the zone task too, so it must not need a screen). */
+export async function startLocationUpdates(): Promise<void> {
+  if (await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)) {
+    return;
+  }
+  const tr = await trackingT();
+  await Location.startLocationUpdatesAsync(LOCATION_TASK, {
+    accuracy: Location.Accuracy.Balanced,
+    distanceInterval: 50,
+    timeInterval: 30_000,
+    deferredUpdatesInterval: 60_000,
+    activityType: Location.ActivityType.AutomotiveNavigation,
+    pausesUpdatesAutomatically: false,
+    showsBackgroundLocationIndicator: true,
+    foregroundService: {
+      notificationTitle: tr('Toura watches the truck during the pause'),
+      notificationBody: tr('The truck has left the pause spot.'),
+      killServiceOnDestroy: false,
+    },
+  });
+}
+
+async function stopTasks(): Promise<void> {
+  if (await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)) {
+    await Location.stopLocationUpdatesAsync(LOCATION_TASK);
+  }
+  if (await Location.hasStartedGeofencingAsync(ZONE_TASK)) {
+    await Location.stopGeofencingAsync(ZONE_TASK);
+  }
+}
+
+async function syncNow(target: TrackingTarget | null): Promise<void> {
+  try {
+    if (target === null) {
+      await stopTasks();
+      await forgetTarget();
+      return;
+    }
+    const previous = await loadTarget();
+    const stored = await loadState();
+    // A new pause resets the pause part, a new status only the fence part (a status change keeps a running pause's state).
+    const state = stored ? syncState(target, stored) : initialState(target);
+    if (JSON.stringify(previous) !== JSON.stringify(target)) {
+      await saveTarget(target);
+    }
+    if (state !== stored) {
+      await saveState(state);
+    }
+    if (!(await ensureBackgroundPermission())) {
+      return;
+    }
+    const regions = regionsFor(target);
+    const zonesRun = await Location.hasStartedGeofencingAsync(ZONE_TASK);
+    if (regions.length > 0) {
+      if (!zonesRun || !sameRegions(previous ? regionsFor(previous) : [], regions)) {
+        await Location.startGeofencingAsync(ZONE_TASK, regions);
+      }
+    } else if (zonesRun) {
+      await Location.stopGeofencingAsync(ZONE_TASK);
+    }
+    if (needsLocationUpdates(target, state)) {
+      await startLocationUpdates();
+    } else if (await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)) {
+      await Location.stopLocationUpdatesAsync(LOCATION_TASK);
+    }
+  } catch (e) {
+    log.error({ source: 'os', area: 'tracking.sync', message: 'tracking could not be updated', cause: e });
+  }
+}
+
+let syncing: Promise<void> = Promise.resolve();
+
+/**
+ * Makes the system watch `target`: zones for its regions, location updates only when the rules need them; `null` stops
+ * both. Calls run one after the other. Never throws; the target and state are never logged.
+ */
+export function syncTracking(target: TrackingTarget | null): Promise<void> {
+  const run = syncing.then(() => syncNow(target));
+  syncing = run;
+  return run;
+}
+
+/** Sign out: both stopped (when started) and the store cleared, points included. Never throws. */
+export async function stopTracking(): Promise<void> {
+  const cleared = clearTrackingStore();
+  try {
+    await stopTasks();
+  } catch (e) {
+    log.error({ source: 'os', area: 'tracking.sync', message: 'tracking could not be stopped', cause: e });
+  }
+  await cleared;
+}

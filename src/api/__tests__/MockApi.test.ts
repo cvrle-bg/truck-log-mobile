@@ -138,6 +138,23 @@ describe('MockApi actions', () => {
     await expect(api.sendStatusLocation(trip.ulid, trip.next_status_ulid!, { lat: 45.1, lng: 19.2 })).resolves.toBeUndefined();
   });
 
+  it('reportMovement records each report of the running pause', async () => {
+    const api = make('pause_running');
+    const trip = (await api.cabin()).active!;
+    const report = { detectedAt: '2026-12-05T10:00:00.000Z', coords: { lat: 45.1, lng: 19.2 }, speedKmh: 50 };
+
+    await expect(api.reportMovement(trip.ulid, trip.open_pause!.ulid, report)).resolves.toBeUndefined();
+
+    expect(api.movementReports).toEqual([{ tripUlid: trip.ulid, pauseUlid: trip.open_pause!.ulid, ...report }]);
+  });
+
+  it('reportMovement is refused when no pause runs', async () => {
+    const api = make();
+    const trip = (await api.cabin()).active!;
+
+    await expect(api.reportMovement(trip.ulid, 'P1', { detectedAt: '2026-12-05T10:00:00.000Z', coords: { lat: 45.1, lng: 19.2 }, speedKmh: 50 })).rejects.toMatchObject({ code: 'pause.none_running' });
+  });
+
   it('advanceStatus and completeTrip are refused while a pause runs, and the pause stays', async () => {
     const api = make('pause_running');
     const trip = (await api.cabin()).active!;

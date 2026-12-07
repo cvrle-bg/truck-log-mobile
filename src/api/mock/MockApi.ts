@@ -2,7 +2,7 @@ import type { Api } from '../Api';
 import { ApiError } from '../errors';
 import type {
   AppNotification, Cabin, CmrFile, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
-  LoginResult, MyVehicles, NewCrossing, PauseKind, PauseKindCode, PausePoint, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
+  LoginResult, MovementReport, MyVehicles, NewCrossing, PauseKind, PauseKindCode, PausePoint, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
 } from '../types';
 import { CMR_SAMPLE_PDF_BASE64, CMR_SAMPLE_PNG_BASE64 } from './cmrSample';
 import { SCENARIOS, type ScenarioData, type ScenarioId } from './scenarios';
@@ -219,6 +219,18 @@ export class MockApi implements Api {
 
   sendPauseLocation(_tripUlid: Ulid, _pauseUlid: Ulid, _point: PausePoint, _coords: Coords): Promise<void> {
     return this.act(() => undefined);
+  }
+
+  /** Movement reports received, in order (the server keeps only a pause's first; the mock keeps all, for tests). */
+  readonly movementReports: ({ tripUlid: Ulid; pauseUlid: Ulid } & MovementReport)[] = [];
+
+  reportMovement(tripUlid: Ulid, pauseUlid: Ulid, report: MovementReport): Promise<void> {
+    return this.act(() => {
+      if (this.data.active?.ulid !== tripUlid || this.data.active.open_pause?.ulid !== pauseUlid) {
+        throw new ApiError('pause.none_running');
+      }
+      this.movementReports.push({ tripUlid, pauseUlid, ...report });
+    });
   }
 
   completeTrip(ulid: Ulid, _cmr: LocalFile | null): Promise<void> {

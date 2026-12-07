@@ -5,7 +5,7 @@ import type { ServiceToken } from '../config';
 import { ApiError, SERVER_ERROR_CODES, NON_DOMAIN_CODES, type ErrorCode } from '../errors';
 import type {
   AppNotification, Cabin, CmrFile, CmrMime, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
-  LoginResult, MyVehicles, NewCrossing, PauseKind, PauseKindCode, PausePoint, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
+  LoginResult, MovementReport, MyVehicles, NewCrossing, PauseKind, PauseKindCode, PausePoint, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
 } from '../types';
 import { summarizeBody } from '@/log/httpBody';
 import { errorFields, isLogged, log } from '@/log/logger';
@@ -541,6 +541,14 @@ export class HttpApi implements Api {
   sendPauseLocation(tripUlid: Ulid, pauseUlid: Ulid, point: PausePoint, coords: Coords): Promise<void> {
     return this.request('PUT', '/trips/{trip}/pauses/{pause}/location', {
       area: 'pause.location', params: { trip: tripUlid, pause: pauseUlid }, body: { point, lat: coords.lat, lng: coords.lng },
+    });
+  }
+
+  reportMovement(tripUlid: Ulid, pauseUlid: Ulid, report: MovementReport): Promise<void> {
+    return this.request('POST', '/trips/{trip}/pauses/{pause}/movement', {
+      area: 'pause.movement',
+      params: { trip: tripUlid, pause: pauseUlid },
+      body: { detected_at: report.detectedAt, lat: report.coords.lat, lng: report.coords.lng, speed_kmh: report.speedKmh },
     });
   }
 

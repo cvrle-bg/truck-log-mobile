@@ -1,0 +1,103 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+import type { Coords, Ulid } from '@/api/types';
+import { log } from '@/log/logger';
+
+import type { TrackingState, TrackingTarget } from './rules';
+
+/** One AsyncStorage entry for everything tracking keeps on the phone. It holds coordinates: never logged. */
+const KEY = 'tracking';
+
+/** Where the current standing status was marked (the position that was sent with it). */
+export interface SavedFencePoint { statusUlid: Ulid; coords: Coords }
+/** Where the pause started (the position read when it started). */
+export interface SavedPausePoint { pauseUlid: Ulid; coords: Coords }
+
+interface Stored {
+  target: TrackingTarget | null;
+  state: TrackingState | null;
+  fencePoint: SavedFencePoint | null;
+  pausePoint: SavedPausePoint | null;
+}
+
+const EMPTY: Stored = { target: null, state: null, fencePoint: null, pausePoint: null };
+
+const listeners = new Set<() => void>();
+
+/** The screen saves a point, the background task reads and writes the state: one write at a time, in call order. */
+let queue: Promise<unknown> = Promise.resolve();
+
+function serial<T>(run: () => Promise<T>): Promise<T> {
+  const next = queue.then(run, run);
+  queue = next.catch(() => undefined);
+  return next;
+}
+
+async function read(): Promise<Stored> {
+  try {
+    const raw = await AsyncStorage.getItem(KEY);
+    return raw ? { ...EMPTY, ...(JSON.parse(raw) as Partial<Stored>) } : EMPTY;
+  } catch (e) {
+    // Only the error goes to the log, never the stored text.
+    log.error({ source: 'os', area: 'tracking.store', message: 'tracking store could not be read', cause: e });
+    return EMPTY;
+  }
+}
+
+function update(change: (stored: Stored) => Stored): Promise<void> {
+  return serial(async () => {
+    try {
+      await AsyncStorage.setItem(KEY, JSON.stringify(change(await read())));
+    } catch (e) {
+      log.error({ source: 'os', area: 'tracking.store', message: 'tracking store could not be written', cause: e });
+    }
+  });
+}
+
+function get<K extends keyof Stored>(key: K): Promise<Stored[K]> {
+  return serial(async () => (await read())[key]);
+}
+
+function notify(): void {
+  listeners.forEach((listener) => listener());
+}
+
+export const saveTarget = (target: TrackingTarget | null): Promise<void> => update((stored) => ({ ...stored, target }));
+export const loadTarget = (): Promise<TrackingTarget | null> => get('target');
+export const saveState = (state: TrackingState | null): Promise<void> => update((stored) => ({ ...stored, state }));
+export const loadState = (): Promise<TrackingState | null> => get('state');
+export const loadFencePoint = (): Promise<SavedFencePoint | null> => get('fencePoint');
+export const loadPausePoint = (): Promise<SavedPausePoint | null> => get('pausePoint');
+
+export async function saveFencePoint(statusUlid: Ulid, coords: Coords): Promise<void> {
+  await update((stored) => ({ ...stored, fencePoint: { statusUlid, coords } }));
+  notify();
+}
+
+export async function savePausePoint(pauseUlid: Ulid, coords: Coords): Promise<void> {
+  await update((stored) => ({ ...stored, pausePoint: { pauseUlid, coords } }));
+  notify();
+}
+
+/** Forgets what is watched (target and state) and keeps the two points: each belongs to one status or pause, so an old one is never used. */
+export const forgetTarget = (): Promise<void> => update((stored) => ({ ...stored, target: null, state: null }));
+
+/** Forgets everything (sign out). */
+export async function clearTrackingStore(): Promise<void> {
+  await serial(async () => {
+    try {
+      await AsyncStorage.removeItem(KEY);
+    } catch (e) {
+      log.error({ source: 'os', area: 'tracking.store', message: 'tracking store could not be cleared', cause: e });
+    }
+  });
+  notify();
+}
+
+/** Called after a saved point changed (or the store was cleared); returns the function that stops listening. */
+export function onPointsChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}

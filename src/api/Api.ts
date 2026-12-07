@@ -1,6 +1,6 @@
 import type {
   AppNotification, Cabin, CmrFile, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
-  LoginResult, MyVehicles, NewCrossing, PauseKind, PauseKindCode, PausePoint, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
+  LoginResult, MovementReport, MyVehicles, NewCrossing, PauseKind, PauseKindCode, PausePoint, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
 } from './types';
 
 export interface Api {
@@ -29,6 +29,8 @@ export interface Api {
   endPause(tripUlid: Ulid): Promise<void>;
   /** Where the pause started or ended; `end` is accepted only after the pause was ended. */
   sendPauseLocation(tripUlid: Ulid, pauseUlid: Ulid, point: PausePoint, coords: Coords): Promise<void>;
+  /** The truck drove during the pause; the server keeps the first report of a pause and alerts the owner later. */
+  reportMovement(tripUlid: Ulid, pauseUlid: Ulid, report: MovementReport): Promise<void>;
   schengen(): Promise<Schengen>;
   recordBorderCrossing(direction: CrossingDirection): Promise<void>;
   addCrossing(input: NewCrossing): Promise<void>;

@@ -14,6 +14,8 @@ export type PauseKindCode = 'break' | 'daily_rest' | 'weekly_rest' | 'fuel_food'
 export type PausePoint = 'start' | 'end';
 export interface PauseKind { code: PauseKindCode; name: string; limit_minutes: number | null; alerts_on_movement: boolean }
 export interface TripPause { ulid: Ulid; kind_code: PauseKindCode; started_at: Iso; ended_at: Iso | null; limit_minutes: number | null }
+/** Where and when the truck started to drive during a pause (speed in whole km/h). */
+export interface MovementReport { detectedAt: Iso; coords: Coords; speedKmh: number }
 export interface Cargo { goods_description: string | null; package_count: number | null; package_type: string | null; gross_weight_kg: number | null; volume_m3: number | null; export_customs: string | null; import_customs: string | null; border_crossing: string | null; instructions: string | null }
 export interface ApiErrorBody { code: ErrorCode; params: Record<string, string> }
 export interface Trip {

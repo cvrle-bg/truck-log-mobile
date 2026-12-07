@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
@@ -5,6 +6,7 @@ import * as Notifications from 'expo-notifications';
 import { ApiError } from '@/api/errors';
 import type { TripPause } from '@/api/types';
 import { resetLocationPermissionMemory } from '@/device/location';
+import { loadPausePoint } from '@/features/tracking/store';
 import { setLocale } from '@/i18n/t';
 import { addSink } from '@/log/logger';
 import type { LogEvent } from '@/log/types';
@@ -12,7 +14,10 @@ import { headerTitles, renderWithProviders } from '@/test/renderWithProviders';
 
 import PauseScreen from '@/app/(tabs)/pause/index';
 
-beforeEach(() => resetLocationPermissionMemory());
+beforeEach(async () => {
+  await AsyncStorage.clear();
+  resetLocationPermissionMemory();
+});
 
 const denied = { status: 'denied', granted: false, canAskAgain: false, expires: 'never' };
 
@@ -81,6 +86,18 @@ describe('pause: no pause running', () => {
     const pause: TripPause = await start.mock.results[0].value;
     expect(send).toHaveBeenCalledWith((await api.cabin()).active!.ulid, pause.ulid, 'start', { lat: 44.8125, lng: 20.4012 });
     expect(await screen.findByText('Pause started.')).toBeOnTheScreen();
+  });
+
+  it('saves the start point for that pause, for the tracking zone (also when sending it failed)', async () => {
+    const { api } = await renderPause();
+    jest.spyOn(api, 'sendPauseLocation').mockRejectedValue(new ApiError('network'));
+    const start = jest.spyOn(api, 'startPause');
+
+    await fireEvent.press(await screen.findByTestId('pause-kind-break'));
+
+    await waitFor(() => expect(AsyncStorage.setItem).toHaveBeenCalledWith('tracking', expect.any(String)));
+    const pause: TripPause = await start.mock.results[0].value;
+    expect(await loadPausePoint()).toEqual({ pauseUlid: pause.ulid, coords: { lat: 44.8125, lng: 20.4012 } });
   });
 
   it('sends no start position when there is none (permission denied)', async () => {

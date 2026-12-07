@@ -1,0 +1,222 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Location from 'expo-location';
+import * as Notifications from 'expo-notifications';
+
+import { api } from '@/api';
+import { ApiError } from '@/api/errors';
+import type { Coords, Tracking } from '@/api/types';
+import { addSink } from '@/log/logger';
+import type { LogEvent } from '@/log/types';
+
+import { initialState, type TrackingTarget } from '../rules';
+import { loadState, saveState, saveTarget } from '../store';
+import { LOCATION_TASK, ZONE_TASK } from '../task';
+
+type Executor = (body: unknown) => Promise<unknown>;
+const { executors } = jest.requireMock<{ executors: Map<string, Executor> }>('expo-task-manager');
+
+const TRACKING: Tracking = { pause_speed_kmh: 30, pause_sustain_min: 3, driver_repeat_min: 5, owner_after_min: 10, static_fence_m: 500 };
+const LAT = 44.7866123;
+const BELGRADE: Coords = { lat: LAT, lng: 20.4489 };
+const T0 = Date.parse('2026-12-05T10:00:00Z');
+const MIN = 60_000;
+
+const PAUSE_TARGET: TrackingTarget = {
+  tripUlid: 'T1',
+  pause: { ulid: 'P1', startedAt: '2026-12-05T09:50:00Z', center: BELGRADE },
+  fence: null,
+  tracking: TRACKING,
+};
+const FENCE_TARGET: TrackingTarget = { tripUlid: 'T1', pause: null, fence: { statusUlid: 'S1', center: BELGRADE }, tracking: TRACKING };
+
+function body(data: unknown, error: { code: string; message: string } | null = null) {
+  return { data, error, executionInfo: { eventId: 'e1', taskName: 'x' } };
+}
+
+const zone = (eventType: number, identifier: string) =>
+  executors.get(ZONE_TASK)!(body({ eventType, region: { identifier, latitude: LAT, longitude: 20.4489, radius: 300, state: eventType === 2 ? 2 : 1 } }));
+
+/** One location every 30 s at `kmh`, from `fromMin` to `toMin` (both included), each delivered on its own. */
+async function drive(fromMin: number, toMin: number, kmh: number): Promise<void> {
+  for (let at = T0 + fromMin * MIN; at <= T0 + toMin * MIN; at += 30_000) {
+    await executors.get(LOCATION_TASK)!(body({ locations: [location(at, kmh)] }));
+  }
+}
+
+function location(at: number, kmh: number) {
+  return { coords: { latitude: LAT, longitude: 20.4489, accuracy: 20, altitude: null, altitudeAccuracy: null, heading: null, speed: kmh / 3.6 }, timestamp: at };
+}
+
+const notificationIds = () => jest.mocked(Notifications.scheduleNotificationAsync).mock.calls.map(([request]) => request.identifier);
+
+let events: LogEvent[];
+let removeSink: () => void;
+
+beforeEach(async () => {
+  await AsyncStorage.clear();
+  events = [];
+  removeSink = addSink({ write: (event) => void events.push(event) });
+});
+
+afterEach(() => removeSink());
+
+describe('tracking tasks', () => {
+  it('are both defined when the module loads', () => {
+    expect(ZONE_TASK).toBe('toura-zones');
+    expect(LOCATION_TASK).toBe('toura-location');
+    expect(executors.has(ZONE_TASK)).toBe(true);
+    expect(executors.has(LOCATION_TASK)).toBe(true);
+  });
+});
+
+describe('zone task', () => {
+  it('leaving the status zone gives one fence reminder; a second exit none; entering nothing', async () => {
+    await saveTarget(FENCE_TARGET);
+
+    await zone(Location.GeofencingEventType.Enter, 'status:S1');
+    expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+
+    await zone(Location.GeofencingEventType.Exit, 'status:S1');
+    await zone(Location.GeofencingEventType.Exit, 'status:S1');
+
+    expect(notificationIds()).toEqual(['fence-reminder']);
+    const request = jest.mocked(Notifications.scheduleNotificationAsync).mock.calls[0][0];
+    expect(request.content).toMatchObject({ title: 'Still at the stop?', body: 'You have moved away. Mark the next status if it is done.' });
+    expect(request.trigger).toBeNull();
+  });
+
+  it('leaving the pause zone starts the location updates once', async () => {
+    await saveTarget(PAUSE_TARGET);
+
+    await zone(Location.GeofencingEventType.Exit, 'pause:P1');
+    await zone(Location.GeofencingEventType.Exit, 'pause:P1');
+
+    expect(Location.startLocationUpdatesAsync).toHaveBeenCalledTimes(1);
+    expect(Location.startLocationUpdatesAsync).toHaveBeenCalledWith(LOCATION_TASK, expect.objectContaining({
+      accuracy: Location.Accuracy.Balanced,
+      distanceInterval: 50,
+      timeInterval: 30_000,
+      deferredUpdatesInterval: 60_000,
+      activityType: Location.ActivityType.AutomotiveNavigation,
+      pausesUpdatesAutomatically: false,
+      showsBackgroundLocationIndicator: true,
+      foregroundService: { notificationTitle: 'Toura watches the truck during the pause', notificationBody: 'The truck has left the pause spot.', killServiceOnDestroy: false },
+    }));
+    expect((await loadState())?.pauseLeftZone).toBe(true);
+  });
+
+  it('does nothing without a target', async () => {
+    await zone(Location.GeofencingEventType.Exit, 'status:S1');
+
+    expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe('location task', () => {
+  beforeEach(async () => {
+    await saveTarget(PAUSE_TARGET);
+    await saveState({ ...initialState(PAUSE_TARGET), pauseLeftZone: true });
+  });
+
+  it('3 min at 50 km/h: one quiet alert and one movement report from the first moving sample', async () => {
+    const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
+
+    await drive(0, 3, 50);
+
+    expect(notificationIds()).toEqual(['movement-alert']);
+    const request = jest.mocked(Notifications.scheduleNotificationAsync).mock.calls[0][0];
+    expect(request.content).toMatchObject({ title: 'The truck is moving during the pause', body: 'End the pause if you are driving.', sound: false });
+    expect(request.trigger).toBeNull();
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report).toHaveBeenCalledWith('T1', 'P1', { detectedAt: new Date(T0).toISOString(), coords: BELGRADE, speedKmh: 50 });
+  });
+
+  it('a batch of locations is evaluated sample by sample', async () => {
+    const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
+    const locations = Array.from({ length: 7 }, (_, i) => location(T0 + i * 30_000, 50));
+
+    await executors.get(LOCATION_TASK)!(body({ locations }));
+
+    expect(notificationIds()).toEqual(['movement-alert']);
+    expect(report).toHaveBeenCalledTimes(1);
+  });
+
+  it('a report that fails for lack of signal is sent again with the next location, and never after a 204', async () => {
+    const report = jest.spyOn(api, 'reportMovement').mockRejectedValueOnce(new ApiError('network')).mockResolvedValue();
+
+    await drive(0, 3, 50);
+    expect(report).toHaveBeenCalledTimes(1);
+
+    await drive(3.5, 3.5, 50);
+    expect(report).toHaveBeenCalledTimes(2);
+    expect(report.mock.calls[1]).toEqual(report.mock.calls[0]);
+
+    await drive(4, 5, 50);
+    expect(report).toHaveBeenCalledTimes(2);
+    expect((await loadState())?.movementSent).toBe(true);
+  });
+
+  it.each(['server.error', 'auth.throttled', 'unknown'] as const)('%s keeps the report for the next location', async (code) => {
+    const report = jest.spyOn(api, 'reportMovement').mockRejectedValueOnce(new ApiError(code)).mockResolvedValue();
+
+    await drive(0, 3.5, 50);
+
+    expect(report).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['pause.none_running', 'pause.no_movement_alerts', 'validation.invalid', 'forbidden', 'not_found'] as const)(
+    'a refusal (%s) is not sent again',
+    async (code) => {
+      const report = jest.spyOn(api, 'reportMovement').mockRejectedValue(new ApiError(code));
+
+      await drive(0, 5, 50);
+
+      expect(report).toHaveBeenCalledTimes(1);
+      expect((await loadState())?.movementSent).toBe(true);
+    },
+  );
+
+  it('still moving 5 min after the first alert: a loud alert', async () => {
+    jest.spyOn(api, 'reportMovement').mockResolvedValue();
+
+    await drive(0, 8, 50);
+
+    const calls = jest.mocked(Notifications.scheduleNotificationAsync).mock.calls.map(([request]) => request);
+    expect(calls.map((request) => request.identifier)).toEqual(['movement-alert', 'movement-alert']);
+    expect(calls[0].content).toMatchObject({ sound: false });
+    expect(calls[1].content).toMatchObject({ sound: 'default', interruptionLevel: 'timeSensitive' });
+  });
+
+  it('a handler called with an error logs it and does not throw', async () => {
+    await expect(executors.get(LOCATION_TASK)!(body(null, { code: 'E_LOCATION', message: 'location unavailable' }))).resolves.toBeUndefined();
+    await expect(executors.get(ZONE_TASK)!(body(null, { code: 'E_GEOFENCING', message: 'geofencing failed' }))).resolves.toBeUndefined();
+
+    expect(events.filter((e) => e.area === 'tracking.task')).toMatchObject([
+      { severity: 'error', source: 'os' },
+      { severity: 'error', source: 'os' },
+    ]);
+  });
+
+  it('a failure inside the handler is logged, not thrown', async () => {
+    jest.mocked(Notifications.scheduleNotificationAsync).mockRejectedValueOnce(new Error('no notifications'));
+    const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
+
+    await expect(drive(0, 3, 50)).resolves.toBeUndefined();
+
+    expect(events.filter((e) => e.area === 'tracking.alert')).toMatchObject([{ severity: 'error' }]);
+    expect(report).toHaveBeenCalledTimes(1);
+  });
+
+  it('never logs a coordinate', async () => {
+    jest.spyOn(api, 'reportMovement').mockRejectedValueOnce(new ApiError('network')).mockResolvedValue();
+    await executors.get(LOCATION_TASK)!(body(null, { code: 'E_LOCATION', message: 'location unavailable' }));
+
+    await drive(0, 8, 50);
+    await zone(Location.GeofencingEventType.Exit, 'pause:P1');
+
+    expect(events.length).toBeGreaterThan(0);
+    expect(JSON.stringify(events)).not.toContain(String(LAT));
+    expect(JSON.stringify(events)).not.toContain('44.78');
+  });
+});

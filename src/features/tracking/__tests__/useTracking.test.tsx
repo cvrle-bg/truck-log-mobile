@@ -1,0 +1,63 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { act, renderHook, waitFor } from '@testing-library/react-native';
+import * as Location from 'expo-location';
+
+import { MockApi } from '@/api/mock/MockApi';
+import { createTestQueryClient, providersWrapper } from '@/test/renderWithProviders';
+
+import { LOCATION_TASK, ZONE_TASK, resetTrackingPermissionMemory } from '../controller';
+import { savePausePoint } from '../store';
+import { useTracking } from '../useTracking';
+
+const HERE = { lat: 44.7866, lng: 20.4489 };
+
+beforeEach(async () => {
+  await AsyncStorage.clear();
+  resetTrackingPermissionMemory();
+});
+
+describe('useTracking', () => {
+  it('a running pause with alerts and no start point: location updates start at once', async () => {
+    const api = new MockApi({ scenario: 'pause_running', latencyMs: 0 });
+
+    await renderHook(() => useTracking(), { wrapper: providersWrapper(api, createTestQueryClient()) });
+
+    await waitFor(() => expect(Location.startLocationUpdatesAsync).toHaveBeenCalledWith(LOCATION_TASK, expect.any(Object)));
+    expect(Location.startGeofencingAsync).not.toHaveBeenCalled();
+  });
+
+  it('the start point saved later: the pause zone starts and the location updates stop', async () => {
+    const api = new MockApi({ scenario: 'pause_running', latencyMs: 0 });
+    const pause = (await api.cabin()).active!.open_pause!;
+    await renderHook(() => useTracking(), { wrapper: providersWrapper(api, createTestQueryClient()) });
+    await waitFor(() => expect(Location.startLocationUpdatesAsync).toHaveBeenCalled());
+
+    await act(() => savePausePoint(pause.ulid, HERE));
+
+    await waitFor(() => expect(Location.startGeofencingAsync).toHaveBeenCalledWith(ZONE_TASK, [expect.objectContaining({ identifier: `pause:${pause.ulid}` })]));
+    await waitFor(() => expect(Location.stopLocationUpdatesAsync).toHaveBeenCalledWith(LOCATION_TASK));
+  });
+
+  it('a pause already started from its saved point: only the zone', async () => {
+    const api = new MockApi({ scenario: 'pause_running', latencyMs: 0 });
+    const pause = (await api.cabin()).active!.open_pause!;
+    await savePausePoint(pause.ulid, HERE);
+
+    await renderHook(() => useTracking(), { wrapper: providersWrapper(api, createTestQueryClient()) });
+
+    await waitFor(() => expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(1));
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+  });
+
+  it('a trip with nothing to watch starts nothing', async () => {
+    const api = new MockApi({ scenario: 'no_trip', latencyMs: 0 });
+    const cabin = jest.spyOn(api, 'cabin');
+
+    await renderHook(() => useTracking(), { wrapper: providersWrapper(api, createTestQueryClient()) });
+
+    await waitFor(() => expect(cabin).toHaveBeenCalled());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(Location.startGeofencingAsync).not.toHaveBeenCalled();
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+  });
+});

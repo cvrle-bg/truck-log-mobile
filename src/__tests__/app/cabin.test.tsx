@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 import * as Location from 'expo-location';
 import { Linking } from 'react-native';
@@ -9,6 +10,7 @@ import { renderTripRoutes } from '@/test/renderTripRoutes';
 import { markStatuses } from '@/test/markStatuses';
 import { pullToRefresh } from '@/test/pullToRefresh';
 import { resetLocationPermissionMemory } from '@/device/location';
+import { loadFencePoint } from '@/features/tracking/store';
 import { setLocale } from '@/i18n/t';
 import { palette } from '@/ui/theme';
 import { addSink } from '@/log/logger';
@@ -17,7 +19,8 @@ import type { LogEvent } from '@/log/types';
 const denied = { status: 'denied', granted: false, canAskAgain: false, expires: 'never' };
 const granted = { status: 'granted', granted: true, canAskAgain: true, expires: 'never' };
 
-beforeEach(() => {
+beforeEach(async () => {
+  await AsyncStorage.clear();
   resetLocationPermissionMemory();
   jest.mocked(Location.getForegroundPermissionsAsync).mockResolvedValue(granted as never);
 });
@@ -185,6 +188,28 @@ describe('cabin: next status', () => {
 
     await waitFor(() => expect(send).toHaveBeenCalledWith(expect.any(String), next, { lat: 44.8125, lng: 20.4012 }));
     expect(screen.getByText('Status updated to Prošao granicu')).toBeOnTheScreen();
+  });
+
+  it('keeps the sent position as the point of that status, for the tracking zone', async () => {
+    const { api } = await renderCabin();
+    const send = jest.spyOn(api, 'sendStatusLocation');
+    const next = (await api.cabin()).active!.next_status_ulid!;
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Prošao granicu' }));
+
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(AsyncStorage.setItem).toHaveBeenCalledWith('tracking', expect.any(String)));
+    expect(await loadFencePoint()).toEqual({ statusUlid: next, coords: { lat: 44.8125, lng: 20.4012 } });
+  });
+
+  it('keeps no point when sending the position failed', async () => {
+    const { api } = await renderCabin();
+    const send = jest.spyOn(api, 'sendStatusLocation').mockRejectedValue(new ApiError('network'));
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Prošao granicu' }));
+
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    expect(await loadFencePoint()).toBeNull();
   });
 
   it('refetches the cabin once the position is sent, so the status shows the place the server named', async () => {

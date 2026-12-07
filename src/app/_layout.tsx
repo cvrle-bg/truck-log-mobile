@@ -1,3 +1,6 @@
+// First: defines the background tasks while the bundle loads, before any screen (the system may start the app for them).
+import '@/features/tracking/task';
+
 import { QueryClientProvider } from '@tanstack/react-query';
 import { DarkTheme, DefaultTheme, SplashScreen, Stack, ThemeProvider, type ErrorBoundaryProps } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -10,6 +13,7 @@ import { ApiError, codeText, ERROR_KEYS, errorText } from '@/api/errors';
 import { useMe } from '@/api/queries';
 import { appQueryClient, useRefetchOnAppFocus } from '@/api/queryClient';
 import { useTokenRefresh } from '@/api/useTokenRefresh';
+import { useTracking } from '@/features/tracking/useTracking';
 import { loadLanguageChoice, resolveLocale } from '@/i18n/languagePreference';
 import { setLocale } from '@/i18n/t';
 import { useT } from '@/i18n/useT';
@@ -95,6 +99,12 @@ function TokenRefresh(): null {
   return null;
 }
 
+/** Mounted only while logged in: a pause with movement alerts and a standing status are watched in the background. */
+function Tracking(): null {
+  useTracking();
+  return null;
+}
+
 /**
  * Logged in → the tabs (and the crossings modal); logged out → only the login screen. When the profile cannot be
  * loaded (no signal at start), the driver is not sent to login — a stored token may be fine — but gets a retry.
@@ -120,6 +130,7 @@ export function RootNavigator() {
   return (
     <>
       {loggedIn && <TokenRefresh />}
+      {loggedIn && <Tracking />}
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Protected guard={loggedIn} redirectTo="/login">
           <Stack.Screen name="index" />

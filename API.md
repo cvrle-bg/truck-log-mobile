@@ -84,6 +84,8 @@ App-only codes (never sent by the server): `access.denied`, `network`, `unknown`
 | GET | `/pause-kinds?trip={ulid}` | — | `PauseKind[]` (the trip's limits; another driver's trip → 403 `forbidden`) |
 | POST | `/trips/{trip}/pauses` | `{ kind: PauseKindCode }` | `TripPause` |
 | POST | `/trips/{trip}/pauses/end` | — | 204 |
+| PUT | `/trips/{trip}/pauses/{pause}/location` | `{ point: 'start' \| 'end', lat, lng }` | 204, also when the point is not kept (422 `pause.still_running` for `end` while the pause runs; another trip's pause → 404). Sent once at the start and once after the end; the start point is also the center of the pause's 300 m tracking zone on the phone |
+| POST | `/trips/{trip}/pauses/{pause}/movement` | `{ detected_at, lat, lng, speed_kmh }` (`speed_kmh` int ≥ `tracking.pause_speed_kmh`) | 204; the server keeps the first report of a pause (422 `pause.none_running` after the pause ended, `pause.no_movement_alerts` for a kind without alerts, `validation.invalid` below the threshold). The app sends it once per pause, from the background, and resends it after no answer or a 5xx/429 until a 204 or one of those refusals |
 | GET | `/schengen` | — | `Schengen` |
 | POST | `/eu-crossings/border` | `{ direction: 'enter' \| 'exit' }` | 204 |
 | POST | `/eu-crossings` | `NewCrossing` | 204 |
@@ -98,14 +100,7 @@ App-only codes (never sent by the server): `access.denied`, `network`, `unknown`
 | GET | `/notifications` | — | `AppNotification[]` |
 | POST | `/notifications/{notification}/read` | — | 204 (`{notification}` is the UUID) |
 
-There is no `/notification-prefs`.
-
-Routes the server has that the app does not call yet — used from task 19 (not yet in the app):
-
-| Method | Path | Task |
-|---|---|---|
-| PUT | `/trips/{trip}/pauses/{pause}/location` | 19 |
-| POST | `/trips/{trip}/pauses/{pause}/movement` | 19 |
+There is no `/notification-prefs`. The location and movement routes share the server's `api-tracking` throttle (30/min per driver).
 
 ## Response types
 

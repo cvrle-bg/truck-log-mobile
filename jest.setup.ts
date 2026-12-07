@@ -24,13 +24,51 @@ jest.mock('expo-haptics', () => ({
 
 const mockGranted = { status: 'granted', granted: true, canAskAgain: true, expires: 'never' };
 
-jest.mock('expo-location', () => ({
-  ...jest.requireActual('expo-location'),
-  requestForegroundPermissionsAsync: jest.fn(() => Promise.resolve(mockGranted)),
-  getForegroundPermissionsAsync: jest.fn(() => Promise.resolve(mockGranted)),
-  getLastKnownPositionAsync: jest.fn(() => Promise.resolve({ coords: { latitude: 44.8125, longitude: 20.4012, accuracy: 20 }, timestamp: Date.now() })),
-  getCurrentPositionAsync: jest.fn(() => Promise.resolve({ coords: { latitude: 44.8125, longitude: 20.4012, accuracy: 20 }, timestamp: Date.now() })),
-}));
+/** Background location tasks the system runs now (geofencing and location updates): started by name, stopped by name. */
+const mockStartedLocationTasks = new Set<string>();
+
+jest.mock('expo-location', () => {
+  const start = (name: string) => {
+    mockStartedLocationTasks.add(name);
+    return Promise.resolve();
+  };
+  const stop = (name: string) => {
+    mockStartedLocationTasks.delete(name);
+    return Promise.resolve();
+  };
+  const started = (name: string) => Promise.resolve(mockStartedLocationTasks.has(name));
+  return {
+    ...jest.requireActual('expo-location'),
+    requestForegroundPermissionsAsync: jest.fn(() => Promise.resolve(mockGranted)),
+    getForegroundPermissionsAsync: jest.fn(() => Promise.resolve(mockGranted)),
+    getBackgroundPermissionsAsync: jest.fn(() => Promise.resolve(mockGranted)),
+    requestBackgroundPermissionsAsync: jest.fn(() => Promise.resolve(mockGranted)),
+    getLastKnownPositionAsync: jest.fn(() => Promise.resolve({ coords: { latitude: 44.8125, longitude: 20.4012, accuracy: 20 }, timestamp: Date.now() })),
+    getCurrentPositionAsync: jest.fn(() => Promise.resolve({ coords: { latitude: 44.8125, longitude: 20.4012, accuracy: 20 }, timestamp: Date.now() })),
+    startGeofencingAsync: jest.fn((name: string) => start(name)),
+    stopGeofencingAsync: jest.fn((name: string) => stop(name)),
+    hasStartedGeofencingAsync: jest.fn((name: string) => started(name)),
+    startLocationUpdatesAsync: jest.fn((name: string) => start(name)),
+    stopLocationUpdatesAsync: jest.fn((name: string) => stop(name)),
+    hasStartedLocationUpdatesAsync: jest.fn((name: string) => started(name)),
+    GeofencingEventType: { Enter: 1, Exit: 2 },
+  };
+});
+
+/**
+ * No native task manager in Jest: `defineTask` keeps each executor by name, so a test can run it with a fake event:
+ * `jest.requireMock<{ executors: Map<string, (body: unknown) => Promise<unknown>> }>('expo-task-manager').executors`.
+ */
+type MockTaskExecutor = (taskBody: unknown) => Promise<unknown>;
+
+jest.mock('expo-task-manager', () => {
+  const executors = new Map<string, MockTaskExecutor>();
+  return {
+    executors,
+    defineTask: jest.fn((name: string, executor: MockTaskExecutor) => void executors.set(name, executor)),
+    isTaskDefined: jest.fn((name: string) => executors.has(name)),
+  };
+});
 
 jest.mock('expo-notifications', () => ({
   ...jest.requireActual('expo-notifications'),
@@ -153,6 +191,7 @@ jest.mock('expo-localization', () => ({
 }));
 
 beforeEach(() => {
+  mockStartedLocationTasks.clear();
   setLocale('en');
   resetLanguageChoiceMemory();
   jest.mocked(getCalendars).mockImplementation(() => [{ calendar: CalendarIdentifier.GREGORIAN, timeZone: 'Europe/Belgrade', uses24hourClock: true, firstWeekday: Weekday.MONDAY }]);

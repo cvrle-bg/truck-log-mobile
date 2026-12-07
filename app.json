@@ -66,10 +66,13 @@
         "expo-location",
         {
           "locationWhenInUsePermission": "Toura reads your position once when you mark a status, so your carrier sees where you are.",
-          "locationAlwaysAndWhenInUsePermission": false,
+          "locationAlwaysAndWhenInUsePermission": "Toura checks whether the truck moves during a pause or at a stop, also when the app is closed. Your route is not sent.",
           "locationAlwaysPermission": false,
           "motionUsagePermission": false,
-          "locationFullAccuracyPermission": false
+          "locationFullAccuracyPermission": false,
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
         }
       ],
       [

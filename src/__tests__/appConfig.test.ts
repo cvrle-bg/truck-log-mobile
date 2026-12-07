@@ -13,17 +13,20 @@ function pluginOptions(name: string): Record<string, unknown> {
 }
 
 /**
- * Native builds get only the permissions the app uses: the plugins add the rest by default (microphone, location
- * "always", motion, Face ID). Phase 2 (geofence, Face ID) turns its own ones on with real texts.
+ * Native builds get only the permissions the app uses: the plugins add the rest by default (microphone, motion,
+ * Face ID). Location in the background (task 19b: zones and movement during a pause) has its own text.
  */
 describe('app.json permissions', () => {
-  it('location: only "when in use", with our own text', () => {
+  it('location: "when in use" and "always" with our own texts, background on both platforms', () => {
     expect(pluginOptions('expo-location')).toEqual({
       locationWhenInUsePermission: expect.stringContaining('Toura'),
-      locationAlwaysAndWhenInUsePermission: false,
+      locationAlwaysAndWhenInUsePermission: 'Toura checks whether the truck moves during a pause or at a stop, also when the app is closed. Your route is not sent.',
       locationAlwaysPermission: false,
       motionUsagePermission: false,
       locationFullAccuracyPermission: false,
+      isIosBackgroundLocationEnabled: true,
+      isAndroidBackgroundLocationEnabled: true,
+      isAndroidForegroundServiceEnabled: true,
     });
   });
 
