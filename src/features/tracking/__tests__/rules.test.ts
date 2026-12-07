@@ -1,5 +1,6 @@
 import type { Coords, Tracking } from '../../../api/types';
 import {
+  MAX_SAMPLE_GAP_MS,
   PAUSE_ZONE_M,
   STANDING_STATUSES,
   distanceMeters,
@@ -7,6 +8,7 @@ import {
   initialState,
   needsLocationUpdates,
   onZoneExit,
+  syncState,
   regionsFor,
   type Action,
   type Sample,
@@ -62,9 +64,11 @@ describe('initialState and the target key', () => {
   it('starts empty, keyed by trip, pause and fence', () => {
     const s = initialState(target({ fence: { statusUlid: 'S1', center: BELGRADE } }));
     expect(s).toEqual({
-      targetKey: 'T1|P1|S1',
+      pauseKey: 'T1|P1',
+      fenceKey: 'T1|S1',
       pauseLeftZone: false,
       last: null,
+      prevSampleAt: null,
       movingSince: null,
       lastDriverAlertAt: null,
       movement: null,
@@ -79,7 +83,8 @@ describe('initialState and the target key', () => {
     expect(moved.movingSince).toBe(0);
     const t2 = target({ pause: { ulid: 'P2', startedAt: '2026-12-05T11:00:00Z', center: BELGRADE } });
     const r = evaluateSample(t2, moved, at(2, 10));
-    expect(r.state.targetKey).toBe('T1|P2|undefined');
+    expect(r.state.pauseKey).toBe('T1|P2');
+    expect(r.state.fenceKey).toBe('T1|');
     expect(r.state.movingSince).toBeNull();
     expect(r.actions).toEqual([]);
   });
@@ -169,7 +174,7 @@ describe('evaluateSample: movement during a pause', () => {
 
   it('rounds the reported speed', () => {
     const t = target();
-    const { state } = run(t, initialState(t), [at(0, 50.4), at(3, 50.4)]);
+    const { state } = run(t, initialState(t), [at(0, 50.4), at(1, 50.4), at(2, 50.4), at(3, 50.4)]);
     expect(state.movement?.speedKmh).toBe(50);
   });
 
@@ -198,7 +203,7 @@ describe('evaluateSample: movement during a pause', () => {
 
   it('keeps asking to report until the caller marks it sent, then stops', () => {
     const t = target();
-    const first = run(t, initialState(t), [at(0, 50), at(3, 50)]);
+    const first = run(t, initialState(t), [at(0, 50), at(1, 50), at(2, 50), at(3, 50)]);
     const again = evaluateSample(t, first.state, at(4, 50));
     expect(again.actions).toContainEqual({ type: 'report_movement' });
     const sent = evaluateSample(t, { ...again.state, movementSent: true }, at(5, 50));
@@ -208,7 +213,7 @@ describe('evaluateSample: movement during a pause', () => {
 
   it('keeps the report pending even when the truck has stopped', () => {
     const t = target();
-    const first = run(t, initialState(t), [at(0, 50), at(3, 50)]);
+    const first = run(t, initialState(t), [at(0, 50), at(1, 50), at(2, 50), at(3, 50)]);
     const stopped = evaluateSample(t, first.state, at(4, 0));
     expect(stopped.actions).toEqual([{ type: 'report_movement' }]);
   });
@@ -216,8 +221,8 @@ describe('evaluateSample: movement during a pause', () => {
   it('with movementSent already true the first alert has no report', () => {
     const t = target();
     const s = { ...initialState(t), movementSent: true };
-    const { all } = run(t, s, [at(0, 50), at(3, 50)]);
-    expect(all[1]).toEqual([{ type: 'alert_driver', loud: false }]);
+    const { all } = run(t, s, [at(0, 50), at(1, 50), at(2, 50), at(3, 50)]);
+    expect(all[3]).toEqual([{ type: 'alert_driver', loud: false }]);
   });
 
   it('without a pause target speed never alerts', () => {
@@ -233,3 +238,81 @@ describe('evaluateSample: movement during a pause', () => {
     expect(r.actions).toEqual([]);
   });
 });
+
+describe('syncState: two keys', () => {
+  const fenceA = { statusUlid: 'S1', center: BELGRADE };
+  const fenceB = { statusUlid: 'S2', center: BELGRADE };
+
+  it('a fence change during a pause keeps the pause state and resets fenceReminded', () => {
+    const t1 = target({ fence: fenceA });
+    const s1 = {
+      ...run(t1, initialState(t1), [at(0, 50), at(1, 50), at(2, 50), at(3, 50)]).state,
+      pauseLeftZone: true,
+      movementSent: true,
+      fenceReminded: true,
+    };
+    const t2 = target({ fence: fenceB });
+    const s2 = syncState(t2, s1);
+    expect(s2.fenceKey).toBe('T1|S2');
+    expect(s2.fenceReminded).toBe(false);
+    expect(s2.pauseLeftZone).toBe(true);
+    expect(s2.movementSent).toBe(true);
+    expect(s2.lastDriverAlertAt).toBe(3 * MIN);
+    expect(s2.movement).not.toBeNull();
+  });
+
+  it('a new pause resets the pause fields and keeps fenceReminded for the same fence', () => {
+    const t1 = target({ fence: fenceA });
+    const s1 = { ...run(t1, initialState(t1), [at(0, 50), at(1, 50), at(2, 50), at(3, 50)]).state, pauseLeftZone: true, movementSent: true, fenceReminded: true };
+    const t2 = target({ fence: fenceA, pause: { ulid: 'P2', startedAt: '2026-12-05T11:00:00Z', center: BELGRADE } });
+    const s2 = syncState(t2, s1);
+    expect(s2).toMatchObject({ pauseKey: 'T1|P2', pauseLeftZone: false, last: null, movingSince: null, lastDriverAlertAt: null, movement: null, movementSent: false, fenceReminded: true });
+  });
+});
+
+describe('evaluateSample: gaps and restarts', () => {
+  it('a gap over 2 min restarts the sustain', () => {
+    expect(MAX_SAMPLE_GAP_MS).toBe(2 * MIN);
+    const t = target();
+    const samples = [at(0, 50), at(10, 50)];
+    for (let m = 10.5; m <= 13; m += 0.5) samples.push(at(m, 50));
+    const { all } = run(t, initialState(t), samples);
+    expect(all.slice(0, 2).flat()).toEqual([]);
+    expect(all.slice(2, -1).flat()).toEqual([]);
+    expect(all[all.length - 1]).toEqual([{ type: 'alert_driver', loud: false }, { type: 'report_movement' }]);
+  });
+
+  it('a noisy fast sample then a real one 5 min later does not alert', () => {
+    const t = target();
+    const { all } = run(t, initialState(t), [at(0, 200), at(5, 50)]);
+    expect(all.flat()).toEqual([]);
+  });
+
+  it('repeats loud at 8 and 13 min of continuous movement', () => {
+    const t = target();
+    const { all } = run(t, initialState(t), Array.from({ length: 14 }, (_, m) => at(m, 50)));
+    const loud = all.map((a, m) => (a.some((x) => x.type === 'alert_driver' && x.loud) ? m : -1)).filter((m) => m >= 0);
+    expect(loud).toEqual([8, 13]);
+    expect(all[3][0]).toEqual({ type: 'alert_driver', loud: false });
+  });
+
+  it('after a stop, the next sustained movement waits for driver_repeat_min since the last alert', () => {
+    const t = target();
+    const first = run(t, initialState(t), [at(0, 50), at(1, 50), at(2, 50), at(3, 50)]).state; // alert at 3
+    const stopped = evaluateSample(t, first, at(4, 0));
+    expect(stopped.state.movingSince).toBeNull();
+    expect(stopped.state.lastDriverAlertAt).toBe(3 * MIN);
+    // moving again from 5; sustained at 8 and 5 min since the alert -> loud
+    const { all } = run(t, stopped.state, [at(5, 50), at(6, 50), at(7, 50), at(8, 50)]);
+    expect(all[2].some((a) => a.type === 'alert_driver')).toBe(false);
+    expect(all[3].filter((a) => a.type === 'alert_driver')).toEqual([{ type: 'alert_driver', loud: true }]);
+  });
+
+  it('after a stop, sustained movement before driver_repeat_min has passed stays quiet', () => {
+    const t = target();
+    const s = { ...initialState(t), lastDriverAlertAt: 3 * MIN, movementSent: true };
+    const { all } = run(t, s, [at(4, 50), at(5, 50), at(6, 50), at(7, 50)]);
+    expect(all.flat()).toEqual([]);
+  });
+});
+

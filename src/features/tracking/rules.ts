@@ -13,11 +13,15 @@ export interface TrackingTarget {
 export interface Sample { at: number; coords: Coords; speedMps: number | null }
 
 export interface TrackingState {
-  /** `${tripUlid}|${pause?.ulid}|${fence?.statusUlid}`; a new key resets the rest. */
-  targetKey: string;
+  /** `${tripUlid}|${pause?.ulid ?? ''}`; a change resets the pause fields below. */
+  pauseKey: string;
+  /** `${tripUlid}|${fence?.statusUlid ?? ''}`; a change resets only `fenceReminded`. */
+  fenceKey: string;
   /** The phone left the pause's zone: location updates run from then on. */
   pauseLeftZone: boolean;
   last: Sample | null;
+  /** Time of the previous sample, for spotting a gap that must restart the sustain. */
+  prevSampleAt: number | null;
   movingSince: number | null;
   lastDriverAlertAt: number | null;
   /** The report to send. */
@@ -37,25 +41,52 @@ export const STANDING_STATUSES: StatusKindCode[] = ['awaiting_loading', 'loading
 export const PAUSE_ZONE_M = 300;
 
 const MIN_MS = 60_000;
+/** A moving sample this far after the previous one cannot extend the sustain: it restarts it. */
+export const MAX_SAMPLE_GAP_MS = 2 * 60_000;
 /** A speed derived from two samples needs them at least this far apart. */
 const DERIVE_MIN_GAP_MS = 10_000;
 const EARTH_RADIUS_M = 6_371_000;
 
-function keyOf(target: TrackingTarget): string {
-  return `${target.tripUlid}|${target.pause?.ulid}|${target.fence?.statusUlid}`;
+const pauseKeyOf = (t: TrackingTarget): string => `${t.tripUlid}|${t.pause?.ulid ?? ''}`;
+const fenceKeyOf = (t: TrackingTarget): string => `${t.tripUlid}|${t.fence?.statusUlid ?? ''}`;
+
+const EMPTY_STATE: TrackingState = {
+  pauseKey: '',
+  fenceKey: '',
+  pauseLeftZone: false,
+  last: null,
+  prevSampleAt: null,
+  movingSince: null,
+  lastDriverAlertAt: null,
+  movement: null,
+  movementSent: false,
+  fenceReminded: false,
+};
+
+/** The state with the parts whose key changed reset: a new pause resets the pause fields, a new fence only `fenceReminded`. */
+export function syncState(target: TrackingTarget, state: TrackingState): TrackingState {
+  const pauseKey = pauseKeyOf(target);
+  const fenceKey = fenceKeyOf(target);
+  let next = state;
+  if (state.pauseKey !== pauseKey) {
+    next = {
+      ...next,
+      pauseKey,
+      pauseLeftZone: false,
+      last: null,
+      prevSampleAt: null,
+      movingSince: null,
+      lastDriverAlertAt: null,
+      movement: null,
+      movementSent: false,
+    };
+  }
+  if (state.fenceKey !== fenceKey) next = { ...next, fenceKey, fenceReminded: false };
+  return next;
 }
 
 export function initialState(target: TrackingTarget): TrackingState {
-  return {
-    targetKey: keyOf(target),
-    pauseLeftZone: false,
-    last: null,
-    movingSince: null,
-    lastDriverAlertAt: null,
-    movement: null,
-    movementSent: false,
-    fenceReminded: false,
-  };
+  return syncState(target, EMPTY_STATE);
 }
 
 /** `pause:<ulid>` (PAUSE_ZONE_M around pause.center, when there is one) and `status:<ulid>` (static_fence_m around fence.center). */
@@ -74,7 +105,7 @@ export function regionsFor(target: TrackingTarget): Region[] {
 
 /** The system saw the phone leave a zone. */
 export function onZoneExit(target: TrackingTarget, state: TrackingState, identifier: string): { state: TrackingState; actions: Action[] } {
-  const current = state.targetKey === keyOf(target) ? state : initialState(target);
+  const current = syncState(target, state);
   if (target.fence && identifier === `status:${target.fence.statusUlid}` && !current.fenceReminded) {
     return { state: { ...current, fenceReminded: true }, actions: [{ type: 'fence_reminder' }] };
   }
@@ -109,7 +140,7 @@ function speedKmh(state: TrackingState, sample: Sample): number | null {
 }
 
 export function evaluateSample(target: TrackingTarget, state: TrackingState, sample: Sample): { state: TrackingState; actions: Action[] } {
-  const base = state.targetKey === keyOf(target) ? state : initialState(target);
+  const base = syncState(target, state);
   if (!target.pause) return { state: base, actions: [] };
 
   const { pause_speed_kmh, pause_sustain_min, driver_repeat_min } = target.tracking;
@@ -118,13 +149,16 @@ export function evaluateSample(target: TrackingTarget, state: TrackingState, sam
   // The anchor for a derived speed moves only once it is old enough, so samples a few seconds apart still reach the 10 s gap.
   const last = base.last === null || sample.at - base.last.at >= DERIVE_MIN_GAP_MS ? sample : base.last;
 
-  const next: TrackingState = { ...base, last };
+  const next: TrackingState = { ...base, last, prevSampleAt: sample.at };
   const actions: Action[] = [];
 
   if (!moving) {
     next.movingSince = null;
   } else {
-    next.movingSince = base.movingSince ?? sample.at;
+    // A gap since the previous sample restarts the sustain; after a stop movingSince is null, lastDriverAlertAt is kept,
+    // so the next sustained movement alerts loud once driver_repeat_min has passed since the last alert (and waits until then).
+    const gap = base.prevSampleAt !== null && sample.at - base.prevSampleAt > MAX_SAMPLE_GAP_MS;
+    next.movingSince = gap ? sample.at : (base.movingSince ?? sample.at);
     if (sample.at - next.movingSince >= pause_sustain_min * MIN_MS) {
       if (base.lastDriverAlertAt === null) {
         actions.push({ type: 'alert_driver', loud: false });
