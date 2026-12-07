@@ -5,7 +5,7 @@ import type {
   LoginResult, MyVehicles, NewCrossing, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
 } from '../types';
 import { CMR_SAMPLE_PDF_BASE64, CMR_SAMPLE_PNG_BASE64 } from './cmrSample';
-import { SCENARIOS,type ScenarioData, type ScenarioId } from './scenarios';
+import { SCENARIOS, type ScenarioData, type ScenarioId } from './scenarios';
 import { MOCK_PDFJS, MOCK_TRACKING } from './scenarios/base';
 
 export interface MockApiOptions {

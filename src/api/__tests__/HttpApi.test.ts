@@ -2,7 +2,7 @@ import { File } from 'expo-file-system';
 
 import type { ServiceToken } from '../config';
 import { ApiError } from '../errors';
-import { HttpApi, REQUEST_TIMEOUT_MS, TOKEN_REFRESH_AFTER_MS, UPLOAD_TIMEOUT_MS } from '../http/HttpApi';
+import { CMR_TIMEOUT_MS, HttpApi, REQUEST_TIMEOUT_MS, TOKEN_REFRESH_AFTER_MS, UPLOAD_TIMEOUT_MS } from '../http/HttpApi';
 import type { TokenStore } from '../http/tokenStore';
 import { createQueryClient } from '../queryClient';
 import { addSink, isLogged } from '@/log/logger';
@@ -513,6 +513,27 @@ describe('HttpApi auth and headers', () => {
       expect(settled).toBe(false);
       await jest.advanceTimersByTimeAsync(UPLOAD_TIMEOUT_MS - REQUEST_TIMEOUT_MS);
       await outcome;
+    });
+
+    it('gives the CMR download 90 s, while a JSON request still fails at 20 s', async () => {
+      expect(CMR_TIMEOUT_MS).toBe(90_000);
+      const { api } = setup(never, 'tok');
+      let settled = false;
+      const download = api.cmrFile('T1').catch((e: unknown) => {
+        settled = true;
+        throw e;
+      });
+      const downloadOutcome = expect(download).rejects.toMatchObject({ code: 'network' });
+      const jsonOutcome = expect(api.cabin()).rejects.toMatchObject({ code: 'network' });
+
+      await jest.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+      await jsonOutcome;
+      expect(settled).toBe(false);
+
+      await jest.advanceTimersByTimeAsync(CMR_TIMEOUT_MS - REQUEST_TIMEOUT_MS - 1);
+      expect(settled).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+      await downloadOutcome;
     });
   });
 
@@ -1052,5 +1073,56 @@ describe('HttpApi CMR file', () => {
     }
     expect(events.length).toBeGreaterThan(0);
     expect(JSON.stringify(events)).not.toContain('JVBERg');
+  });
+
+  describe('reading the file', () => {
+    const removers: (() => void)[] = [];
+    const attach = () => {
+      const events: LogEvent[] = [];
+      removers.push(addSink({ write: (e) => void events.push(e) }));
+      return events;
+    };
+    afterEach(() => {
+      while (removers.length) removers.pop()?.();
+      jest.useRealTimers();
+    });
+
+    /** A 200 PDF answer whose body read is `read` (headers arrived, the bytes did not). */
+    const answer = (read: () => Promise<ArrayBuffer>) =>
+      ({ status: 200, ok: true, headers: { get: () => 'application/pdf' }, arrayBuffer: read }) as unknown as Response;
+
+    it('a connection lost while the file is read is network, logged once without the bytes or the URL', async () => {
+      const events = attach();
+      const { api } = setup(() => answer(() => Promise.reject(new TypeError('Network request failed'))), 'tok-1');
+
+      const thrown = await api.cmrFile('T1').catch((e: unknown) => e);
+
+      expect(thrown).toBeInstanceOf(ApiError);
+      expect(thrown).toMatchObject({ code: 'network' });
+      expect(isLogged(thrown)).toBe(true);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        severity: 'error', source: 'api', area: 'cmr.load', message: 'file not received',
+        http: { method: 'GET', route: '/trips/{trip}/cmr', status: 200 }, error: { message: 'Network request failed' },
+      });
+      expect(JSON.stringify(events)).not.toContain('x.test/api');
+    });
+
+    it('a timeout while the file is read is network, logged once (by the timeout)', async () => {
+      jest.useFakeTimers();
+      const events = attach();
+      const { api } = setup((_url, init) => answer(() => new Promise<ArrayBuffer>((_, reject) => {
+        (init.signal as AbortSignal).addEventListener('abort', () => reject(new TypeError('aborted')));
+      })), 'tok-1');
+
+      const caught = api.cmrFile('T1').catch((e: unknown) => e);
+      await jest.advanceTimersByTimeAsync(CMR_TIMEOUT_MS);
+      const thrown = await caught;
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(thrown).toMatchObject({ code: 'network' });
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ severity: 'error', area: 'cmr.load', message: 'timed out after 90000 ms' });
+    });
   });
 });

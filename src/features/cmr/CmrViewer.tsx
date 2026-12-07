@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ComponentType, type Ref } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type ComponentType, type Ref } from 'react';
 import { ActivityIndicator, Image, Platform, ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import { WebView, type WebViewProps } from 'react-native-webview';
 
@@ -12,8 +12,16 @@ const PDF_PREFIX = 'data:application/pdf;base64,';
  * asking `onShouldStartLoadWithRequest`. `*` sends every URL to our exact check instead, which refuses all but the page.
  */
 const EVERY_URL_TO_OUR_CHECK = ['*'];
-/** How long the Android page may stay silent (no page drawn yet) after it loaded before the viewer gives up. */
+/**
+ * How long the Android page may stay silent (not loaded, or no page drawn yet) before the viewer gives up: counted
+ * from mount, and again from the load and from each drawn page.
+ */
 const PAGE_SILENCE_MS = 30_000;
+/**
+ * Replaces the library's own error view (technical English: domain, code, description). A failure calls `onFail`
+ * at once, which swaps the viewer for the screen's error state with Try again.
+ */
+const noErrorView = () => <View />;
 
 /** The part of the WebView's ref the Android viewer uses. */
 interface WebViewHandle { postMessage: (data: string) => void }
@@ -33,8 +41,10 @@ export function canShowCmr(file: CmrFile, pdfjs: Pdfjs): boolean {
 /**
  * The CMR file, shown in the screen only: nothing is saved, shared or opened elsewhere. An image zooms by pinch
  * (iOS `ScrollView` zoom). A PDF on iPhone opens in a WebView that runs no script and loads nothing but its own
- * `data:` URL; on Android in the server's pdf.js page (see `pdfjsPage`). `onFail` is called when the Android page
- * cannot show the file; a file this phone cannot show renders nothing.
+ * `data:` URL; on Android in the server's pdf.js page (see `pdfjsPage`). `onFail` is called when a viewer cannot
+ * show the file (a load error, a crashed web process, an image that does not decode); a file this phone cannot show
+ * renders nothing. Every WebView error goes to our own callback, so the library never `console.warn`s the event
+ * (its URL is the whole `data:` file on iPhone).
  */
 export function CmrViewer({ file, pdfjs, onFail }: { file: CmrFile; pdfjs: Pdfjs; onFail: () => void }) {
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -57,6 +67,10 @@ export function CmrViewer({ file, pdfjs, onFail }: { file: CmrFile; pdfjs: Pdfjs
         allowsLinkPreview={false}
         dataDetectorTypes="none"
         incognito
+        onError={onFail}
+        onHttpError={onFail}
+        onContentProcessDidTerminate={onFail}
+        renderError={noErrorView}
         style={styles.fill}
       />
     );
@@ -68,7 +82,7 @@ export function CmrViewer({ file, pdfjs, onFail }: { file: CmrFile; pdfjs: Pdfjs
 
   return (
     <ScrollView style={styles.fill} onLayout={onLayout} maximumZoomScale={4} minimumZoomScale={1} centerContent bouncesZoom contentContainerStyle={styles.zoomContent}>
-      <Image testID="cmr-image" source={{ uri: `data:${file.mime};base64,${file.base64}` }} resizeMode="contain" style={{ width: size.width, height: size.height }} />
+      <Image testID="cmr-image" source={{ uri: `data:${file.mime};base64,${file.base64}` }} resizeMode="contain" onError={onFail} style={{ width: size.width, height: size.height }} />
     </ScrollView>
   );
 }
@@ -77,7 +91,8 @@ export function CmrViewer({ file, pdfjs, onFail }: { file: CmrFile; pdfjs: Pdfjs
  * Android: the pdf.js page at the module's https origin (a secure context, so the page can hash the worker). The page
  * may load nothing else as a document; the file goes in only by `postMessage` once the page has loaded, never in the
  * HTML or a URL. The page answers `progress` (a page drawn), `ready` or `error`; anything else is ignored and nothing
- * from it is shown or logged. A spinner covers the page until `ready`; 30 s without a word after the load is a failure.
+ * from it is shown or logged. A spinner covers the page until `ready`; 30 s without a word (counted from mount, from
+ * the load and from each drawn page) is a failure.
  */
 function PdfjsViewer({ base64, pdfjs, onFail }: { base64: string; pdfjs: Pdfjs; onFail: () => void }) {
   const webview = useRef<WebViewHandle>(null);
@@ -88,7 +103,10 @@ function PdfjsViewer({ base64, pdfjs, onFail }: { base64: string; pdfjs: Pdfjs; 
   const page = useMemo(() => ({ html: pdfjsPage(pdfjs), baseUrl: pdfjsOrigin(pdfjs) ?? '' }), [pdfjs]);
   const origin = page.baseUrl;
 
+  /** The wait starts on mount, so a page whose load never ends (a module request that hangs) still fails at 30 s. */
+  const startWaiting = useEffectEvent(() => waitForPage());
   useEffect(() => {
+    startWaiting();
     const timer = silence;
     return () => {
       if (timer.current) clearTimeout(timer.current);
@@ -150,7 +168,9 @@ function PdfjsViewer({ base64, pdfjs, onFail }: { base64: string; pdfjs: Pdfjs; 
         }}
         onMessage={(event) => onPageMessage(event.nativeEvent.data)}
         onError={fail}
+        onHttpError={fail}
         onRenderProcessGone={fail}
+        renderError={noErrorView}
         style={styles.fill}
       />
       {ready ? null : <ActivityIndicator testID="cmr-pdf-loading" style={StyleSheet.absoluteFill} pointerEvents="none" />}

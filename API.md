@@ -22,6 +22,12 @@ All timestamps are ISO-8601 UTC. All identifiers are ULIDs (26 letters or digits
 - Tokens: one Sanctum token per `device_name` (the phone model); the app replaces it with `POST /token/refresh` every 3 days (task 17), and the server revokes a token after 60 days without use. The app also revokes a token it still holds (`POST /logout`) before logging in again.
 - The CMR is fetched with the token from `GET /trips/{trip}/cmr` (task 18) and shown only inside the app; there is no URL for it and the token never goes into a URL.
 - A PDF CMR on Android is drawn by the server's pdf.js (`cabin.pdfjs`) in a WebView page at the module's origin. The app builds the page only from `https:` URLs and base64 hashes; the page's CSP allows scripts only from the module's origin plus its own inline script (by hash), and fetches only from the worker's origin. The module loads through `<script type="module" integrity="sha384-{module_sha384}">`, so the browser refuses it on a mismatch; the worker is fetched, its SHA-384 compared with `worker_sha384`, and only those checked bytes run as the worker. The file reaches the page only by message, never in the HTML or a URL. A mismatch, a failed load, 30 s without a drawn page, or pins that are not usable show „The CMR could not be opened.” with „Try again”. Usable pins: `https://` URLs on the default port (an explicit `:443` is fine) and hashes of exactly 64 base64 characters. Serve both files at stable URLs, without redirects, and change the hashes in the cabin together with the files. No viewer (iOS or Android) follows a link or opens anything outside the app.
+  - **Public, outside Cloudflare Access.** The WebView loads `module_url` (a `<script>` tag) and `worker_url` (a `fetch` with `credentials: 'omit'`, `redirect: 'error'`) itself: it cannot send the service-token headers and sends no cookies. Both paths must answer `200` with the file to a plain request with no headers and no cookies — in Cloudflare Access, a **Bypass** policy for the pdf.js path (e.g. `/vendor/pdfjs/*`) on every host that serves it, staging included. A login page or a redirect from Access fails the integrity or `redirect: 'error'` check, and every Android PDF shows „The CMR could not be opened.”
+  - **Content type.** `module_url` with a JavaScript type, `Content-Type: text/javascript` (a module script of any other type is refused). The worker's type does not matter: the page runs the checked bytes from its own `text/javascript` blob.
+  - **CORS.** The page's origin is the module's origin (`https://host` of `module_url`), and both files are requested in CORS mode (`<script type="module" crossorigin="anonymous">`, and `fetch`). So:
+    - `module_url`: same origin as the page, so no CORS header is required. Send `Access-Control-Allow-Origin: *` anyway: it is harmless for a public file and keeps the module loading if a WebView treats the page as cross-origin.
+    - `worker_url` on the module's origin: same as above.
+    - `worker_url` on another origin: it **must** send `Access-Control-Allow-Origin: *` (or exactly the module's origin, e.g. `https://api.example.com`, then also `Vary: Origin`). Not `Access-Control-Allow-Credentials` (no credentials are sent). The request is a simple `GET` with no custom headers, so there is no preflight (`OPTIONS`) to answer.
 - The CMR upload: ignore the client's file name and mime type and check the content (JPG, JPEG or PDF, up to 10 MB). The app re-encodes photos as JPEG (no EXIF) and refuses PDFs over 10 MB before uploading.
 
 ## Errors
@@ -39,7 +45,7 @@ Every non-2xx under `/api/v1` is JSON `{ "code": "<code>", "params": { ... } }`.
 | 5xx | `server.error` | `ApiError('server.error')` |
 | any other 4xx | `request.invalid` | `ApiError('request.invalid')` |
 | non-JSON answer (Cloudflare's own page) | — | 5xx → `unknown`; 429 → `auth.throttled` with `seconds: '60'`; anything else, a non-JSON 401 included → `access.denied` („Update the app.”). Never a session verdict, so the token is kept (only a JSON 401 ends the session) |
-| no response, or none within 20 s (90 s for `complete`) | — | `ApiError('network')` |
+| no response, or none within 20 s (90 s for `complete` and for `GET /trips/{trip}/cmr`, body included); a CMR body that stops arriving | — | `ApiError('network')` |
 
 Rules the app applies to every error body:
 

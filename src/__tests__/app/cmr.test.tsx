@@ -1,4 +1,5 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { focusManager } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Linking, Platform } from 'react-native';
 
 import { ApiError } from '@/api/errors';
@@ -238,18 +239,57 @@ describe('CMR screen', () => {
       expect(screen.getByTestId('webview')).toBeOnTheScreen();
     });
 
+    it('starts waiting on mount: a page that never ends loading fails after 30 s', async () => {
+      await renderCmr(PDF);
+      const webview = await screen.findByTestId('webview');
+      expect(screen.getByTestId('cmr-pdf-loading')).toBeOnTheScreen();
+
+      await advance(29_900);
+      expect(screen.queryByText('The CMR could not be opened.')).toBeNull();
+      expect(webview.props.methods.postMessage).not.toHaveBeenCalled();
+
+      await advance(100);
+      expect(screen.getByText('The CMR could not be opened.')).toBeOnTheScreen();
+      expect(screen.getByText('Try again')).toBeOnTheScreen();
+      expect(screen.queryByTestId('webview')).toBeNull();
+    });
+
+    it('starts the 30 s again when the page has loaded', async () => {
+      await renderCmr(PDF);
+      const webview = await screen.findByTestId('webview');
+
+      await advance(20_000);
+      await act(async () => {
+        webview.props.onLoadEnd({ nativeEvent: { url: `${ORIGIN}/` } });
+      });
+      await advance(29_900);
+      expect(screen.queryByText('The CMR could not be opened.')).toBeNull();
+
+      await advance(100);
+      expect(screen.getByText('The CMR could not be opened.')).toBeOnTheScreen();
+    });
+
     it('stops waiting when the page says error: the old wait never brings the error back after Try again', async () => {
       const webview = await loadedPage();
 
       await say(webview, '{"type":"error"}');
       expect(screen.getByText('The CMR could not be opened.')).toBeOnTheScreen();
 
-      // The new viewer has not loaded (no wait of its own); only a leftover wait could fail it.
+      // The new viewer waits on its own; its page loads at 20 s, so it may wait until 50 s. A leftover wait of the
+      // old viewer (due at 30 s) is the only thing that could fail it before then.
       await fireEvent.press(screen.getByText('Try again'));
-      expect(await screen.findByTestId('webview')).toBeOnTheScreen();
-      await advance(60_000);
+      const again = await screen.findByTestId('webview');
+      await advance(20_000);
+      await act(async () => {
+        again.props.onLoadEnd({ nativeEvent: { url: `${ORIGIN}/` } });
+      });
+      await advance(29_900);
       expect(screen.getByTestId('webview')).toBeOnTheScreen();
       expect(screen.queryByText('The CMR could not be opened.')).toBeNull();
+
+      // Its own wait still ends it.
+      await advance(100);
+      expect(screen.getByText('The CMR could not be opened.')).toBeOnTheScreen();
     });
 
     it('stops waiting when the viewer goes away (unmount)', async () => {
@@ -271,7 +311,65 @@ describe('CMR screen', () => {
     });
   });
 
-  it.each(['onError', 'onRenderProcessGone'])('shows the error state, not a blank WebView, on the Android WebView’s %s', async (callback) => {
+  it.each(['onError', 'onHttpError', 'onContentProcessDidTerminate'])('shows the error state with Try again, not a blank or technical view, on the iPhone PDF WebView’s %s', async (callback) => {
+    await renderCmr(PDF);
+
+    const webview = await screen.findByTestId('webview');
+    await act(async () => {
+      webview.props[callback]({ nativeEvent: { url: webview.props.source.uri, code: -1, description: 'failed' } });
+    });
+
+    expect(await screen.findByText('The CMR could not be opened.')).toBeOnTheScreen();
+    expect(screen.getByText('Try again')).toBeOnTheScreen();
+    expect(screen.queryByTestId('webview')).toBeNull();
+  });
+
+  it.each(['ios', 'android'] as const)('on %s the library’s own error view (technical text) is never drawn', async (os) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    await renderCmr(PDF);
+
+    const webview = await screen.findByTestId('webview');
+    expect(webview.props.renderError).toEqual(expect.any(Function));
+    render(webview.props.renderError('NSURLErrorDomain', -1100, 'The requested URL was not found'));
+    expect(screen.queryByText(/Error loading page|NSURLErrorDomain|-1100|not found/)).toBeNull();
+  });
+
+  it.each(['ios', 'android'] as const)('on %s an image that cannot be decoded shows the error state with Try again', async (os) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    await renderCmr({ mime: 'image/png', base64: 'iVBORw0KGgo=' });
+
+    const image = await screen.findByTestId('cmr-image');
+    await act(async () => {
+      image.props.onError({ nativeEvent: { error: 'decode failed' } });
+    });
+
+    expect(await screen.findByText('The CMR could not be opened.')).toBeOnTheScreen();
+    expect(screen.getByText('Try again')).toBeOnTheScreen();
+    expect(screen.queryByTestId('cmr-image')).toBeNull();
+  });
+
+  it('does not download the file again when the app comes back to the foreground with the screen open', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      const { spy } = await renderCmr({ mime: 'image/png', base64: 'iVBORw0KGgo=' });
+      await screen.findByTestId('cmr-image');
+      expect(spy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+        await jest.advanceTimersByTimeAsync(1000);
+      });
+
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('cmr-image')).toBeOnTheScreen();
+    } finally {
+      focusManager.setFocused(undefined);
+      jest.useRealTimers();
+    }
+  });
+
+  it.each(['onError', 'onHttpError', 'onRenderProcessGone'])('shows the error state, not a blank WebView, on the Android WebView’s %s', async (callback) => {
     jest.replaceProperty(Platform, 'OS', 'android');
     await renderCmr(PDF);
 

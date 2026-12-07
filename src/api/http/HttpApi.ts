@@ -30,6 +30,8 @@ type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 export const REQUEST_TIMEOUT_MS = 20_000;
 /** The CMR upload (a photo or PDF over a weak signal) gets longer. */
 export const UPLOAD_TIMEOUT_MS = 90_000;
+/** So does the CMR download (up to 10 MB, headers and body together, often on roaming). */
+export const CMR_TIMEOUT_MS = 90_000;
 
 /** A token older than this is swapped for a fresh one (the server revokes tokens unused for 60 days). */
 export const TOKEN_REFRESH_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
@@ -83,17 +85,22 @@ interface CallInfo {
 
 const CMR_MIMES: readonly CmrMime[] = ['application/pdf', 'image/jpeg', 'image/png'];
 const CMR_ACCEPT = `${CMR_MIMES.join(', ')}, application/json`;
-const BASE64_SLICE = 32 * 1024;
+/** Bytes per `String.fromCharCode` call: well below Hermes' argument limits. */
+const BASE64_SLICE = 8192;
 
 /** The media type of a Content-Type header: no parameters, lower case. */
 const mediaType = (contentType: string): string => contentType.split(';')[0].trim().toLowerCase();
 
-/** Bytes as base64: `String.fromCharCode` over slices (a single spread would overflow the call stack), then `btoa`. */
+/**
+ * Bytes as base64: `String.fromCharCode` over 8 KiB slices (one call for the whole file would overflow the stack),
+ * then `btoa`. `apply` takes the typed array as it is, without iterating it like a spread.
+ */
 function toBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   let binary = '';
   for (let i = 0; i < bytes.length; i += BASE64_SLICE) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + BASE64_SLICE));
+    const slice = bytes.subarray(i, i + BASE64_SLICE);
+    binary += String.fromCharCode.apply(null, slice as unknown as number[]);
   }
   return btoa(binary);
 }
@@ -222,7 +229,7 @@ export class HttpApi implements Api {
 
     // A file call's 2xx is the file itself; every other answer (401 above, errors, Cloudflare pages) takes the rules below.
     if (call.file && response.ok) {
-      return (await this.readFile(call, started, status, contentType, response)) as T;
+      return (await this.readFile(call, started, status, contentType, response, signal)) as T;
     }
 
     // The API answers JSON (or a bodiless 204). Anything else below 500 is Cloudflare Access's own page (never a session
@@ -248,8 +255,11 @@ export class HttpApi implements Api {
     }
   }
 
-  /** A 2xx file answer as base64; any other content type is an unknown error. The bytes are never logged. */
-  private async readFile(call: CallInfo, started: number, status: number, contentType: string, response: Response): Promise<CmrFile> {
+  /**
+   * A 2xx file answer as base64; any other content type is an unknown error. A body that stops arriving (a dropped
+   * connection, the timeout's abort) is `network`. The bytes are never logged.
+   */
+  private async readFile(call: CallInfo, started: number, status: number, contentType: string, response: Response, signal: AbortSignal): Promise<CmrFile> {
     const mime = mediaType(contentType);
     const known = CMR_MIMES.find((m) => m === mime);
     if (known === undefined) {
@@ -260,7 +270,21 @@ export class HttpApi implements Api {
       });
       throw error;
     }
-    const base64 = toBase64(await response.arrayBuffer());
+    let buffer: ArrayBuffer;
+    try {
+      buffer = await response.arrayBuffer();
+    } catch (e) {
+      // The caller gets this very object, so the once-per-error rule sees it as logged; a timeout is logged by `request`.
+      const error = new ApiError('network');
+      if (!signal.aborted) {
+        log.error({
+          source: 'api', area: call.area, message: 'file not received', http: httpFields(call, started, { status }),
+          error: errorFields(e), cause: error,
+        });
+      }
+      throw error;
+    }
+    const base64 = toBase64(buffer);
     log.debug({ source: 'api', area: call.area, message: 'request ok', http: httpFields(call, started, { status }) });
     return { mime: known, base64 };
   }
@@ -527,7 +551,7 @@ export class HttpApi implements Api {
   }
 
   cmrFile(tripUlid: Ulid): Promise<CmrFile> {
-    return this.request('GET', '/trips/{trip}/cmr', { area: 'cmr.load', params: { trip: tripUlid }, file: true });
+    return this.request('GET', '/trips/{trip}/cmr', { area: 'cmr.load', params: { trip: tripUlid }, file: true, timeoutMs: CMR_TIMEOUT_MS });
   }
 
   pauseKinds(tripUlid: Ulid): Promise<PauseKind[]> {

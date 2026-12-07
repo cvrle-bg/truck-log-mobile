@@ -68,7 +68,11 @@ export function usePauseKinds(tripUlid: Ulid | null) {
   });
 }
 
-/** The CMR file: not kept (`gcTime: 0`) so the bytes leave memory when the screen closes; a failure is retried by the user. */
+/**
+ * The CMR file: not kept (`gcTime: 0`) so the bytes leave memory when the screen closes and each open fetches it
+ * fresh; never stale while the screen is open, so coming back to the app does not download it again. A failure is
+ * retried by the user.
+ */
 export function useCmrFile(tripUlid: Ulid) {
   const api = useApi();
   return useQuery({
@@ -76,7 +80,7 @@ export function useCmrFile(tripUlid: Ulid) {
     queryFn: () => api.cmrFile(tripUlid),
     enabled: tripUlid !== '',
     gcTime: 0,
-    staleTime: 0,
+    staleTime: Infinity,
     retry: false,
   });
 }
