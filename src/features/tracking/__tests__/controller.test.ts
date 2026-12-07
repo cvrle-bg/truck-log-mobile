@@ -2,12 +2,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { waitFor } from '@testing-library/react-native';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
-import { Alert, type AlertButton } from 'react-native';
+import { Alert, Linking, Platform, type AlertButton } from 'react-native';
 
 import { MockApi } from '@/api/mock/MockApi';
 import { signOutLocally } from '@/api/session';
 import type { Cabin, Coords, PauseKind, StatusKindCode, Tracking } from '@/api/types';
 import { addSink } from '@/log/logger';
+import { setLocale } from '@/i18n/t';
 import type { LogEvent } from '@/log/types';
 import { createTestQueryClient } from '@/test/renderWithProviders';
 
@@ -39,8 +40,8 @@ const pauseTarget = (center: Coords | null): TrackingTarget => ({
   tripUlid: 'T1', pause: { ulid: 'P1', startedAt: '2026-12-05T10:00:00Z', center }, fence: null, tracking: TRACKING,
 });
 
-/** Answers the explanation Alert by pressing the button with this label. */
-function answerAlert(label: 'Not now' | 'Continue') {
+/** Answers every Alert by pressing the button with this label. */
+function answerAlert(label: string) {
   return jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons?: AlertButton[]) => {
     buttons?.find((button) => button.text === label)?.onPress?.();
   });
@@ -278,6 +279,105 @@ describe('syncTracking', () => {
 
     expect(events.filter((e) => e.area === 'tracking.sync')).toMatchObject([{ severity: 'error' }]);
     expect(JSON.stringify(events)).not.toContain('44.7866');
+  });
+});
+
+describe('Android: location updates from the pause start', () => {
+  beforeEach(() => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+  });
+
+  it('a pause with a center: location updates start at once (the zone is kept too)', async () => {
+    answerAlert('Not now');
+
+    await syncTracking(pauseTarget(HERE));
+
+    expect(Location.startLocationUpdatesAsync).toHaveBeenCalledWith(LOCATION_TASK, expect.objectContaining({
+      foregroundService: { notificationTitle: 'Toura watches the truck during the pause', notificationBody: 'You are warned only if the truck starts to drive.', killServiceOnDestroy: false },
+    }));
+    expect(Location.startGeofencingAsync).toHaveBeenCalledWith(ZONE_TASK, [expect.objectContaining({ identifier: 'pause:P1' })]);
+  });
+
+  it('only a fence (no pause): no location updates', async () => {
+    await syncTracking({ ...pauseTarget(HERE), pause: null, fence: { statusUlid: 'S1', center: HERE } });
+
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+  });
+
+  it('the battery offer: once ever, after the updates started; not for the next sync, the next pause or after a sign-out', async () => {
+    const alert = answerAlert('Not now');
+
+    await syncTracking(pauseTarget(HERE));
+    await waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
+    expect(alert.mock.calls[0][0]).toBe('So tracking does not stop');
+    expect(alert.mock.calls[0][1]).toBe("Android may stop tracking during a pause to save battery. In Toura's settings, choose Battery → Unrestricted.");
+    expect(alert.mock.calls[0][2]?.map((button) => button.text)).toEqual(['Not now', 'Open settings']);
+    expect(jest.mocked(Location.startLocationUpdatesAsync).mock.invocationCallOrder[0]).toBeLessThan(alert.mock.invocationCallOrder[0]);
+
+    await syncTracking(pauseTarget(HERE));
+    await syncTracking({ ...pauseTarget(HERE), pause: { ulid: 'P2', startedAt: '2026-12-05T12:00:00Z', center: HERE } });
+    await stopTracking();
+    await syncTracking(pauseTarget(HERE));
+
+    expect(alert).toHaveBeenCalledTimes(1);
+  });
+
+  it('„Open settings” opens Toura’s settings', async () => {
+    const open = jest.spyOn(Linking, 'openSettings').mockResolvedValue();
+    answerAlert('Open settings');
+
+    await syncTracking(pauseTarget(HERE));
+
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+  });
+
+  it('the offer never blocks tracking: an unanswered offer leaves the next sync free', async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+
+    await syncTracking(pauseTarget(HERE));
+    await syncTracking({ ...pauseTarget(HERE), fence: { statusUlid: 'S1', center: HERE } });
+
+    expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(2);
+  });
+
+  it('no offer when the location permission was refused', async () => {
+    jest.mocked(Location.getBackgroundPermissionsAsync).mockResolvedValueOnce(notAllowed as never);
+    const alert = answerAlert('Not now');
+
+    await syncTracking(pauseTarget(HERE));
+
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert.mock.calls[0][0]).toBe('Location while the app is closed');
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+  });
+
+  it('in Serbian', async () => {
+    setLocale('sr');
+    await AsyncStorage.setItem('language-choice', 'sr');
+    const alert = answerAlert('Ne sada');
+
+    await syncTracking(pauseTarget(HERE));
+
+    await waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
+    expect(alert.mock.calls[0][0]).toBe('Da praćenje ne stane');
+    expect(alert.mock.calls[0][1]).toBe('Android može da ugasi praćenje tokom pauze radi štednje baterije. U podešavanjima Toure izaberite Baterija → Bez ograničenja.');
+    expect(alert.mock.calls[0][2]?.map((button) => button.text)).toEqual(['Ne sada', 'Otvori podešavanja']);
+    expect(jest.mocked(Location.startLocationUpdatesAsync).mock.calls[0][1]?.foregroundService).toEqual({
+      notificationTitle: 'Toura prati kamion tokom pauze', notificationBody: 'Upozorenje stiže samo ako kamion krene.', killServiceOnDestroy: false,
+    });
+  });
+});
+
+describe('iOS: zones first', () => {
+  it('a pause with a center: only the zone, and never the battery offer', async () => {
+    const alert = jest.spyOn(Alert, 'alert');
+
+    await syncTracking(pauseTarget(HERE));
+    await syncTracking(pauseTarget(null));
+
+    expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(1);
+    expect(Location.startLocationUpdatesAsync).toHaveBeenCalledTimes(1);
+    expect(alert).not.toHaveBeenCalled();
   });
 });
 

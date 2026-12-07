@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
+import { Platform } from 'react-native';
 
 import { api } from '@/api';
 import { ApiError } from '@/api/errors';
@@ -111,7 +112,7 @@ describe('zone task', () => {
       activityType: Location.ActivityType.AutomotiveNavigation,
       pausesUpdatesAutomatically: false,
       showsBackgroundLocationIndicator: true,
-      foregroundService: { notificationTitle: 'Toura watches the truck during the pause', notificationBody: 'The truck has left the pause spot.', killServiceOnDestroy: false },
+      foregroundService: { notificationTitle: 'Toura watches the truck during the pause', notificationBody: 'You are warned only if the truck starts to drive.', killServiceOnDestroy: false },
     }));
     expect((await loadState())?.pauseLeftZone).toBe(true);
   });
@@ -131,6 +132,41 @@ describe('zone task', () => {
     await zone(Location.GeofencingEventType.Exit, 'status:S1');
 
     expect(Location.stopGeofencingAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe('zone task on Android (location updates run from the pause start, started by the app)', () => {
+  beforeEach(() => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+  });
+
+  it('leaving the pause zone with the updates already running: no start, no throw', async () => {
+    await saveTarget(PAUSE_TARGET);
+    await Location.startLocationUpdatesAsync(LOCATION_TASK);
+    jest.mocked(Location.startLocationUpdatesAsync).mockClear();
+
+    await expect(zone(Location.GeofencingEventType.Exit, 'pause:P1')).resolves.toBeUndefined();
+
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+    expect((await loadState())?.pauseLeftZone).toBe(true);
+    expect(events.filter((e) => e.severity === 'error')).toEqual([]);
+  });
+
+  it('leaving the pause zone with no updates running: never a service start from the background, one info line', async () => {
+    await saveTarget(PAUSE_TARGET);
+
+    await zone(Location.GeofencingEventType.Exit, 'pause:P1');
+
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+    expect(events.filter((e) => e.area === 'tracking.location')).toMatchObject([{ severity: 'info', source: 'os' }]);
+  });
+
+  it('the fence reminder still works', async () => {
+    await saveTarget(FENCE_TARGET);
+
+    await zone(Location.GeofencingEventType.Exit, 'status:S1');
+
+    expect(notificationIds()).toEqual(['fence-reminder']);
   });
 });
 

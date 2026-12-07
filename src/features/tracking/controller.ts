@@ -1,5 +1,6 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
-import { Alert } from 'react-native';
+import { Alert, Linking, Platform } from 'react-native';
 
 import type { Cabin, PauseKind } from '@/api/types';
 import { ensureNotificationPermission } from '@/device/notifications';
@@ -7,7 +8,7 @@ import { t } from '@/i18n/t';
 import { log } from '@/log/logger';
 
 import { trackingT } from './alerts';
-import { STANDING_STATUSES, initialState, needsLocationUpdates, regionsFor, syncState, type Region, type TrackingTarget } from './rules';
+import { STANDING_STATUSES, initialState, needsLocationUpdates, regionsFor, syncState, type Region, type TrackingState, type TrackingTarget } from './rules';
 import { clearTrackingStore, forgetTarget, loadState, loadTarget, saveState, saveTarget, type SavedFencePoint, type SavedPausePoint } from './store';
 
 /** The system's zones (geofencing) around the pause start and the standing status. */
@@ -118,10 +119,49 @@ export async function startLocationUpdates(): Promise<void> {
     showsBackgroundLocationIndicator: true,
     foregroundService: {
       notificationTitle: tr('Toura watches the truck during the pause'),
-      notificationBody: tr('The truck has left the pause spot.'),
+      notificationBody: tr('You are warned only if the truck starts to drive.'),
       killServiceOnDestroy: false,
     },
   });
+}
+
+/**
+ * Whether location updates should run now. iOS: zones first (the rules). Android: from the pause start (owner 06.12.),
+ * because Android forbids starting the location service from the background, so the zone task could not start it.
+ */
+function wantsLocationUpdates(target: TrackingTarget, state: TrackingState): boolean {
+  return needsLocationUpdates(target, state) || (Platform.OS === 'android' && target.pause !== null);
+}
+
+/** Its own key, not the tracking store: signing out must not bring the offer back. */
+const BATTERY_OFFER_KEY = 'tracking-battery-offered';
+
+/**
+ * Android only, once ever: Android may stop the location service during a long pause to save battery, so Toura's
+ * settings are offered (Battery → Unrestricted). Shown and left: tracking never waits for the answer. Never throws.
+ */
+async function offerBatterySettingsOnce(): Promise<void> {
+  try {
+    if ((await AsyncStorage.getItem(BATTERY_OFFER_KEY)) !== null) {
+      return;
+    }
+    await AsyncStorage.setItem(BATTERY_OFFER_KEY, 'shown');
+    Alert.alert(
+      t('So tracking does not stop'),
+      t("Android may stop tracking during a pause to save battery. In Toura's settings, choose Battery → Unrestricted."),
+      [
+        { text: t('Not now'), style: 'cancel' },
+        {
+          text: t('Open settings'),
+          onPress: () => {
+            Linking.openSettings().catch((e: unknown) => log.error({ source: 'os', area: 'tracking.battery', message: 'settings could not be opened', cause: e }));
+          },
+        },
+      ],
+    );
+  } catch (e) {
+    log.error({ source: 'os', area: 'tracking.battery', message: 'battery offer could not be shown', cause: e });
+  }
 }
 
 /** Stops the location updates when they run. */
@@ -172,8 +212,12 @@ async function syncNow(target: TrackingTarget | null): Promise<void> {
     } else if (zonesRun) {
       await Location.stopGeofencingAsync(ZONE_TASK);
     }
-    if (needsLocationUpdates(target, state)) {
+    if (wantsLocationUpdates(target, state)) {
       await startLocationUpdates();
+      if (Platform.OS === 'android' && target.pause !== null) {
+        // Only the flag is awaited; the driver's answer never holds up tracking or the next sync.
+        await offerBatterySettingsOnce();
+      }
     } else {
       await stopLocationUpdates();
     }

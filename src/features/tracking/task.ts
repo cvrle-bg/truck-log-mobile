@@ -5,6 +5,7 @@
  */
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
+import { Platform } from 'react-native';
 
 import { api } from '@/api';
 import { ApiError, type ErrorCode } from '@/api/errors';
@@ -124,7 +125,21 @@ async function onZone(data: ZoneData): Promise<void> {
   await saveState(state);
   for (const action of actions) {
     if (action.type === 'fence_reminder') await fenceReminder();
-    if (action.type === 'start_location') await startLocationUpdates();
+    if (action.type === 'start_location') await startLocationFromZone();
+  }
+}
+
+/**
+ * iOS starts the location updates here. Android never does: it forbids starting the location service from the
+ * background (expo-location throws), so the app starts them at the pause start and again when it is opened.
+ */
+async function startLocationFromZone(): Promise<void> {
+  if (Platform.OS !== 'android') {
+    await startLocationUpdates();
+    return;
+  }
+  if (!(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK))) {
+    log.info({ source: 'os', area: 'tracking.location', message: 'pause zone left; location updates start when the app opens' });
   }
 }
 
