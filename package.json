@@ -8,6 +8,7 @@
     "@react-native-community/datetimepicker": "9.2.1",
     "@tanstack/react-query": "^5.108.4",
     "expo": "~58.0.26",
+    "expo-asset": "~58.0.21",
     "expo-constants": "~58.0.16",
     "expo-dev-client": "~58.0.22",
     "expo-device": "~58.0.5",
@@ -28,7 +29,6 @@
     "expo-status-bar": "~58.0.5",
     "expo-symbols": "~58.0.5",
     "expo-system-ui": "~58.0.7",
-    "pdfjs-dist": "^6.5.438",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.1",
@@ -48,6 +48,7 @@
     "eslint-config-expo": "~58.0.4",
     "jest": "~30.5.2",
     "jest-expo": "~58.0.15",
+    "pdfjs-dist": "6.5.438",
     "test-renderer": "^1.3.1",
     "typescript": "~6.0.3"
   },
@@ -58,7 +59,8 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "test": "jest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "vendor:pdfjs": "node scripts/vendor-pdfjs.js"
   },
   "private": true
 }

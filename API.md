@@ -114,7 +114,7 @@ Source of truth: `src/api/types.ts`. `| null` means the value may be null; a key
 ```ts
 Driver        { ulid, name, email, locale: 'sr' | 'en' | null }
 Cabin         { active: Trip | null, planned_total, awaiting_answer, dispatcher_phone: string | null, in_eu, can_enter_eu, can_exit_eu,
-                pdfjs: Pdfjs, tracking: Tracking }
+                pdfjs?: Pdfjs, tracking: Tracking }
 Pdfjs         { module_url, worker_url, module_sha384, worker_sha384 }   // strings; ignored by the app (it ships its own pdf.js)
 Tracking      { pause_speed_kmh, pause_sustain_min, driver_repeat_min, owner_after_min, static_fence_m }   // ints
 Trip          { ulid, name, reference, vehicle: Vehicle | null, trailer: Vehicle | null, is_active, completed_at, accepted_at,

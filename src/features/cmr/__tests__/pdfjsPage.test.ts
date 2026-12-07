@@ -65,7 +65,7 @@ describe('pdfjsPage', () => {
     expect(script).not.toContain('workerPort');
   });
 
-  it('has no http or https URL anywhere in the page', () => {
+  it('adds no http or https URL of its own (with stand-in pdf.js files; the real ones carry URL strings, inert under the CSP)', () => {
     expect(pdfjsPage(FILES)).not.toMatch(/https?:/i);
   });
 

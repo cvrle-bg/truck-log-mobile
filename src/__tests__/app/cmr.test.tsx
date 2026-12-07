@@ -98,6 +98,7 @@ describe('CMR screen', () => {
     expect(webview.props.source.html).toContain(`<script type="module">${PDFJS_FILES.worker}</script>`);
     expect(webview.props.source.html).toContain(`<script type="module">${PDFJS_FILES.library}</script>`);
     expect(webview.props.source.html).not.toContain(PDF.base64);
+    // The page adds no URL of its own (the stand-in pdf.js has none; the real one carries URL strings, inert under the CSP).
     expect(webview.props.source.html).not.toMatch(/https?:/);
     expect(webview.props.javaScriptEnabled).toBe(true);
     expect(webview.props.originWhitelist).toEqual(['*']);

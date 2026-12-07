@@ -18,7 +18,8 @@ export interface PdfjsFiles {
 
 /**
  * SHA-256 (base64) of the bundled scripts, as the CSP wants them: the WebView runs these exact files or nothing.
- * A test checks them against `assets/pdfjs/`; update them together with pdfjs-dist.
+ * A test checks them against `assets/pdfjs/`. After changing the pdfjs-dist version, run `npm run vendor:pdfjs`: it
+ * copies the files into `assets/pdfjs/` and prints the two values to paste here.
  */
 export const PDFJS_SCRIPT_SHA256 = {
   worker: 'tMg1Pe0NiNLiAJV0op604MP/fpQuzfUe9fcVZqlmfzE=',
