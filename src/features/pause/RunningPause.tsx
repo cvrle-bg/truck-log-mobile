@@ -1,9 +1,11 @@
 import { useRef } from 'react';
 
+import { useApi } from '@/api/ApiContext';
 import { queryKeys, useApiMutation, usePauseKinds } from '@/api/queries';
 import type { Trip, TripPause, Ulid } from '@/api/types';
 import { haptic } from '@/device/haptics';
 import { cancelPauseReminder } from '@/device/notifications';
+import { reportPausePosition } from '@/features/pause/reportPausePosition';
 import { useNow } from '@/features/pause/useNow';
 import { durationLabel } from '@/format/duration';
 import { clockTime } from '@/format/time';
@@ -20,13 +22,16 @@ export function RunningPause({ trip, pause }: { trip: Trip; pause: TripPause }) 
   const t = useT();
   const { data: kinds } = usePauseKinds(trip.ulid);
   const now = useNow();
+  const api = useApi();
   const ending = useRef(false);
   const kindName = kinds?.find((kind) => kind.code === pause.kind_code)?.name ?? pause.kind_code;
   const elapsedMinutes = Math.max(0, Math.floor((now - new Date(pause.started_at).getTime()) / 60_000));
 
   /** Success handler of „End pause”. */
-  function onPauseEnded(): void {
+  function onPauseEnded(_result: void, tripUlid: Ulid): void {
     void cancelPauseReminder();
+    // After the end call resolved: the server refuses an `end` point while the pause still runs.
+    void reportPausePosition(api, tripUlid, pause.ulid, 'end');
   }
 
   const end = useApiMutation((tripUlid: Ulid, api) => api.endPause(tripUlid), {

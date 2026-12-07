@@ -10,6 +10,8 @@ export interface TripStop { ulid: Ulid; type: 'pickup' | 'waypoint' | 'dropoff';
 export interface Vehicle { ulid: Ulid; name: string; registration_plate: string }
 export interface DocumentFile { ulid: Ulid; type: 'cmr'; file_name: string; mime: string; uploaded_at: Iso }
 export type PauseKindCode = 'break' | 'daily_rest' | 'weekly_rest' | 'fuel_food' | 'breakdown' | 'towed';
+/** Which end of a pause a position belongs to. */
+export type PausePoint = 'start' | 'end';
 export interface PauseKind { code: PauseKindCode; name: string; limit_minutes: number | null; alerts_on_movement: boolean }
 export interface TripPause { ulid: Ulid; kind_code: PauseKindCode; started_at: Iso; ended_at: Iso | null; limit_minutes: number | null }
 export interface Cargo { goods_description: string | null; package_count: number | null; package_type: string | null; gross_weight_kg: number | null; volume_m3: number | null; export_customs: string | null; import_customs: string | null; border_crossing: string | null; instructions: string | null }

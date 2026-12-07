@@ -592,6 +592,8 @@ describe('HttpApi endpoints', () => {
     ['startTrip', (a) => a.startTrip('T1'), 'POST', '/trips/T1/start'],
     ['advanceStatus', (a) => a.advanceStatus('T1', 'S1'), 'POST', '/trips/T1/advance-status', { expected_status_ulid: 'S1' }],
     ['sendStatusLocation', (a) => a.sendStatusLocation('T1', 'S1', { lat: 1.5, lng: 2.5 }), 'PUT', '/trips/T1/statuses/S1/location', { lat: 1.5, lng: 2.5 }],
+    ['sendPauseLocation start', (a) => a.sendPauseLocation('T1', 'P1', 'start', { lat: 1.5, lng: 2.5 }), 'PUT', '/trips/T1/pauses/P1/location', { point: 'start', lat: 1.5, lng: 2.5 }],
+    ['sendPauseLocation end', (a) => a.sendPauseLocation('T1', 'P1', 'end', { lat: 1.5, lng: 2.5 }), 'PUT', '/trips/T1/pauses/P1/location', { point: 'end', lat: 1.5, lng: 2.5 }],
     ['pauseKinds', (a) => a.pauseKinds('T1'), 'GET', '/pause-kinds?trip=T1'],
     ['startPause', (a) => a.startPause('T1', 'break'), 'POST', '/trips/T1/pauses', { kind: 'break' }],
     ['endPause', (a) => a.endPause('T1'), 'POST', '/trips/T1/pauses/end'],

@@ -2,7 +2,7 @@ import type { Api } from '../Api';
 import { ApiError } from '../errors';
 import type {
   AppNotification, Cabin, CmrFile, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
-  LoginResult, MyVehicles, NewCrossing, PauseKind, PauseKindCode, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
+  LoginResult, MyVehicles, NewCrossing, PauseKind, PauseKindCode, PausePoint, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
 } from '../types';
 import { CMR_SAMPLE_PDF_BASE64, CMR_SAMPLE_PNG_BASE64 } from './cmrSample';
 import { SCENARIOS, type ScenarioData, type ScenarioId } from './scenarios';
@@ -214,6 +214,10 @@ export class MockApi implements Api {
   }
 
   sendStatusLocation(_tripUlid: Ulid, _statusUlid: Ulid, _coords: Coords): Promise<void> {
+    return this.act(() => undefined);
+  }
+
+  sendPauseLocation(_tripUlid: Ulid, _pauseUlid: Ulid, _point: PausePoint, _coords: Coords): Promise<void> {
     return this.act(() => undefined);
   }
 

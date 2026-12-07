@@ -1,10 +1,12 @@
 import { ActivityIndicator, StyleSheet, Text } from 'react-native';
 import { useRef } from 'react';
 
+import { useApi } from '@/api/ApiContext';
 import { errorText } from '@/api/errors';
 import { queryKeys, useApiMutation, useCabin, usePauseKinds } from '@/api/queries';
 import type { PauseKind, Trip, TripPause, Ulid } from '@/api/types';
 import { haptic } from '@/device/haptics';
+import { reportPausePosition } from '@/features/pause/reportPausePosition';
 import { RunningPause } from '@/features/pause/RunningPause';
 import { scheduleReminderForPause } from '@/features/pause/reminder';
 import { durationLabel } from '@/format/duration';
@@ -59,10 +61,12 @@ function PickKind({ trip }: { trip: Trip }) {
   const colors = useColors();
   const { data: kinds, error, refetch, isPending } = usePauseKinds(trip.ulid);
   const starting = useRef(false);
+  const api = useApi();
 
   /** Success handler of „start”: the reminder, when the kind has a limit; the driver's press may ask for the permission. */
   function onPauseStarted(pause: TripPause, variables: StartVariables): void {
     void scheduleReminderForPause(pause, variables.kind.name, { ask: true });
+    void reportPausePosition(api, variables.tripUlid, pause.ulid, 'start');
   }
 
   const start = useApiMutation((variables: StartVariables, api) => api.startPause(variables.tripUlid, variables.kind.code), {

@@ -1,12 +1,18 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 
 import { ApiError } from '@/api/errors';
 import type { TripPause } from '@/api/types';
+import { resetLocationPermissionMemory } from '@/device/location';
 import { setLocale } from '@/i18n/t';
+import { addSink } from '@/log/logger';
+import type { LogEvent } from '@/log/types';
 import { headerTitles, renderWithProviders } from '@/test/renderWithProviders';
 
 import PauseScreen from '@/app/(tabs)/pause/index';
+
+beforeEach(() => resetLocationPermissionMemory());
 
 const denied = { status: 'denied', granted: false, canAskAgain: false, expires: 'never' };
 
@@ -62,6 +68,46 @@ describe('pause: no pause running', () => {
     await fireEvent.press(await screen.findByTestId('pause-kind-break'));
 
     expect(await screen.findByText('Pause started.')).toBeOnTheScreen();
+  });
+
+  it('sends the start position with the new pause ulid, and the toast still says it started', async () => {
+    const { api } = await renderPause();
+    const send = jest.spyOn(api, 'sendPauseLocation');
+    const start = jest.spyOn(api, 'startPause');
+
+    await fireEvent.press(await screen.findByTestId('pause-kind-break'));
+
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    const pause: TripPause = await start.mock.results[0].value;
+    expect(send).toHaveBeenCalledWith((await api.cabin()).active!.ulid, pause.ulid, 'start', { lat: 44.8125, lng: 20.4012 });
+    expect(await screen.findByText('Pause started.')).toBeOnTheScreen();
+  });
+
+  it('sends no start position when there is none (permission denied)', async () => {
+    jest.mocked(Location.getForegroundPermissionsAsync).mockResolvedValueOnce(denied as never);
+    const { api } = await renderPause();
+    const send = jest.spyOn(api, 'sendPauseLocation');
+
+    await fireEvent.press(await screen.findByTestId('pause-kind-break'));
+
+    expect(await screen.findByText('Pause started.')).toBeOnTheScreen();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('a failing start position upload shows nothing but the success toast, and is logged as a warning without coordinates', async () => {
+    const events: LogEvent[] = [];
+    const removeSink = addSink({ write: (event) => void events.push(event) });
+    const { api } = await renderPause();
+    const send = jest.spyOn(api, 'sendPauseLocation').mockRejectedValue(new ApiError('network'));
+
+    await fireEvent.press(await screen.findByTestId('pause-kind-break'));
+
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    expect(await screen.findByText('Pause started.')).toBeOnTheScreen();
+    expect(screen.queryByText('No connection. Try again.')).toBeNull();
+    await waitFor(() => expect(events.filter((e) => e.area === 'pause.location')).toMatchObject([{ severity: 'warn' }]));
+    expect(JSON.stringify(events)).not.toContain('44.8125');
+    removeSink();
   });
 
   it('still starts the pause when notification permission is denied: nothing is scheduled, no error shown', async () => {
@@ -186,6 +232,48 @@ describe('pause: running (pause_running)', () => {
     await waitFor(() => expect(Notifications.cancelScheduledNotificationAsync).toHaveBeenCalledWith('pause-reminder'));
     expect(await screen.findByText(/^what kind of pause\?$/i)).toBeOnTheScreen();
     expect(screen.getByText('Pause ended.')).toBeOnTheScreen();
+  });
+
+  it('sends the end position with the running pause ulid only after the end call resolved', async () => {
+    const { api } = await renderPause('pause_running');
+    const order: string[] = [];
+    const original = api.endPause.bind(api);
+    jest.spyOn(api, 'endPause').mockImplementation(async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      await original(...args);
+      order.push('end resolved');
+    });
+    const send = jest.spyOn(api, 'sendPauseLocation').mockImplementation(async () => void order.push('location'));
+    const cabin = (await api.cabin()).active!;
+
+    await fireEvent.press(await screen.findByTestId('end-pause'));
+
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send).toHaveBeenCalledWith(cabin.ulid, cabin.open_pause!.ulid, 'end', { lat: 44.8125, lng: 20.4012 });
+    expect(order).toEqual(['end resolved', 'location']);
+    expect(await screen.findByText('Pause ended.')).toBeOnTheScreen();
+  });
+
+  it('sends no end position when ending is refused', async () => {
+    const { api } = await renderPause('pause_running');
+    jest.spyOn(api, 'endPause').mockRejectedValue(new ApiError('pause.none_running'));
+    const send = jest.spyOn(api, 'sendPauseLocation');
+
+    await fireEvent.press(await screen.findByTestId('end-pause'));
+
+    expect(await screen.findByText('No pause is running.')).toBeOnTheScreen();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('a failing end position upload shows only the success toast', async () => {
+    const { api } = await renderPause('pause_running');
+    const send = jest.spyOn(api, 'sendPauseLocation').mockRejectedValue(new ApiError('network'));
+
+    await fireEvent.press(await screen.findByTestId('end-pause'));
+
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    expect(await screen.findByText('Pause ended.')).toBeOnTheScreen();
+    expect(screen.queryByText('No connection. Try again.')).toBeNull();
   });
 
   it('shows the translated error when ending is refused, and does not cancel the reminder', async () => {
