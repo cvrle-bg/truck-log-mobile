@@ -12,6 +12,8 @@ module.exports = {
   preset: 'jest-expo',
   transform: {
     [SOURCE_PATTERN]: [babelJest, { ...babelOptions, caller: { ...babelOptions.caller, supportsReactCompiler: true } }],
+    // The extra asset types in metro.config.js (the bundled pdf.js): an asset module, as jest-expo does for images.
+    '\\.(txt|wasm)$': require.resolve('jest-expo/src/preset/assetFileTransformer.js'),
   },
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',

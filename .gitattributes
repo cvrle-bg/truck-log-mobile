@@ -1,0 +1,2 @@
+# The bundled pdf.js: byte-for-byte copies of pdfjs-dist, pinned by SHA-256 in the page CSP. No line-ending conversion.
+assets/pdfjs/** -text

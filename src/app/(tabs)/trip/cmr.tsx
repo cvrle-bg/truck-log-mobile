@@ -4,7 +4,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { ApiError, errorText } from '@/api/errors';
 import { useCabin, useCmrFile } from '@/api/queries';
-import { canShowCmr, CmrViewer } from '@/features/cmr/CmrViewer';
+import { CmrViewer } from '@/features/cmr/CmrViewer';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
 import { CloseButton } from '@/ui/CloseButton';
@@ -18,24 +18,24 @@ export default function CmrScreen() {
   const cabin = useCabin();
   const tripUlid = cabin.data?.active?.ulid ?? '';
   const cmr = useCmrFile(tripUlid);
-  /** The Android pdf.js page said it could not show the file. */
+  /** The viewer could not show the file (see `CmrViewer`'s `onFail`). */
   const [viewerFailed, setViewerFailed] = useState(false);
 
   /** The trip is gone from the cabin (completed meanwhile): the CMR cannot be fetched, which is „not found”. */
   const error = cabin.error ?? cmr.error ?? (cabin.data && !cabin.data.active ? new ApiError('not_found') : null);
 
-  /** A file in hand that could not be shown asks for the cabin again (it may carry newer pdf.js pins) and reopens the viewer. */
+  /** A file in hand that could not be shown opens the viewer again and asks for the cabin (the trip may have ended). */
   function retry(): void {
     setViewerFailed(false);
     void (tripUlid === '' || cmr.data ? cabin.refetch() : cmr.refetch());
   }
 
   function body() {
-    if (cabin.data && cmr.data && !viewerFailed && canShowCmr(cmr.data, cabin.data.pdfjs)) {
-      return <CmrViewer file={cmr.data} pdfjs={cabin.data.pdfjs} onFail={() => setViewerFailed(true)} />;
+    if (cabin.data && cmr.data && !viewerFailed) {
+      return <CmrViewer file={cmr.data} onFail={() => setViewerFailed(true)} />;
     }
     if (error || cmr.data) {
-      // Unknown error (e.g. an answer that is not a file) or a file this phone cannot show: say the CMR cannot be opened.
+      // Unknown error (e.g. an answer that is not a file) or a file the viewer could not show: say the CMR cannot be opened.
       const unreadable = cmr.data !== undefined || (error instanceof ApiError && error.code === 'unknown');
       return (
         <View style={styles.message}>

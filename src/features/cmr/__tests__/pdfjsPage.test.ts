@@ -1,20 +1,26 @@
 import { createHash } from 'crypto';
 
-import type { Pdfjs } from '@/api/types';
-import { pageMessage, pdfjsOrigin, pdfjsPage, sha256Base64 } from '@/features/cmr/pdfjsPage';
+import { pageMessage, pdfjsPage, PDFJS_SCRIPT_SHA256, sha256Base64, type PdfjsFiles } from '@/features/cmr/pdfjsPage';
 
-const PDFJS: Pdfjs = {
-  module_url: 'https://api.example.com/vendor/pdfjs/build/pdf.min.mjs',
-  worker_url: 'https://api.example.com/vendor/pdfjs/build/pdf.worker.min.mjs',
-  module_sha384: 'oqVuAfXRKap7fdgcCY5uykM6+R9GqQ8K/uxy9rx7HNQlGYl1kPzQho1wx4JwY8wC',
-  worker_sha384: 'Xm2Y/7p+L4r0vB3aT1cQe9WdZk8sHnJ5uF6gR2yE0iO3wA7bC4xD1fG9hK2lM5nP',
+/** Stand-ins for the bundled files: what the page does with them, not pdf.js itself. */
+const FILES: PdfjsFiles = {
+  worker: 'globalThis.pdfjsWorker = { WorkerMessageHandler: {} };',
+  library: 'globalThis.pdfjsLib = { getDocument() {} };',
+  wasm: [
+    { name: 'jbig2.wasm', base64: 'AGFzbQEAAAA=' },
+    { name: 'openjpeg.wasm', base64: 'AGFzbQEAAAB=' },
+  ],
 };
 
-/** The page's inline script: the one `<script>` without attributes. */
-function inlineScript(html: string): string {
-  const match = /<script>([\s\S]*?)<\/script>/.exec(html);
-  if (!match) throw new Error('no inline script');
-  return match[1];
+/** The text of every `<script type="module">`, in page order. */
+function moduleScripts(html: string): string[] {
+  return [...html.matchAll(/<script type="module">([\s\S]*?)<\/script>/g)].map((match) => match[1]);
+}
+
+/** The page's own script: the last module script, after pdf.js. */
+function pageScript(html: string): string {
+  const scripts = moduleScripts(html);
+  return scripts[scripts.length - 1];
 }
 
 function csp(html: string): string {
@@ -22,6 +28,8 @@ function csp(html: string): string {
   if (!match) throw new Error('no CSP');
   return match[1];
 }
+
+const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('base64');
 
 describe('sha256Base64', () => {
   it('matches the standard test vectors', () => {
@@ -37,85 +45,73 @@ describe('sha256Base64', () => {
 });
 
 describe('pdfjsPage', () => {
-  it('loads the module only with its pinned sha384 and checks the worker hash before using it', () => {
-    const html = pdfjsPage(PDFJS);
+  it('runs the bundled pdf.js inside the page: the worker, then the library, then the page script', () => {
+    const html = pdfjsPage(FILES);
 
-    expect(html).toContain(`<script type="module" id="pdfjs" src="${PDFJS.module_url}" integrity="sha384-${PDFJS.module_sha384}" crossorigin="anonymous"></script>`);
-    const script = inlineScript(html);
-    expect(script).toContain("crypto.subtle.digest('SHA-384'");
-    expect(script).toContain(JSON.stringify(PDFJS.worker_sha384));
-    expect(script).toContain(JSON.stringify(PDFJS.worker_url));
-    expect(script).toContain('workerPort = new Worker(');
-    // The hash check comes before the worker is created.
-    expect(script.indexOf("crypto.subtle.digest('SHA-384'")).toBeLessThan(script.indexOf('workerPort = new Worker('));
+    const scripts = moduleScripts(html);
+    expect(scripts).toHaveLength(3);
+    expect(scripts[0]).toBe(FILES.worker);
+    expect(scripts[1]).toBe(FILES.library);
+    // No `<script src>`: nothing is loaded from anywhere.
+    expect(html).not.toMatch(/<script[^>]*\ssrc=/);
+  });
+
+  it('sets up the worker without a URL: pdf.js uses the worker already in the page, no Worker is started', () => {
+    const script = pageScript(pdfjsPage(FILES));
+
+    expect(script).toContain('window.pdfjsWorker');
+    expect(script).not.toContain('new Worker(');
+    expect(script).not.toContain('workerSrc');
+    expect(script).not.toContain('workerPort');
+  });
+
+  it('has no http or https URL anywhere in the page', () => {
+    expect(pdfjsPage(FILES)).not.toMatch(/https?:/i);
   });
 
   it('never carries a PDF: the file comes later by message', () => {
-    const html = pdfjsPage(PDFJS);
+    const html = pdfjsPage(FILES);
 
     expect(html).not.toContain('data:application/pdf');
     expect(html).not.toContain('JVBER');
-    expect(inlineScript(html)).toContain("document.addEventListener('message'");
+    expect(pageScript(html)).toContain("document.addEventListener('message'");
   });
 
-  it('has a CSP that allows only the module origin and the hash of its own inline script', () => {
-    const html = pdfjsPage(PDFJS);
-    const hash = createHash('sha256').update(inlineScript(html), 'utf8').digest('base64');
+  it('has a CSP that allows no request at all and runs only the bundled pdf.js and its own script, by hash', () => {
+    const html = pdfjsPage(FILES);
 
     expect(csp(html)).toBe(
-      `default-src 'none'; script-src https://api.example.com 'sha256-${hash}'; worker-src blob:; connect-src https://api.example.com; img-src blob: data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'`,
+      "default-src 'none'; " +
+        `script-src 'sha256-${PDFJS_SCRIPT_SHA256.worker}' 'sha256-${PDFJS_SCRIPT_SHA256.library}' 'sha256-${sha256(pageScript(html))}' 'wasm-unsafe-eval'; ` +
+        "worker-src 'none'; img-src blob: data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
     );
+    // No JS eval, no inline script without a hash, nothing to connect to.
+    expect(csp(html)).not.toMatch(/connect-src|'unsafe-eval'|script-src[^;]*'unsafe-inline'|https?:/);
     // The CSP comes before any script.
     expect(html.indexOf('Content-Security-Policy')).toBeLessThan(html.indexOf('<script'));
   });
 
-  it('allows the worker origin for the worker fetch when it differs from the module origin', () => {
-    const html = pdfjsPage({ ...PDFJS, worker_url: 'https://static.example.com/pdf.worker.min.mjs' });
+  it('gives pdf.js its decoders from the page (no fetch) and turns off everything that would load or run more', () => {
+    const html = pdfjsPage(FILES);
+    const script = pageScript(html);
 
-    expect(csp(html)).toContain('connect-src https://static.example.com;');
+    expect(html).toContain('<script type="application/octet-stream" data-file="jbig2.wasm">AGFzbQEAAAA=</script>');
+    expect(html).toContain('<script type="application/octet-stream" data-file="openjpeg.wasm">AGFzbQEAAAB=</script>');
+    expect(script).toContain('BinaryDataFactory: BundledFiles');
+    expect(script).toContain('useWorkerFetch: false');
+    expect(script).toContain('disableWorkerRendering: true');
+    for (const option of ['wasmUrl:', 'cMapUrl', 'standardFontDataUrl', 'iccUrl', 'AnnotationLayer', 'TextLayer', 'enableScripting', 'XMLHttpRequest', 'import(']) {
+      expect(script).not.toContain(option);
+    }
+    // The only `fetch` is the factory's own method, which reads the page; the global fetch is never called.
+    expect(script).not.toMatch(/(await|return|=)\s*(window\.)?fetch\(/);
   });
 
   it('reports each drawn page and never throws when the bridge to the app is missing', () => {
-    const script = inlineScript(pdfjsPage(PDFJS));
+    const script = pageScript(pdfjsPage(FILES));
 
     expect(script).toContain("post({ type: 'progress' })");
     expect(script).toContain('if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(');
-  });
-
-  it('refuses to build a page from values that are not https URLs or base64', () => {
-    expect(() => pdfjsPage({ ...PDFJS, module_url: 'http://api.example.com/pdf.min.mjs' })).toThrow();
-    expect(() => pdfjsPage({ ...PDFJS, module_sha384: 'abc"><script>' })).toThrow();
-  });
-});
-
-describe('pdfjsOrigin', () => {
-  it('is the module origin for usable pins', () => {
-    expect(pdfjsOrigin(PDFJS)).toBe('https://api.example.com');
-  });
-
-  it('drops an explicit :443 (the plain origin is what the WebView reports)', () => {
-    expect(pdfjsOrigin({ ...PDFJS, module_url: 'https://API.example.com:443/vendor/pdf.min.mjs' })).toBe('https://api.example.com');
-    expect(pdfjsPage({ ...PDFJS, worker_url: 'https://api.example.com:443/pdf.worker.min.mjs' })).toContain('connect-src https://api.example.com;');
-  });
-
-  it.each<[string, Partial<Pdfjs>]>([
-    ['a module URL on another port', { module_url: 'https://api.example.com:8443/pdf.min.mjs' }],
-    ['a worker URL on another port', { worker_url: 'https://api.example.com:8443/pdf.worker.min.mjs' }],
-    ['a short hash', { module_sha384: 'oqVuAfXRKap7fdgcCY5uykM6' }],
-    ['a 65-character hash', { worker_sha384: `${PDFJS.worker_sha384}A` }],
-    ['a padded hash', { worker_sha384: `${PDFJS.worker_sha384.slice(0, 62)}==` }],
-    ['an empty module URL (the mock)', { module_url: '' }],
-    ['an http module URL', { module_url: 'http://api.example.com/pdf.min.mjs' }],
-    ['an http worker URL', { worker_url: 'http://api.example.com/pdf.worker.min.mjs' }],
-    ['a javascript: URL', { module_url: 'javascript:alert(1)' }],
-    ['a URL with a quote', { module_url: 'https://api.example.com/pdf.min.mjs"onload="x' }],
-    ['a URL with credentials', { module_url: 'https://user:pass@api.example.com/pdf.min.mjs' }],
-    ['a URL with a space', { worker_url: 'https://api.example.com/pdf worker.mjs' }],
-    ['a hash with a quote', { module_sha384: 'abc"def' }],
-    ['a worker hash with a quote', { worker_sha384: 'abc"def' }],
-    ['an empty hash', { worker_sha384: '' }],
-  ])('is null for %s', (_name, change) => {
-    expect(pdfjsOrigin({ ...PDFJS, ...change })).toBeNull();
   });
 });
 

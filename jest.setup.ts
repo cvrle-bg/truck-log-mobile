@@ -74,7 +74,8 @@ jest.mock('expo-document-picker', () => ({
 
 /**
  * A file on the phone, as expo-file-system's `File` (no native module in Jest): the uri it was made from, its name and
- * mime from the extension, and `bytes()` — the Blob-like part Expo's fetch turns into multipart.
+ * mime from the extension, `bytes()` — the Blob-like part Expo's fetch turns into multipart — and `text()`/`base64()`,
+ * which answer `text of <uri>` / `base64 of <uri>` so a test can see which file was read how.
  */
 jest.mock('expo-file-system', () => {
   const MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf' };
@@ -91,6 +92,12 @@ jest.mock('expo-file-system', () => {
     }
     bytes(): Promise<Uint8Array> {
       return Promise.resolve(new Uint8Array([1, 2, 3]));
+    }
+    text(): Promise<string> {
+      return Promise.resolve(`text of ${this.uri}`);
+    }
+    base64(): Promise<string> {
+      return Promise.resolve(`base64 of ${this.uri}`);
     }
   }
   return { File };

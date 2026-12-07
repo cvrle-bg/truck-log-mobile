@@ -1,146 +1,146 @@
-import type { Pdfjs } from '@/api/types';
-
 /**
- * The Android PDF page: an HTML document that runs the server's pdf.js only after checking its pinned hashes, then waits
- * for the CMR (base64) by message and draws every page on a canvas. The page never carries the file itself.
+ * The Android PDF page: one HTML document with the pdf.js bundled in the app (see `pdfjsAssets`) inside it, which waits
+ * for the CMR (base64) by message and draws every page on a canvas. The page never carries the file itself, and it can
+ * make no request: everything it runs is in the HTML, and its CSP allows no fetch, frame, worker or form.
  *
- * pdf.js loading: the module comes from `<script type="module" integrity>` (the browser refuses it on a hash mismatch);
- * the inline script waits for that tag's `load` and only then calls `import(module_url)`, which takes the already verified
- * module from the module map (no second, unchecked fetch). The worker is fetched, its SHA-384 compared with the pin, and
- * only then started from a blob of the very bytes that were checked.
+ * pdf.js runs without a worker URL: the worker script runs in the page first and sets `globalThis.pdfjsWorker`, so
+ * pdf.js uses that in-page worker (its „fake worker”) and never starts a `Worker` or imports a file. pdf.js's own
+ * downloads (decoders, fonts, CMaps) go through the page's `BinaryDataFactory`, which serves only the decoders carried
+ * in the page and refuses everything else.
  */
+
+/** The bundled pdf.js for one page: the two scripts as text, the wasm decoders as base64. */
+export interface PdfjsFiles {
+  worker: string;
+  library: string;
+  wasm: { name: string; base64: string }[];
+}
 
 /**
- * An `https:` URL of plain characters only (no quotes, spaces, credentials or markup), so it is safe in HTML and JS.
- * The only port allowed is an explicit `:443`, dropped from the origin (the WebView reports the plain origin).
+ * SHA-256 (base64) of the bundled scripts, as the CSP wants them: the WebView runs these exact files or nothing.
+ * A test checks them against `assets/pdfjs/`; update them together with pdfjs-dist.
  */
-const HTTPS_URL = /^https:\/\/([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::443)?(?:\/[A-Za-z0-9._~%/-]*)?(?:\?[A-Za-z0-9._~%=&-]*)?$/i;
-/** A SHA-384 in base64: exactly 64 characters, no padding. */
-const SHA384_BASE64 = /^[A-Za-z0-9+/]{64}$/;
-
-function httpsOrigin(url: string): string | null {
-  const match = HTTPS_URL.exec(url);
-  return match ? `https://${match[1].toLowerCase()}` : null;
-}
-
-/** The origins of usable pins, or null when a URL is not `https:` (default port) or a hash is not a base64 SHA-384. */
-function readPins(pdfjs: Pdfjs): { module: string; worker: string } | null {
-  const module = httpsOrigin(pdfjs.module_url);
-  const worker = httpsOrigin(pdfjs.worker_url);
-  if (!module || !worker || !SHA384_BASE64.test(pdfjs.module_sha384) || !SHA384_BASE64.test(pdfjs.worker_sha384)) {
-    return null;
-  }
-  return { module, worker };
-}
-
-/** The page's origin (the pdf.js module's origin), or null when the pins cannot be used and no page may be built. */
-export function pdfjsOrigin(pdfjs: Pdfjs): string | null {
-  return readPins(pdfjs)?.module ?? null;
-}
+export const PDFJS_SCRIPT_SHA256 = {
+  worker: 'tMg1Pe0NiNLiAJV0op604MP/fpQuzfUe9fcVZqlmfzE=',
+  library: 'UirSyDvIoAEOfwzGDQiSt3yNK/LJcC3BIogxHZQnD0I=',
+} as const;
 
 function attribute(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-/** The inline script; its exact text is hashed into the CSP. Plain ASCII, no template literals in the page code. */
-function inlineScript(pdfjs: Pdfjs): string {
-  const pins = JSON.stringify({ module: pdfjs.module_url, worker: pdfjs.worker_url, workerSha384: pdfjs.worker_sha384 }).replace(/</g, '\\u003c');
-  return `
+/**
+ * The page's own script; its exact text is hashed into the CSP. Plain ASCII, no template literals. A module script, so
+ * it runs after the two pdf.js scripts before it (module scripts run in page order, after parsing). Its body is an
+ * async function that is not awaited: the script ends at once, so the page's load never waits for the file, which the
+ * app sends only after the load.
+ *
+ * pdf.js 6 has no `isEvalSupported` option and no `eval`/`new Function` path; the CSP has no `'unsafe-eval'`, so nothing
+ * on the page can compile JavaScript from a string.
+ */
+const PAGE_SCRIPT = `
 (async () => {
-  const pins = ${pins};
-  const pages = document.getElementById('pages');
-  const post = (message) => {
-    if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(message));
+const pages = document.getElementById('pages');
+const post = (message) => {
+  if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(message));
+};
+const file = new Promise((resolve) => {
+  const once = (event) => {
+    document.removeEventListener('message', once);
+    resolve(event.data);
   };
-  const file = new Promise((resolve) => {
-    const once = (event) => {
-      document.removeEventListener('message', once);
-      resolve(event.data);
-    };
-    document.addEventListener('message', once);
-  });
-  const loaded = new Promise((resolve, reject) => {
-    const tag = document.getElementById('pdfjs');
-    tag.addEventListener('load', resolve, { once: true });
-    tag.addEventListener('error', reject, { once: true });
-  });
-  loaded.catch(() => undefined);
-  const toBase64 = (bytes) => {
-    let text = '';
-    for (let i = 0; i < bytes.length; i += 1) text += String.fromCharCode(bytes[i]);
-    return btoa(text);
-  };
-  try {
-    const response = await fetch(pins.worker, { credentials: 'omit', cache: 'no-store', redirect: 'error' });
-    if (!response.ok) throw new Error('worker');
-    const worker = await response.arrayBuffer();
-    const digest = await crypto.subtle.digest('SHA-384', worker);
-    if (toBase64(new Uint8Array(digest)) !== pins.workerSha384) throw new Error('worker');
-    await loaded;
-    const pdfjsLib = await import(pins.module);
-    pdfjsLib.GlobalWorkerOptions.workerPort = new Worker(URL.createObjectURL(new Blob([worker], { type: 'text/javascript' })), { type: 'module' });
-    const data = await file;
-    if (typeof data !== 'string') throw new Error('file');
-    const binary = atob(data);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-    const pdf = await pdfjsLib.getDocument({ data: bytes, isEvalSupported: false, verbosity: 0 }).promise;
-    const width = document.documentElement.clientWidth;
-    const ratio = window.devicePixelRatio || 1;
-    for (let number = 1; number <= pdf.numPages; number += 1) {
-      const page = await pdf.getPage(number);
-      const viewport = page.getViewport({ scale: (width / page.getViewport({ scale: 1 }).width) * ratio });
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
-      pages.appendChild(canvas);
-      await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport }).promise;
-      post({ type: 'progress' });
-    }
-    post({ type: 'ready', pages: pdf.numPages });
-  } catch {
-    pages.textContent = '';
-    post({ type: 'error' });
+  document.addEventListener('message', once);
+});
+const toBytes = (base64) => {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+};
+const decoders = new Map();
+for (const block of document.querySelectorAll('script[type="application/octet-stream"]')) {
+  decoders.set(block.dataset.file, block.textContent);
+}
+class BundledFiles {
+  async fetch({ kind, filename }) {
+    if (kind !== 'wasmUrl' || !decoders.has(filename)) throw new Error('not bundled');
+    return toBytes(decoders.get(filename));
   }
+}
+try {
+  const pdfjsLib = window.pdfjsLib;
+  if (!pdfjsLib || !window.pdfjsWorker) throw new Error('pdfjs');
+  const data = await file;
+  if (typeof data !== 'string') throw new Error('file');
+  const pdf = await pdfjsLib.getDocument({
+    data: toBytes(data),
+    BinaryDataFactory: BundledFiles,
+    useWorkerFetch: false,
+    disableWorkerRendering: true,
+    verbosity: 0,
+  }).promise;
+  const width = document.documentElement.clientWidth;
+  const ratio = window.devicePixelRatio || 1;
+  for (let number = 1; number <= pdf.numPages; number += 1) {
+    const page = await pdf.getPage(number);
+    const viewport = page.getViewport({ scale: (width / page.getViewport({ scale: 1 }).width) * ratio });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+    pages.appendChild(canvas);
+    await page.render({ canvas, viewport }).promise;
+    post({ type: 'progress' });
+  }
+  post({ type: 'ready', pages: pdf.numPages });
+} catch {
+  pages.textContent = '';
+  post({ type: 'error' });
+}
 })();
 `;
-}
 
 const STYLE = 'html,body{margin:0;padding:0;background:#d9d9d9}canvas{display:block;width:100%;margin:0 0 8px;background:#fff}';
 
 /**
- * The Android PDF page for these pins. Throws for pins that are not `https:` URLs and base64 hashes: check
- * `pdfjsOrigin` first and show the error state instead.
+ * The CSP. Scripts: only the three inline scripts, by hash (a script injected any other way does not run), and
+ * `'wasm-unsafe-eval'`, which lets pdf.js compile its decoders and PostScript functions to WebAssembly (no JS eval;
+ * wasm reaches nothing but what pdf.js hands it). No request of any kind: `default-src 'none'` with no `connect-src`,
+ * `font-src`, `frame-src` or `media-src`; no worker; images only from `blob:`/`data:`, which pdf.js makes itself.
  */
-export function pdfjsPage(pdfjs: Pdfjs): string {
-  const origins = readPins(pdfjs);
-  if (!origins) {
-    throw new Error('pdfjs pins are not usable');
-  }
-  const script = inlineScript(pdfjs);
-  const policy = [
+function policy(pageScriptSha256: string): string {
+  return [
     "default-src 'none'",
-    `script-src ${origins.module} 'sha256-${sha256Base64(script)}'`,
-    'worker-src blob:',
-    `connect-src ${origins.worker}`,
+    `script-src 'sha256-${PDFJS_SCRIPT_SHA256.worker}' 'sha256-${PDFJS_SCRIPT_SHA256.library}' 'sha256-${pageScriptSha256}' 'wasm-unsafe-eval'`,
+    "worker-src 'none'",
     'img-src blob: data:',
     "style-src 'unsafe-inline'",
     "base-uri 'none'",
     "form-action 'none'",
   ].join('; ');
+}
+
+/** Computed once: the page script never changes while the app runs. */
+let pageScriptSha256: string | null = null;
+
+/** The Android PDF page with the bundled pdf.js in it. */
+export function pdfjsPage(files: PdfjsFiles): string {
+  pageScriptSha256 ??= sha256Base64(PAGE_SCRIPT);
   return [
     '<!DOCTYPE html>',
     '<html>',
     '<head>',
     '<meta charset="utf-8">',
-    `<meta http-equiv="Content-Security-Policy" content="${attribute(policy)}">`,
+    `<meta http-equiv="Content-Security-Policy" content="${attribute(policy(pageScriptSha256))}">`,
     '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5">',
     `<style>${STYLE}</style>`,
-    `<script type="module" id="pdfjs" src="${attribute(pdfjs.module_url)}" integrity="sha384-${pdfjs.module_sha384}" crossorigin="anonymous"></script>`,
     '</head>',
     '<body>',
     '<div id="pages"></div>',
-    `<script>${script}</script>`,
+    // Data, not code: a script of this type never runs, and base64 cannot end the element.
+    ...files.wasm.map(({ name, base64 }) => `<script type="application/octet-stream" data-file="${attribute(name)}">${base64}</script>`),
+    `<script type="module">${files.worker}</script>`,
+    `<script type="module">${files.library}</script>`,
+    `<script type="module">${PAGE_SCRIPT}</script>`,
     '</body>',
     '</html>',
   ].join('\n');
