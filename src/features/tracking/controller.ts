@@ -47,9 +47,10 @@ export function targetFromCabin(
 /** The one ask of this app run (explanation, then the system prompts); its answer holds until the app restarts. */
 let asking: Promise<boolean> | null = null;
 
-/** Test hook: a fresh app run that has not asked yet. */
+/** Test hook: a fresh app run that has not asked yet (nor shown the battery offer). */
 export function resetTrackingPermissionMemory(): void {
   asking = null;
+  batteryOfferShown = false;
 }
 
 function logRefused(message: string): false {
@@ -136,24 +137,34 @@ function wantsLocationUpdates(target: TrackingTarget, state: TrackingState): boo
 /** Its own key, not the tracking store: signing out must not bring the offer back. */
 const BATTERY_OFFER_KEY = 'tracking-battery-offered';
 
+/** Shown in this app run (answered or not): never twice in one run. */
+let batteryOfferShown = false;
+
+function rememberBatteryAnswer(): void {
+  AsyncStorage.setItem(BATTERY_OFFER_KEY, 'answered').catch((e: unknown) =>
+    log.error({ source: 'os', area: 'tracking.battery', message: 'battery offer answer could not be saved', cause: e }));
+}
+
 /**
  * Android only, once ever: Android may stop the location service during a long pause to save battery, so Toura's
- * settings are offered (Battery → Unrestricted). Shown and left: tracking never waits for the answer. Never throws.
+ * settings are offered (Battery → Unrestricted). Remembered when the driver answers, so an app killed with the offer
+ * open shows it again next run. Shown and left: tracking never waits for the answer. Never throws.
  */
 async function offerBatterySettingsOnce(): Promise<void> {
   try {
-    if ((await AsyncStorage.getItem(BATTERY_OFFER_KEY)) !== null) {
+    if (batteryOfferShown || (await AsyncStorage.getItem(BATTERY_OFFER_KEY)) !== null) {
       return;
     }
-    await AsyncStorage.setItem(BATTERY_OFFER_KEY, 'shown');
+    batteryOfferShown = true;
     Alert.alert(
       t('So tracking does not stop'),
       t("Android may stop tracking during a pause to save battery. In Toura's settings, choose Battery → Unrestricted."),
       [
-        { text: t('Not now'), style: 'cancel' },
+        { text: t('Not now'), style: 'cancel', onPress: rememberBatteryAnswer },
         {
           text: t('Open settings'),
           onPress: () => {
+            rememberBatteryAnswer();
             Linking.openSettings().catch((e: unknown) => log.error({ source: 'os', area: 'tracking.battery', message: 'settings could not be opened', cause: e }));
           },
         },
@@ -239,17 +250,20 @@ export function syncTracking(target: TrackingTarget | null): Promise<void> {
 }
 
 /**
- * The session is over (sign out, a session that ended, the server refused the token): both stopped (when started) and
- * the store cleared, points included. Runs after any sync already in flight, so that sync cannot start a task after
- * the stop. Never throws.
+ * The session is over (sign out, a session that ended, the server refused the token): both stopped (when started) at
+ * once, then again after any sync already in flight (so that sync cannot leave a task running), and the store
+ * cleared, points included. Never throws.
  */
 export function stopTracking(): Promise<void> {
+  const stopTasksLogged = () =>
+    stopTasks().catch((e: unknown) => log.error({ source: 'os', area: 'tracking.sync', message: 'tracking could not be stopped', cause: e }));
+  // At once, outside the chain: a sync waiting on the explanation alert (whose answer may never come) must not keep
+  // the tasks running.
+  const now = stopTasksLogged();
   const run = syncing.then(async () => {
-    try {
-      await stopTasks();
-    } catch (e) {
-      log.error({ source: 'os', area: 'tracking.sync', message: 'tracking could not be stopped', cause: e });
-    }
+    await now;
+    // Again in turn: a sync that resumes later may have started them meanwhile.
+    await stopTasksLogged();
     await clearTrackingStore();
   });
   syncing = run;

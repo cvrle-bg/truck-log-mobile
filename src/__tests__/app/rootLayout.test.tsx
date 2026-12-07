@@ -25,6 +25,7 @@ import Index from '@/app/index';
 import LoginScreen from '@/app/login';
 
 const scenarioApi = mock as MockApi;
+const { executors } = jest.requireMock<{ executors: Map<string, (body: unknown) => Promise<unknown>> }>('expo-task-manager');
 const SLOW = { timeout: 4000 };
 
 /** The whole app: real root layout (with the app's own MockApi), login, tabs and modal. */
@@ -134,6 +135,39 @@ describe('root layout', () => {
     await waitFor(() => expect(Location.stopGeofencingAsync).toHaveBeenCalledWith('toura-zones'));
     await waitFor(() => expect(AsyncStorage.removeItem).toHaveBeenCalledWith('tracking'));
     expect(await loadTarget()).toBeNull();
+  });
+
+  it('a session ended by the location task while the app runs: signed out, and tracking does not start again', async () => {
+    const now = Date.now();
+    const cabin = scenarioApi.cabin.bind(scenarioApi);
+    jest.spyOn(scenarioApi, 'cabin').mockImplementation(async () => {
+      const c = await cabin();
+      return { ...c, active: c.active && { ...c.active, open_pause: { ulid: 'P1', kind_code: 'break', started_at: new Date(now - 10 * 60_000).toISOString(), ended_at: null, limit_minutes: 45 } } };
+    });
+    jest.spyOn(scenarioApi, 'reportMovement').mockRejectedValue(new ApiError('auth.expired'));
+    const app = await renderApp();
+    await waitFor(() => expect(app.getPathname()).toBe('/trip'), SLOW);
+    // No saved start point: the pause is watched with location updates at once.
+    await waitFor(() => expect(Location.startLocationUpdatesAsync).toHaveBeenCalledWith('toura-location', expect.anything()), SLOW);
+
+    const locations = Array.from({ length: 9 }, (_, i) => ({
+      coords: { latitude: 44.78, longitude: 20.44, accuracy: 20, altitude: null, altitudeAccuracy: null, heading: null, speed: 50 / 3.6 },
+      timestamp: now - (8 - i) * 30_000,
+    }));
+    await act(() => executors.get('toura-location')!({ data: { locations }, error: null, executionInfo: { eventId: 'e1', taskName: 'toura-location' } }));
+
+    await waitFor(() => expect(app.getPathname()).toBe('/login'), SLOW);
+    expect(appQueryClient.getQueryData(['me'])).toBeNull();
+    await waitFor(() => expect(AsyncStorage.removeItem).toHaveBeenCalledWith('tracking'));
+    // Let any late reload or sync run.
+    for (let i = 0; i < 20; i += 1) {
+      await act(() => Promise.resolve());
+    }
+    const lastStop = Math.max(...jest.mocked(Location.stopLocationUpdatesAsync).mock.invocationCallOrder);
+    const starts = [...jest.mocked(Location.startLocationUpdatesAsync).mock.invocationCallOrder, ...jest.mocked(Location.startGeofencingAsync).mock.invocationCallOrder];
+    expect(starts.every((order) => order < lastStop)).toBe(true);
+    expect(await Location.hasStartedLocationUpdatesAsync('toura-location')).toBe(false);
+    expect(await Location.hasStartedGeofencingAsync('toura-zones')).toBe(false);
   });
 
   it('a logged-in driver keeps the saved tracking points at start', async () => {

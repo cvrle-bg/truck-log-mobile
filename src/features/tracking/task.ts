@@ -9,10 +9,11 @@ import { Platform } from 'react-native';
 
 import { api } from '@/api';
 import { ApiError, type ErrorCode } from '@/api/errors';
+import { endSession } from '@/api/session';
 import { log } from '@/log/logger';
 
 import { fenceReminder, movementAlert } from './alerts';
-import { LOCATION_TASK, ZONE_TASK, startLocationUpdates, stopLocationUpdates, stopTracking, stopZones } from './controller';
+import { LOCATION_TASK, ZONE_TASK, startLocationUpdates, stopLocationUpdates, stopZones } from './controller';
 import { evaluateSample, initialState, onZoneExit, regionsFor, syncState, type Sample, type TrackingState, type TrackingTarget } from './rules';
 import { forgetTarget, loadState, loadTarget, saveState, saveTarget } from './store';
 
@@ -167,7 +168,7 @@ async function onLocations(data: LocationData): Promise<void> {
   }
   const outcome = await report(now.target, state, Date.now());
   if (outcome.end === 'session') {
-    await stopTracking();
+    await endSession();
   } else if (outcome.end === 'pause') {
     await endPause(now.target, outcome.state);
   } else {

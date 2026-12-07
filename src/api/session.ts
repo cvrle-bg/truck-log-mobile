@@ -19,6 +19,29 @@ export function signOutLocally(queryClient: QueryClient): void {
   void stopTracking();
 }
 
+/** The query client of the screens, while they are mounted in this JS context (none in a headless background run). */
+let screensClient: QueryClient | null = null;
+
+/** The root navigator registers its query client while mounted; returns the function that unregisters it. */
+export function registerSessionClient(queryClient: QueryClient): () => void {
+  screensClient = queryClient;
+  return () => {
+    if (screensClient === queryClient) screensClient = null;
+  };
+}
+
+/**
+ * The session ended outside the screens (a background task got „session ended”). With the screens running, the
+ * driver is signed out there first, so they leave the logged-in tree before tracking is stopped and its store cleared
+ * (a still-mounted tracking hook would otherwise start again). Never throws.
+ */
+export async function endSession(): Promise<void> {
+  if (screensClient) {
+    signOutLocally(screensClient);
+  }
+  await stopTracking();
+}
+
 /** The server no longer accepts the stored token (revoked, expired, driver removed). */
 export function isSessionEnded(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'auth.expired';

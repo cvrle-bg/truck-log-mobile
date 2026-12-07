@@ -6,7 +6,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 import { MockApi } from '@/api/mock/MockApi';
 import { createTestQueryClient, providersWrapper } from '@/test/renderWithProviders';
 
-import { LOCATION_TASK, ZONE_TASK, resetTrackingPermissionMemory } from '../controller';
+import { LOCATION_TASK, ZONE_TASK, resetTrackingPermissionMemory, stopTracking } from '../controller';
 import { loadState, savePausePoint, saveState } from '../store';
 import { useTracking } from '../useTracking';
 
@@ -72,6 +72,28 @@ describe('useTracking', () => {
 
     await waitFor(() => expect(Location.startLocationUpdatesAsync).toHaveBeenCalledWith(LOCATION_TASK, expect.any(Object)));
     expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('the store cleared by a session end while still mounted: nothing starts again, also not on return to the app', async () => {
+    const listeners: ((state: AppStateStatus) => void)[] = [];
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+      listeners.push(listener as (state: AppStateStatus) => void);
+      return { remove: () => listeners.splice(listeners.indexOf(listener as (state: AppStateStatus) => void), 1) };
+    });
+    const api = new MockApi({ scenario: 'pause_running', latencyMs: 0 });
+    const pause = (await api.cabin()).active!.open_pause!;
+    await savePausePoint(pause.ulid, HERE);
+    await renderHook(() => useTracking(), { wrapper: providersWrapper(api, createTestQueryClient()) });
+    await waitFor(() => expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(1));
+
+    await act(() => stopTracking());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    await act(() => listeners.forEach((listener) => listener('active')));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(1);
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+    expect(await Location.hasStartedGeofencingAsync(ZONE_TASK)).toBe(false);
   });
 
   it('a trip with nothing to watch starts nothing', async () => {

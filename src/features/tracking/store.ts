@@ -22,7 +22,10 @@ interface Stored {
 
 const EMPTY: Stored = { target: null, state: null, fencePoint: null, pausePoint: null };
 
-const listeners = new Set<() => void>();
+/** `cleared`: the whole store was cleared (the session is over), not a point saved. */
+type PointsListener = (cleared: boolean) => void;
+
+const listeners = new Set<PointsListener>();
 
 /** The screen saves a point, the background task reads and writes the state: one write at a time, in call order. */
 let queue: Promise<unknown> = Promise.resolve();
@@ -58,8 +61,8 @@ function get<K extends keyof Stored>(key: K): Promise<Stored[K]> {
   return serial(async () => (await read())[key]);
 }
 
-function notify(): void {
-  listeners.forEach((listener) => listener());
+function notify(cleared = false): void {
+  listeners.forEach((listener) => listener(cleared));
 }
 
 export const saveTarget = (target: TrackingTarget | null): Promise<void> => update((stored) => ({ ...stored, target }));
@@ -91,11 +94,11 @@ export async function clearTrackingStore(): Promise<void> {
       log.error({ source: 'os', area: 'tracking.store', message: 'tracking store could not be cleared', cause: e });
     }
   });
-  notify();
+  notify(true);
 }
 
 /** Called after a saved point changed (or the store was cleared); returns the function that stops listening. */
-export function onPointsChange(listener: () => void): () => void {
+export function onPointsChange(listener: PointsListener): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);

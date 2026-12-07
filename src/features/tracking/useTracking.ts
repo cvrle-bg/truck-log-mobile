@@ -9,14 +9,24 @@ import { loadFencePoint, loadPausePoint, onPointsChange, type SavedFencePoint, t
 
 interface Points { fence: SavedFencePoint | null; pause: SavedPausePoint | null }
 
-/** The saved points, read on mount and again whenever one is saved; `undefined` until first read. */
-function useSavedPoints(): Points | undefined {
-  const [points, setPoints] = useState<Points>();
+/**
+ * The saved points, read on mount and again whenever one is saved; `undefined` until first read. `'cleared'` once the
+ * store was cleared under this hook: the session is over (only that clears it) and the hook is about to unmount, so
+ * nothing is read or watched again until it mounts anew.
+ */
+function useSavedPoints(): Points | 'cleared' | undefined {
+  const [points, setPoints] = useState<Points | 'cleared'>();
   useEffect(() => {
     let active = true;
-    const reload = () => {
+    let cleared = false;
+    const reload = (storeCleared = false) => {
+      if (storeCleared) {
+        cleared = true;
+        setPoints('cleared');
+        return;
+      }
       void Promise.all([loadFencePoint(), loadPausePoint()]).then(([fence, pause]) => {
-        if (active) setPoints({ fence, pause });
+        if (active && !cleared) setPoints({ fence, pause });
       });
     };
     reload();
@@ -40,7 +50,7 @@ export function useTracking(): void {
   const points = useSavedPoints();
 
   const pauseOpen = cabin?.active?.open_pause != null;
-  const ready = cabin !== undefined && points !== undefined && (!pauseOpen || kinds !== undefined);
+  const ready = cabin !== undefined && points !== undefined && points !== 'cleared' && (!pauseOpen || kinds !== undefined);
   const target = ready ? targetFromCabin(cabin, kinds, points.fence, points.pause) : undefined;
   // The target as a key (its regions follow from it): the effect runs only when what is watched changes, not on
   // every cabin refetch.

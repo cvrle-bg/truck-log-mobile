@@ -1,7 +1,7 @@
 // First: defines the background tasks while the bundle loads, before any screen (the system may start the app for them).
 import '@/features/tracking/task';
 
-import { QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { DarkTheme, DefaultTheme, SplashScreen, Stack, ThemeProvider, type ErrorBoundaryProps } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -12,6 +12,7 @@ import { ApiProvider } from '@/api/ApiContext';
 import { ApiError, codeText, ERROR_KEYS, errorText } from '@/api/errors';
 import { useMe } from '@/api/queries';
 import { appQueryClient, useRefetchOnAppFocus } from '@/api/queryClient';
+import { registerSessionClient } from '@/api/session';
 import { useTokenRefresh } from '@/api/useTokenRefresh';
 import { stopTracking } from '@/features/tracking/controller';
 import { useTracking } from '@/features/tracking/useTracking';
@@ -124,6 +125,10 @@ function StopTrackingWhenSignedOut(): null {
 export function RootNavigator() {
   const t = useT();
   const { data: me, isPending, isError, error, refetch } = useMe();
+  const queryClient = useQueryClient();
+
+  // A background task that sees the session end signs the driver out here first (see `endSession`).
+  useEffect(() => registerSessionClient(queryClient), [queryClient]);
 
   useEffect(() => {
     if (!isPending) {

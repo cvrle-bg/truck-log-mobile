@@ -318,8 +318,34 @@ describe('Android: location updates from the pause start', () => {
     await syncTracking({ ...pauseTarget(HERE), pause: { ulid: 'P2', startedAt: '2026-12-05T12:00:00Z', center: HERE } });
     await stopTracking();
     await syncTracking(pauseTarget(HERE));
+    resetTrackingPermissionMemory();
+    await syncTracking(pauseTarget(HERE));
 
     expect(alert).toHaveBeenCalledTimes(1);
+  });
+
+  it('an offer never answered (the app killed while it was open) comes back at the next app run, once per run', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+
+    await syncTracking(pauseTarget(HERE));
+    await syncTracking({ ...pauseTarget(HERE), pause: { ulid: 'P2', startedAt: '2026-12-05T12:00:00Z', center: HERE } });
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(await AsyncStorage.getItem('tracking-battery-offered')).toBeNull();
+
+    resetTrackingPermissionMemory();
+    await syncTracking(pauseTarget(HERE));
+
+    expect(alert).toHaveBeenCalledTimes(2);
+  });
+
+  it('either answer is remembered', async () => {
+    const open = jest.spyOn(Linking, 'openSettings').mockResolvedValue();
+    answerAlert('Open settings');
+
+    await syncTracking(pauseTarget(HERE));
+
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+    expect(await AsyncStorage.getItem('tracking-battery-offered')).not.toBeNull();
   });
 
   it('„Open settings” opens Toura’s settings', async () => {
@@ -391,6 +417,33 @@ describe('stopTracking', () => {
     expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(false);
     expect(await Location.hasStartedGeofencingAsync(ZONE_TASK)).toBe(false);
     expect(await loadTarget()).toBeNull();
+  });
+
+  it('a sync blocked on the explanation: the tasks stop at once, and nothing is left running once it is answered', async () => {
+    await Location.startGeofencingAsync(ZONE_TASK, []);
+    await Location.startLocationUpdatesAsync(LOCATION_TASK);
+    jest.mocked(Location.getBackgroundPermissionsAsync).mockResolvedValueOnce(notAllowed as never);
+    let buttons: AlertButton[] = [];
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, shown?: AlertButton[]) => {
+      buttons = shown ?? [];
+    });
+    const sync = syncTracking(pauseTarget(null));
+    await waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
+
+    const stop = stopTracking();
+
+    await waitFor(() => expect(Location.stopLocationUpdatesAsync).toHaveBeenCalledWith(LOCATION_TASK));
+    await waitFor(() => expect(Location.stopGeofencingAsync).toHaveBeenCalledWith(ZONE_TASK));
+    expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(false);
+
+    buttons.find((button) => button.text === 'Continue')?.onPress?.();
+    await Promise.all([sync, stop]);
+
+    expect(Location.startLocationUpdatesAsync).toHaveBeenCalledTimes(2);
+    expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(false);
+    expect(await Location.hasStartedGeofencingAsync(ZONE_TASK)).toBe(false);
+    expect(await loadTarget()).toBeNull();
+    expect(events.filter((e) => e.severity === 'error')).toEqual([]);
   });
 
   it('a sync after the stop still runs (the next driver)', async () => {

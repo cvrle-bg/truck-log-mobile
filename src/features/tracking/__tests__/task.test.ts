@@ -5,9 +5,11 @@ import { Platform } from 'react-native';
 
 import { api } from '@/api';
 import { ApiError } from '@/api/errors';
+import { registerSessionClient } from '@/api/session';
 import type { Coords, Tracking } from '@/api/types';
 import { addSink } from '@/log/logger';
 import type { LogEvent } from '@/log/types';
+import { createTestQueryClient } from '@/test/renderWithProviders';
 
 import { initialState, type TrackingTarget } from '../rules';
 import { loadState, loadTarget, saveState, saveTarget } from '../store';
@@ -284,6 +286,22 @@ describe('location task', () => {
     expect(await loadTarget()).toBeNull();
     expect(await loadState()).toBeNull();
     expect(notificationIds()).toEqual(['movement-alert']);
+  });
+
+  it('auth.expired with the app open: the driver is signed out there first (me empty), then tracking stops', async () => {
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(['me'], { id: 1 });
+    const unregister = registerSessionClient(queryClient);
+    await Location.startLocationUpdatesAsync(LOCATION_TASK);
+    jest.spyOn(api, 'reportMovement').mockRejectedValue(new ApiError('auth.expired'));
+
+    await drive(0, 3, 50);
+
+    expect(queryClient.getQueryData(['me'])).toBeNull();
+    expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(false);
+    expect(await loadTarget()).toBeNull();
+    unregister();
+    queryClient.clear();
   });
 
   it('retries are at least 30 s apart, by the phone clock kept in the stored state', async () => {
