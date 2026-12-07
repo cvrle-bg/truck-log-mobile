@@ -3,10 +3,10 @@
  * a test overrides it per case, e.g. `jest.mocked(Location.getCurrentPositionAsync).mockRejectedValueOnce(...)`.
  * Before each test, calls are cleared and `jest.spyOn` spies restored (`clearMocks` + `restoreMocks`); the module
  * mocks keep their defaults, so override them with `…Once` variants. Locale (`en`), the remembered language choice,
- * time zone (Europe/Belgrade) and device language (en) are reset before each test.
+ * time zone (Europe/Belgrade), device language (en) and the app state (`active`) are reset before each test.
  */
 import { CalendarIdentifier, getCalendars, getLocales, Weekday } from 'expo-localization';
-import { Linking } from 'react-native';
+import { AppState, Linking } from 'react-native';
 
 import { resetLanguageChoiceMemory } from '@/i18n/languagePreference';
 import { setLocale } from '@/i18n/t';
@@ -191,6 +191,8 @@ jest.mock('expo-localization', () => ({
 }));
 
 beforeEach(() => {
+  // The app runs in the foreground (React Native's jest mock leaves `currentState` a bare jest.fn); a test may set 'background'.
+  AppState.currentState = 'active';
   mockStartedLocationTasks.clear();
   setLocale('en');
   resetLanguageChoiceMemory();

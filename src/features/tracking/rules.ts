@@ -10,7 +10,8 @@ export interface TrackingTarget {
   tracking: Tracking;
 }
 
-export interface Sample { at: number; coords: Coords; speedMps: number | null }
+/** `accuracyM`: the fix's radius of uncertainty in meters; null = the system gave none. */
+export interface Sample { at: number; coords: Coords; speedMps: number | null; accuracyM: number | null }
 
 export interface TrackingState {
   /** `${tripUlid}|${pause?.ulid ?? ''}`; a change resets the pause fields below. */
@@ -47,6 +48,11 @@ const MIN_MS = 60_000;
 export const MAX_SAMPLE_GAP_MS = 2 * 60_000;
 /** A speed derived from two samples needs them at least this far apart. */
 const DERIVE_MIN_GAP_MS = 10_000;
+/**
+ * A fix vaguer than this (or with no accuracy) has an unknown speed and never anchors a derived speed: coarse Wi-Fi or
+ * cell fixes jump hundreds of meters, so a parked truck would seem to drive. It still counts as a sample for the gap.
+ */
+export const MAX_SAMPLE_ACCURACY_M = 100;
 const EARTH_RADIUS_M = 6_371_000;
 
 const pauseKeyOf = (t: TrackingTarget): string => `${t.tripUlid}|${t.pause?.ulid ?? ''}`;
@@ -133,8 +139,11 @@ export function distanceMeters(a: Coords, b: Coords): number {
   return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-/** km/h from the device's speed, else from the last kept sample when it is far enough back; null = unknown. */
+const isPrecise = (sample: Sample): boolean => sample.accuracyM !== null && sample.accuracyM <= MAX_SAMPLE_ACCURACY_M;
+
+/** km/h from the device's speed, else from the last kept sample when it is far enough back; null = unknown (also for a coarse fix). */
 function speedKmh(state: TrackingState, sample: Sample): number | null {
+  if (!isPrecise(sample)) return null;
   if (sample.speedMps !== null && sample.speedMps >= 0) return sample.speedMps * 3.6;
   const last = state.last;
   if (last && sample.at - last.at >= DERIVE_MIN_GAP_MS) {
@@ -150,8 +159,9 @@ export function evaluateSample(target: TrackingTarget, state: TrackingState, sam
   const { pause_speed_kmh, pause_sustain_min, driver_repeat_min } = target.tracking;
   const kmh = speedKmh(base, sample);
   const moving = kmh !== null && kmh > pause_speed_kmh;
-  // The anchor for a derived speed moves only once it is old enough, so samples a few seconds apart still reach the 10 s gap.
-  const last = base.last === null || sample.at - base.last.at >= DERIVE_MIN_GAP_MS ? sample : base.last;
+  // The anchor for a derived speed moves only once it is old enough, so samples a few seconds apart still reach the 10 s gap,
+  // and only to a precise fix.
+  const last = isPrecise(sample) && (base.last === null || sample.at - base.last.at >= DERIVE_MIN_GAP_MS) ? sample : base.last;
 
   const next: TrackingState = { ...base, last, prevSampleAt: sample.at };
   const actions: Action[] = [];

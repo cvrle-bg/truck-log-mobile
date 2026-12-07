@@ -9,6 +9,8 @@ import { ApiError } from '@/api/errors';
 import { appQueryClient } from '@/api/queryClient';
 import { MockApi } from '@/api/mock/MockApi';
 import { loadTarget, saveTarget } from '@/features/tracking/store';
+// The app's entry defines the background tasks before the root layout loads; the whole-app tests do the same.
+import '@/features/tracking/task';
 
 import TabsLayout from '@/app/(tabs)/_layout';
 import MoreStack from '@/app/(tabs)/more/_layout';
@@ -215,6 +217,26 @@ describe('root layout', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
     await act(() => listeners.forEach((listener) => listener('active')));
     expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it('a launch in the background (a zone event) does not refresh the token until the app becomes active', async () => {
+    AppState.currentState = 'background';
+    const refresh = jest.spyOn(scenarioApi, 'refreshTokenIfDue');
+    const listeners: ((state: AppStateStatus) => void)[] = [];
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+      listeners.push(listener as (state: AppStateStatus) => void);
+      return { remove: jest.fn() };
+    });
+    const app = await renderApp();
+    await waitFor(() => expect(app.getPathname()).toBe('/trip'), SLOW);
+    expect((await screen.findAllByText('Beograd → München', {}, SLOW)).length).toBeGreaterThan(0);
+    expect(refresh).not.toHaveBeenCalled();
+
+    await act(() => {
+      AppState.currentState = 'active';
+      listeners.forEach((listener) => listener('active'));
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 
   it('shows login when the refresh says the session ended', async () => {

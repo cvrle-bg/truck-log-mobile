@@ -203,6 +203,22 @@ describe('location task', () => {
     expect(report).toHaveBeenCalledWith('T1', 'P1', { detectedAt: new Date(T0).toISOString(), coords: BELGRADE, speedKmh: 50 });
   });
 
+  it('a parked truck with jumpy coarse fixes (300 m, 500 m apart, no speed): no alert, no report', async () => {
+    const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
+    const farLat = LAT + 500 / 111_195;
+
+    for (let i = 0; i <= 20; i += 1) {
+      const at = T0 + i * 30_000;
+      jest.setSystemTime(at);
+      const coords = { latitude: i % 2 === 0 ? LAT : farLat, longitude: 20.4489, accuracy: 300, altitude: null, altitudeAccuracy: null, heading: null, speed: null };
+      await executors.get(LOCATION_TASK)!(body({ locations: [{ coords, timestamp: at }] }));
+    }
+
+    expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+    expect((await loadState())?.movingSince).toBeNull();
+  });
+
   it('a batch of locations is evaluated sample by sample', async () => {
     const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
     const locations = Array.from({ length: 7 }, (_, i) => location(T0 + i * 30_000, 50));

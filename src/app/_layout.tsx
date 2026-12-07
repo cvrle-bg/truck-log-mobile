@@ -1,6 +1,4 @@
-// First: defines the background tasks while the bundle loads, before any screen (the system may start the app for them).
-import '@/features/tracking/task';
-
+// The background tasks are defined by the app's entry (`index.ts`), not here: a headless start never loads a route.
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { DarkTheme, DefaultTheme, SplashScreen, Stack, ThemeProvider, type ErrorBoundaryProps } from 'expo-router';
 import { useEffect, useState } from 'react';

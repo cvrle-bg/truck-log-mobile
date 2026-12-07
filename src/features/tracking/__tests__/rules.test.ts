@@ -1,5 +1,6 @@
 import type { Coords, Tracking } from '../../../api/types';
 import {
+  MAX_SAMPLE_ACCURACY_M,
   MAX_SAMPLE_GAP_MS,
   PAUSE_ZONE_M,
   STANDING_STATUSES,
@@ -31,10 +32,16 @@ function target(over: Partial<TrackingTarget> = {}): TrackingTarget {
   };
 }
 
+/** A precise fix (10 m) by default. */
+const PRECISE_M = 10;
+
 /** A sample reporting `kmh` by the device's own speed. */
-function at(min: number, kmh: number | null, coords: Coords = BELGRADE): Sample {
-  return { at: min * MIN, coords, speedMps: kmh === null ? null : kmh / 3.6 };
+function at(min: number, kmh: number | null, coords: Coords = BELGRADE, accuracyM: number | null = PRECISE_M): Sample {
+  return { at: min * MIN, coords, speedMps: kmh === null ? null : kmh / 3.6, accuracyM };
 }
+
+/** `meters` north of Belgrade. */
+const north = (meters: number): Coords => ({ lat: BELGRADE.lat + meters / 111_195, lng: BELGRADE.lng });
 
 function run(t: TrackingTarget, state: TrackingState, samples: Sample[]) {
   const all: Action[][] = [];
@@ -182,9 +189,8 @@ describe('evaluateSample: movement during a pause', () => {
   it('with no speed from the GPS derives it from two samples 60 s apart', () => {
     const t = target();
     // 1 km north in 60 s = 60 km/h
-    const north: Coords = { lat: BELGRADE.lat + 1000 / 111_195, lng: BELGRADE.lng };
-    const s0 = evaluateSample(t, initialState(t), { at: 0, coords: BELGRADE, speedMps: null }).state;
-    const s1 = evaluateSample(t, s0, { at: 60_000, coords: north, speedMps: -1 }).state;
+    const s0 = evaluateSample(t, initialState(t), { at: 0, coords: BELGRADE, speedMps: null, accuracyM: PRECISE_M }).state;
+    const s1 = evaluateSample(t, s0, { at: 60_000, coords: north(1000), speedMps: -1, accuracyM: PRECISE_M }).state;
     expect(s1.movingSince).toBe(60_000);
   });
 
@@ -197,8 +203,8 @@ describe('evaluateSample: movement during a pause', () => {
   it('samples 5 s apart with no GPS speed give an unknown speed (not moving)', () => {
     const t = target();
     const far: Coords = { lat: BELGRADE.lat + 0.01, lng: BELGRADE.lng };
-    const s0 = evaluateSample(t, initialState(t), { at: 0, coords: BELGRADE, speedMps: null }).state;
-    const s1 = evaluateSample(t, s0, { at: 5_000, coords: far, speedMps: null }).state;
+    const s0 = evaluateSample(t, initialState(t), { at: 0, coords: BELGRADE, speedMps: null, accuracyM: PRECISE_M }).state;
+    const s1 = evaluateSample(t, s0, { at: 5_000, coords: far, speedMps: null, accuracyM: PRECISE_M }).state;
     expect(s1.movingSince).toBeNull();
   });
 
@@ -235,8 +241,76 @@ describe('evaluateSample: movement during a pause', () => {
   it('samples never trigger the fence', () => {
     const t = target({ fence: { statusUlid: 'S1', center: BELGRADE } });
     const far: Coords = { lat: BELGRADE.lat + 1, lng: BELGRADE.lng };
-    const r = evaluateSample(t, initialState(t), { at: 0, coords: far, speedMps: 0 });
+    const r = evaluateSample(t, initialState(t), { at: 0, coords: far, speedMps: 0, accuracyM: PRECISE_M });
     expect(r.actions).toEqual([]);
+  });
+});
+
+describe('evaluateSample: fix accuracy', () => {
+  /** One fix every 30 s for `minutes`, alternating between Belgrade and 500 m north, with no device speed. */
+  function jumpy(minutes: number, accuracyM: number | null): Sample[] {
+    return Array.from({ length: minutes * 2 + 1 }, (_, i) => at(i / 2, null, i % 2 === 0 ? BELGRADE : north(500), accuracyM));
+  }
+
+  it('the gate is 100 m', () => {
+    expect(MAX_SAMPLE_ACCURACY_M).toBe(100);
+  });
+
+  it('a parked truck with jumpy 300 m fixes far apart never alerts and never reports', () => {
+    const t = target();
+    const { all, state } = run(t, initialState(t), jumpy(10, 300));
+    expect(all.flat()).toEqual([]);
+    expect(state.movingSince).toBeNull();
+    expect(state.movement).toBeNull();
+    expect(state.last).toBeNull();
+  });
+
+  it('the same jumps with precise (20 m) fixes alert and report as before', () => {
+    const t = target();
+    const { all } = run(t, initialState(t), jumpy(4, 20));
+    // 500 m in 30 s = 60 km/h from the second fix on (the first has no anchor); 3 min later the alert.
+    expect(all.slice(0, 7).flat()).toEqual([]);
+    expect(all[7]).toEqual([{ type: 'alert_driver', loud: false }, { type: 'report_movement' }]);
+  });
+
+  it('precise fixes (20 m) at 50 km/h for 3 min alert as before', () => {
+    const t = target();
+    const { all, state } = run(t, initialState(t), [0, 1, 2, 3].map((m) => at(m, 50, BELGRADE, 20)));
+    expect(all[3]).toEqual([{ type: 'alert_driver', loud: false }, { type: 'report_movement' }]);
+    expect(state.movement).toEqual({ detectedAt: 0, coords: BELGRADE, speedKmh: 50 });
+  });
+
+  it('a device speed with poor accuracy is unknown (not moving)', () => {
+    const t = target();
+    const { all, state } = run(t, initialState(t), [0, 1, 2, 3, 4].map((m) => at(m, 50, BELGRADE, 150)));
+    expect(all.flat()).toEqual([]);
+    expect(state.movingSince).toBeNull();
+  });
+
+  it('a fix without an accuracy is unknown (not moving)', () => {
+    const t = target();
+    const { all, state } = run(t, initialState(t), [0, 1, 2, 3, 4].map((m) => at(m, 50, BELGRADE, null)));
+    expect(all.flat()).toEqual([]);
+    expect(state.movingSince).toBeNull();
+  });
+
+  it('exactly 100 m still counts', () => {
+    const t = target();
+    const r = evaluateSample(t, initialState(t), at(0, 50, BELGRADE, MAX_SAMPLE_ACCURACY_M));
+    expect(r.state.movingSince).toBe(0);
+  });
+
+  it('a coarse fix never becomes the anchor for a derived speed, but counts as a sample for the gap', () => {
+    const t = target();
+    const s0 = evaluateSample(t, initialState(t), at(0, null, BELGRADE)).state;
+    const coarse = evaluateSample(t, s0, at(1, null, north(5000), 300));
+    expect(coarse.state.last).toEqual(s0.last);
+    expect(coarse.state.prevSampleAt).toBe(1 * MIN);
+    expect(coarse.state.movingSince).toBeNull();
+    // Back at the anchor a minute later: 0 km/h from the precise anchor, not 300 km/h from the coarse fix.
+    const back = evaluateSample(t, coarse.state, at(2, null, BELGRADE));
+    expect(back.state.movingSince).toBeNull();
+    expect(back.state.last?.at).toBe(2 * MIN);
   });
 });
 

@@ -1,7 +1,9 @@
 /**
  * The two background tasks. `defineTask` must run when the bundle loads, before any screen: the system may start the
- * app in the background (iOS on a zone event, Android while the location service runs) with no screen mounted. The
- * root layout imports this module first. Coordinates, the target and the state are never logged.
+ * app in the background (iOS on a zone event, Android while the location service runs or after it restarted a killed
+ * process) with no screen mounted. The app's entry (`index.ts`) imports this module before Expo Router, because a
+ * route module, the root layout included, is loaded only when a screen renders. Coordinates, the target and the
+ * state are never logged.
  */
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
@@ -56,11 +58,17 @@ async function current(): Promise<{ target: TrackingTarget; state: TrackingState
 
 /**
  * A device speed of 0 is often „no speed” (Android sends 0 when the fix has none), so it counts as unknown and the
- * rules derive the speed from the distance to an earlier sample instead.
+ * rules derive the speed from the distance to an earlier sample instead. The accuracy goes along: the rules ignore
+ * the speed of a coarse fix.
  */
 function toSample(location: Location.LocationObject): Sample {
-  const speed = location.coords.speed;
-  return { at: location.timestamp, coords: { lat: location.coords.latitude, lng: location.coords.longitude }, speedMps: speed !== null && speed > 0 ? speed : null };
+  const { speed, accuracy } = location.coords;
+  return {
+    at: location.timestamp,
+    coords: { lat: location.coords.latitude, lng: location.coords.longitude },
+    speedMps: speed !== null && speed > 0 ? speed : null,
+    accuracyM: accuracy,
+  };
 }
 
 /** The report's outcome: the state to keep, and whether the session or the pause is over. */
