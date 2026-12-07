@@ -13,6 +13,7 @@ import { ApiError, codeText, ERROR_KEYS, errorText } from '@/api/errors';
 import { useMe } from '@/api/queries';
 import { appQueryClient, useRefetchOnAppFocus } from '@/api/queryClient';
 import { useTokenRefresh } from '@/api/useTokenRefresh';
+import { stopTracking } from '@/features/tracking/controller';
 import { useTracking } from '@/features/tracking/useTracking';
 import { loadLanguageChoice, resolveLocale } from '@/i18n/languagePreference';
 import { setLocale } from '@/i18n/t';
@@ -106,6 +107,17 @@ function Tracking(): null {
 }
 
 /**
+ * Mounted when the root settles on „logged out”: a session can end without a sign-out (the token refused in the
+ * background, no token at start), so tracking left running is stopped and its store cleared, once.
+ */
+function StopTrackingWhenSignedOut(): null {
+  useEffect(() => {
+    void stopTracking();
+  }, []);
+  return null;
+}
+
+/**
  * Logged in → the tabs (and the crossings modal); logged out → only the login screen. When the profile cannot be
  * loaded (no signal at start), the driver is not sent to login — a stored token may be fine — but gets a retry.
  */
@@ -131,6 +143,7 @@ export function RootNavigator() {
     <>
       {loggedIn && <TokenRefresh />}
       {loggedIn && <Tracking />}
+      {!loggedIn && <StopTrackingWhenSignedOut />}
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Protected guard={loggedIn} redirectTo="/login">
           <Stack.Screen name="index" />

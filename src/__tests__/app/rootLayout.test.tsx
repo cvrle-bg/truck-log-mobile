@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getLocales } from 'expo-localization';
+import * as Location from 'expo-location';
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import { AppState, type AppStateStatus } from 'react-native';
 
@@ -7,6 +8,7 @@ import { mock } from '@/api';
 import { ApiError } from '@/api/errors';
 import { appQueryClient } from '@/api/queryClient';
 import { MockApi } from '@/api/mock/MockApi';
+import { loadTarget, saveTarget } from '@/features/tracking/store';
 
 import TabsLayout from '@/app/(tabs)/_layout';
 import MoreStack from '@/app/(tabs)/more/_layout';
@@ -117,6 +119,29 @@ describe('root layout', () => {
 
     await waitFor(() => expect(app.getPathname()).toBe('/trip'), SLOW);
     expect(screen.queryByTestId('login-email')).toBeNull();
+  });
+
+  it('a session that ended without a sign-out (no token at start): tracking left running is stopped and forgotten', async () => {
+    await saveTarget({ tripUlid: 'T1', pause: { ulid: 'P1', startedAt: '2026-12-05T10:00:00Z', center: null }, fence: null, tracking: { pause_speed_kmh: 30, pause_sustain_min: 3, driver_repeat_min: 5, owner_after_min: 10, static_fence_m: 500 } });
+    await Location.startGeofencingAsync('toura-zones', []);
+    await Location.startLocationUpdatesAsync('toura-location');
+    jest.spyOn(scenarioApi, 'me').mockResolvedValueOnce(null);
+
+    const app = await renderApp();
+
+    await waitFor(() => expect(app.getPathname()).toBe('/login'), SLOW);
+    await waitFor(() => expect(Location.stopLocationUpdatesAsync).toHaveBeenCalledWith('toura-location'));
+    await waitFor(() => expect(Location.stopGeofencingAsync).toHaveBeenCalledWith('toura-zones'));
+    await waitFor(() => expect(AsyncStorage.removeItem).toHaveBeenCalledWith('tracking'));
+    expect(await loadTarget()).toBeNull();
+  });
+
+  it('a logged-in driver keeps the saved tracking points at start', async () => {
+    const app = await renderApp();
+
+    await waitFor(() => expect(app.getPathname()).toBe('/trip'), SLOW);
+    expect((await screen.findAllByText('Beograd → München', {}, SLOW)).length).toBeGreaterThan(0);
+    expect(AsyncStorage.removeItem).not.toHaveBeenCalledWith('tracking');
   });
 
   it('stays on login after a wrong password', async () => {

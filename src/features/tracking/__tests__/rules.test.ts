@@ -73,6 +73,7 @@ describe('initialState and the target key', () => {
       lastDriverAlertAt: null,
       movement: null,
       movementSent: false,
+      reportAttemptAt: null,
       fenceReminded: false,
     });
   });
@@ -266,7 +267,7 @@ describe('syncState: two keys', () => {
     const s1 = { ...run(t1, initialState(t1), [at(0, 50), at(1, 50), at(2, 50), at(3, 50)]).state, pauseLeftZone: true, movementSent: true, fenceReminded: true };
     const t2 = target({ fence: fenceA, pause: { ulid: 'P2', startedAt: '2026-12-05T11:00:00Z', center: BELGRADE } });
     const s2 = syncState(t2, s1);
-    expect(s2).toMatchObject({ pauseKey: 'T1|P2', pauseLeftZone: false, last: null, movingSince: null, lastDriverAlertAt: null, movement: null, movementSent: false, fenceReminded: true });
+    expect(s2).toMatchObject({ pauseKey: 'T1|P2', pauseLeftZone: false, last: null, movingSince: null, lastDriverAlertAt: null, movement: null, movementSent: false, reportAttemptAt: null, fenceReminded: true });
   });
 });
 

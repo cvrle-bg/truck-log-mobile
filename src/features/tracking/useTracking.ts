@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AppState } from 'react-native';
 
 import { useCabin, usePauseKinds } from '@/api/queries';
 
@@ -46,8 +47,15 @@ export function useTracking(): void {
   const key = target === undefined ? null : JSON.stringify(target);
 
   useEffect(() => {
-    if (key !== null) {
-      void syncTracking(JSON.parse(key) as TrackingTarget | null);
+    if (key === null) {
+      return;
     }
+    const sync = () => void syncTracking(JSON.parse(key) as TrackingTarget | null);
+    sync();
+    // Back in the app: sync again, so what the background could not do (start location updates) is done now.
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') sync();
+    });
+    return () => subscription.remove();
   }, [key]);
 }

@@ -4,7 +4,7 @@ import type { LogEvent } from '@/log/types';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
-import { cancelPauseReminder, ensureNotificationPermission, hasNotificationPermission, schedulePauseReminder } from '../notifications';
+import { cancelPauseReminder, ensureNotificationPermission, hasNotificationPermission, notificationBehavior, schedulePauseReminder } from '../notifications';
 
 const granted = { status: 'granted', granted: true, canAskAgain: true, expires: 'never' };
 const denied = { status: 'denied', granted: false, canAskAgain: false, expires: 'never' };
@@ -103,6 +103,22 @@ describe('schedulePauseReminder', () => {
     jest.mocked(Notifications.scheduleNotificationAsync).mockRejectedValueOnce(new Error('boom'));
 
     await expect(schedulePauseReminder(inTenMinutes(), 'a', 'b', 'Pauza')).resolves.toBeUndefined();
+  });
+});
+
+describe('notificationBehavior (a notification while the app is open)', () => {
+  const notification = (identifier: string, sound: Notifications.NotificationContent['sound']) =>
+    ({ date: 0, request: { identifier, content: { title: 't', subtitle: null, body: 'b', data: {}, sound }, trigger: null } }) as unknown as Notifications.Notification;
+  const silent = { shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false };
+
+  it('plays the sound of a loud movement alert', async () => {
+    await expect(notificationBehavior(notification('movement-alert', 'default'))).resolves.toEqual({ ...silent, shouldPlaySound: true });
+  });
+
+  it('stays silent for a quiet movement alert and for everything else', async () => {
+    await expect(notificationBehavior(notification('movement-alert', null))).resolves.toEqual(silent);
+    await expect(notificationBehavior(notification('pause-reminder', 'default'))).resolves.toEqual(silent);
+    await expect(notificationBehavior(notification('fence-reminder', 'default'))).resolves.toEqual(silent);
   });
 });
 

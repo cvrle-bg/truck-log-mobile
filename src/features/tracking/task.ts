@@ -11,14 +11,18 @@ import { ApiError, type ErrorCode } from '@/api/errors';
 import { log } from '@/log/logger';
 
 import { fenceReminder, movementAlert } from './alerts';
-import { LOCATION_TASK, ZONE_TASK, startLocationUpdates } from './controller';
-import { evaluateSample, initialState, onZoneExit, syncState, type Sample, type TrackingState, type TrackingTarget } from './rules';
-import { loadState, loadTarget, saveState } from './store';
+import { LOCATION_TASK, ZONE_TASK, startLocationUpdates, stopLocationUpdates, stopTracking, stopZones } from './controller';
+import { evaluateSample, initialState, onZoneExit, regionsFor, syncState, type Sample, type TrackingState, type TrackingTarget } from './rules';
+import { forgetTarget, loadState, loadTarget, saveState, saveTarget } from './store';
 
 export { LOCATION_TASK, ZONE_TASK };
 
 /** The server's answers that mean „nothing to retry”: the report is done with. Any other failure keeps it for the next location. */
 const REFUSALS: readonly ErrorCode[] = ['pause.none_running', 'pause.no_movement_alerts', 'validation.invalid', 'forbidden', 'not_found'];
+/** Of those, the ones that say the pause is over or not ours: it stops being watched. */
+const PAUSE_OVER: readonly ErrorCode[] = ['pause.none_running', 'forbidden', 'not_found'];
+/** Retries at least this far apart (foreground deliveries come every few seconds; the server allows 30/min). */
+const REPORT_GAP_MS = 30_000;
 
 interface ZoneData { eventType: Location.GeofencingEventType; region: Location.LocationRegion }
 interface LocationData { locations: Location.LocationObject[] }
@@ -57,32 +61,63 @@ function toSample(location: Location.LocationObject): Sample {
   return { at: location.timestamp, coords: { lat: location.coords.latitude, lng: location.coords.longitude }, speedMps: speed !== null && speed > 0 ? speed : null };
 }
 
-/** Sends the pause's movement report; the state says whether it is done (sent, or refused by the server). */
-async function report(target: TrackingTarget, state: TrackingState): Promise<TrackingState> {
+/** The report's outcome: the state to keep, and whether the session or the pause is over. */
+interface ReportOutcome { state: TrackingState; end?: 'session' | 'pause' }
+
+/**
+ * Sends the pause's movement report, at most once per REPORT_GAP_MS by the phone's clock (kept in the stored state:
+ * the next delivery may run in a fresh JS context). The state says whether it is done (sent, or refused).
+ */
+async function report(target: TrackingTarget, state: TrackingState, now: number): Promise<ReportOutcome> {
   if (!target.pause || !state.movement || state.movementSent) {
-    return state;
+    return { state };
   }
+  if (state.reportAttemptAt !== null && now - state.reportAttemptAt < REPORT_GAP_MS) {
+    return { state };
+  }
+  const attempted: TrackingState = { ...state, reportAttemptAt: now };
   const { detectedAt, coords, speedKmh } = state.movement;
   try {
     await api.reportMovement(target.tripUlid, target.pause.ulid, { detectedAt: new Date(detectedAt).toISOString(), coords, speedKmh });
-    return { ...state, movementSent: true };
+    return { state: { ...attempted, movementSent: true } };
   } catch (e) {
+    if (e instanceof ApiError && e.code === 'auth.expired') {
+      log.warn({ source: 'os', area: 'tracking.movement', message: 'session ended: tracking stops', cause: e });
+      return { state: attempted, end: 'session' };
+    }
     if (e instanceof ApiError && REFUSALS.includes(e.code)) {
-      log.warn({ source: 'os', area: 'tracking.movement', message: 'movement report refused by the server', cause: e });
-      return { ...state, movementSent: true };
+      const pauseOver = PAUSE_OVER.includes(e.code);
+      log.warn({ source: 'os', area: 'tracking.movement', message: pauseOver ? 'pause is over: no longer watched' : 'movement report refused by the server', cause: e });
+      return { state: { ...attempted, movementSent: true }, ...(pauseOver ? { end: 'pause' as const } : {}) };
     }
     log.warn({ source: 'os', area: 'tracking.movement', message: 'movement report kept for the next location', cause: e });
-    return state;
+    return { state: attempted };
   }
 }
 
-async function onZone(data: ZoneData): Promise<void> {
-  // Only leaving counts; entering (also the „inside” state the system reports when the zone starts) is ignored.
-  if (data.eventType !== Location.GeofencingEventType.Exit || !data.region.identifier) {
+/** The pause is over (or not ours): location updates stop; a standing status still watched keeps only its zone. */
+async function endPause(target: TrackingTarget, state: TrackingState): Promise<void> {
+  await stopLocationUpdates();
+  const next: TrackingTarget = { ...target, pause: null };
+  if (!next.fence) {
+    await stopZones();
+    await forgetTarget();
     return;
   }
+  await saveTarget(next);
+  await saveState(syncState(next, state));
+  await Location.startGeofencingAsync(ZONE_TASK, regionsFor(next));
+}
+
+async function onZone(data: ZoneData): Promise<void> {
   const now = await current();
   if (!now) {
+    // Nothing to watch (the session or the pause ended while the app was closed): the zones stop.
+    await stopZones();
+    return;
+  }
+  // Only leaving counts; entering (also the „inside” state the system reports when the zone starts) is ignored.
+  if (data.eventType !== Location.GeofencingEventType.Exit || !data.region.identifier) {
     return;
   }
   const { state, actions } = onZoneExit(now.target, now.state, data.region.identifier);
@@ -96,6 +131,7 @@ async function onZone(data: ZoneData): Promise<void> {
 async function onLocations(data: LocationData): Promise<void> {
   const now = await current();
   if (!now) {
+    await stopLocationUpdates();
     return;
   }
   let state = now.state;
@@ -110,9 +146,17 @@ async function onLocations(data: LocationData): Promise<void> {
     }
   }
   await saveState(state);
-  // At most one attempt per delivery: a failed one is tried again with the next delivery.
-  if (wantsReport) {
-    await saveState(await report(now.target, state));
+  // At most one attempt per delivery: a failed one is tried again with a later delivery.
+  if (!wantsReport) {
+    return;
+  }
+  const outcome = await report(now.target, state, Date.now());
+  if (outcome.end === 'session') {
+    await stopTracking();
+  } else if (outcome.end === 'pause') {
+    await endPause(now.target, outcome.state);
+  } else {
+    await saveState(outcome.state);
   }
 }
 

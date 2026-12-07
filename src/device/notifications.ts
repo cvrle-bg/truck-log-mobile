@@ -5,10 +5,17 @@ import { log } from '@/log/logger';
 const PAUSE_REMINDER_ID = 'pause-reminder';
 const PAUSE_REMINDER_CHANNEL = 'pause-reminder';
 
-// A reminder that fires while the app is open still shows as a banner.
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false }),
-});
+/**
+ * A notification that fires while the app is open still shows as a banner, silently — except the loud movement alert
+ * (the truck drives during a pause), which keeps its sound.
+ */
+export async function notificationBehavior(notification: Notifications.Notification): Promise<Notifications.NotificationBehavior> {
+  const { identifier, content } = notification.request;
+  const loudMovement = identifier === 'movement-alert' && content.sound != null;
+  return { shouldShowBanner: true, shouldShowList: true, shouldPlaySound: loudMovement, shouldSetBadge: false };
+}
+
+Notifications.setNotificationHandler({ handleNotification: notificationBehavior });
 
 function logPermissionRefused(): void {
   log.warn({ source: 'os', area: 'notifications.permission', message: 'notification permission refused' });

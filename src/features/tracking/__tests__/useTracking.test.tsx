@@ -1,12 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import * as Location from 'expo-location';
+import { AppState, type AppStateStatus } from 'react-native';
 
 import { MockApi } from '@/api/mock/MockApi';
 import { createTestQueryClient, providersWrapper } from '@/test/renderWithProviders';
 
 import { LOCATION_TASK, ZONE_TASK, resetTrackingPermissionMemory } from '../controller';
-import { savePausePoint } from '../store';
+import { loadState, savePausePoint, saveState } from '../store';
 import { useTracking } from '../useTracking';
 
 const HERE = { lat: 44.7866, lng: 20.4489 };
@@ -47,6 +48,30 @@ describe('useTracking', () => {
 
     await waitFor(() => expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(1));
     expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+  });
+
+  it('back in the app: syncs again, so what the background could not start runs now', async () => {
+    const listeners: ((state: AppStateStatus) => void)[] = [];
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+      listeners.push(listener as (state: AppStateStatus) => void);
+      return { remove: jest.fn() };
+    });
+    const api = new MockApi({ scenario: 'pause_running', latencyMs: 0 });
+    const pause = (await api.cabin()).active!.open_pause!;
+    await savePausePoint(pause.ulid, HERE);
+    await renderHook(() => useTracking(), { wrapper: providersWrapper(api, createTestQueryClient()) });
+    await waitFor(() => expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(1));
+    // The zone task saw the exit, but could not start the location updates in the background.
+    await saveState({ ...(await loadState())!, pauseLeftZone: true });
+
+    await act(() => listeners.forEach((listener) => listener('background')));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+
+    await act(() => listeners.forEach((listener) => listener('active')));
+
+    await waitFor(() => expect(Location.startLocationUpdatesAsync).toHaveBeenCalledWith(LOCATION_TASK, expect.any(Object)));
+    expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(1);
   });
 
   it('a trip with nothing to watch starts nothing', async () => {

@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { waitFor } from '@testing-library/react-native';
 import * as Location from 'expo-location';
+import * as Notifications from 'expo-notifications';
 import { Alert, type AlertButton } from 'react-native';
 
 import { MockApi } from '@/api/mock/MockApi';
@@ -10,7 +11,7 @@ import { addSink } from '@/log/logger';
 import type { LogEvent } from '@/log/types';
 import { createTestQueryClient } from '@/test/renderWithProviders';
 
-import { LOCATION_TASK, ZONE_TASK, resetTrackingPermissionMemory, syncTracking, targetFromCabin } from '../controller';
+import { LOCATION_TASK, ZONE_TASK, resetTrackingPermissionMemory, stopTracking, syncTracking, targetFromCabin } from '../controller';
 import { PAUSE_ZONE_M, type TrackingTarget } from '../rules';
 import { loadFencePoint, loadPausePoint, loadState, loadTarget, saveFencePoint, savePausePoint, saveState } from '../store';
 
@@ -227,6 +228,38 @@ describe('syncTracking', () => {
     expect(background).toBeLessThan(start);
   });
 
+  it('„Continue” also asks for notifications, after the location requests (no second explanation)', async () => {
+    jest.mocked(Location.getBackgroundPermissionsAsync).mockResolvedValueOnce(notAllowed as never);
+    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce(notAllowed as never);
+    const alert = answerAlert('Continue');
+
+    await syncTracking(pauseTarget(HERE));
+
+    expect(alert).toHaveBeenCalledTimes(1);
+    const background = jest.mocked(Location.requestBackgroundPermissionsAsync).mock.invocationCallOrder[0];
+    const notifications = jest.mocked(Notifications.requestPermissionsAsync).mock.invocationCallOrder[0];
+    expect(background).toBeLessThan(notifications);
+    expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('notifications refused: tracking still runs, logged as a warning', async () => {
+    jest.mocked(Location.getBackgroundPermissionsAsync).mockResolvedValueOnce(notAllowed as never);
+    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce(notAllowed as never);
+    jest.mocked(Notifications.requestPermissionsAsync).mockResolvedValueOnce(denied as never);
+    answerAlert('Continue');
+
+    await syncTracking(pauseTarget(HERE));
+
+    expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(1);
+    expect(events.filter((e) => e.severity === 'warn' && e.area === 'notifications.permission')).toHaveLength(1);
+  });
+
+  it('background permission already granted: notifications are not asked from here', async () => {
+    await syncTracking(pauseTarget(HERE));
+
+    expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  });
+
   it('background permission refused by the system: nothing starts, logged as a warning', async () => {
     jest.mocked(Location.getBackgroundPermissionsAsync).mockResolvedValueOnce(notAllowed as never);
     jest.mocked(Location.requestBackgroundPermissionsAsync).mockResolvedValueOnce(denied as never);
@@ -245,6 +278,26 @@ describe('syncTracking', () => {
 
     expect(events.filter((e) => e.area === 'tracking.sync')).toMatchObject([{ severity: 'error' }]);
     expect(JSON.stringify(events)).not.toContain('44.7866');
+  });
+});
+
+describe('stopTracking', () => {
+  it('waits for a sync in flight, so nothing runs at the end', async () => {
+    const sync = syncTracking(pauseTarget(null));
+    const stop = stopTracking();
+
+    await Promise.all([sync, stop]);
+
+    expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(false);
+    expect(await Location.hasStartedGeofencingAsync(ZONE_TASK)).toBe(false);
+    expect(await loadTarget()).toBeNull();
+  });
+
+  it('a sync after the stop still runs (the next driver)', async () => {
+    await stopTracking();
+    await syncTracking(pauseTarget(HERE));
+
+    expect(await Location.hasStartedGeofencingAsync(ZONE_TASK)).toBe(true);
   });
 });
 

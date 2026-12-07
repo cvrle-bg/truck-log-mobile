@@ -2,6 +2,7 @@ import * as Location from 'expo-location';
 import { Alert } from 'react-native';
 
 import type { Cabin, PauseKind } from '@/api/types';
+import { ensureNotificationPermission } from '@/device/notifications';
 import { t } from '@/i18n/t';
 import { log } from '@/log/logger';
 
@@ -83,6 +84,9 @@ async function askOnce(canAskAgain: boolean): Promise<boolean> {
   if (!(await Location.requestBackgroundPermissionsAsync()).granted) {
     return logRefused('background location permission refused');
   }
+  // The alerts need it too; asked in the same flow, no second explanation. Refused → tracking still runs (that ask
+  // logs its own warning); the driver just gets no alerts.
+  await ensureNotificationPermission();
   return true;
 }
 
@@ -120,13 +124,23 @@ export async function startLocationUpdates(): Promise<void> {
   });
 }
 
-async function stopTasks(): Promise<void> {
+/** Stops the location updates when they run. */
+export async function stopLocationUpdates(): Promise<void> {
   if (await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)) {
     await Location.stopLocationUpdatesAsync(LOCATION_TASK);
   }
+}
+
+/** Stops the zones when they run. */
+export async function stopZones(): Promise<void> {
   if (await Location.hasStartedGeofencingAsync(ZONE_TASK)) {
     await Location.stopGeofencingAsync(ZONE_TASK);
   }
+}
+
+async function stopTasks(): Promise<void> {
+  await stopLocationUpdates();
+  await stopZones();
 }
 
 async function syncNow(target: TrackingTarget | null): Promise<void> {
@@ -160,8 +174,8 @@ async function syncNow(target: TrackingTarget | null): Promise<void> {
     }
     if (needsLocationUpdates(target, state)) {
       await startLocationUpdates();
-    } else if (await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)) {
-      await Location.stopLocationUpdatesAsync(LOCATION_TASK);
+    } else {
+      await stopLocationUpdates();
     }
   } catch (e) {
     log.error({ source: 'os', area: 'tracking.sync', message: 'tracking could not be updated', cause: e });
@@ -180,13 +194,20 @@ export function syncTracking(target: TrackingTarget | null): Promise<void> {
   return run;
 }
 
-/** Sign out: both stopped (when started) and the store cleared, points included. Never throws. */
-export async function stopTracking(): Promise<void> {
-  const cleared = clearTrackingStore();
-  try {
-    await stopTasks();
-  } catch (e) {
-    log.error({ source: 'os', area: 'tracking.sync', message: 'tracking could not be stopped', cause: e });
-  }
-  await cleared;
+/**
+ * The session is over (sign out, a session that ended, the server refused the token): both stopped (when started) and
+ * the store cleared, points included. Runs after any sync already in flight, so that sync cannot start a task after
+ * the stop. Never throws.
+ */
+export function stopTracking(): Promise<void> {
+  const run = syncing.then(async () => {
+    try {
+      await stopTasks();
+    } catch (e) {
+      log.error({ source: 'os', area: 'tracking.sync', message: 'tracking could not be stopped', cause: e });
+    }
+    await clearTrackingStore();
+  });
+  syncing = run;
+  return run;
 }
