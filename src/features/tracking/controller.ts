@@ -9,6 +9,7 @@ import { log } from '@/log/logger';
 
 import { flushFixAccuracy } from './accuracyLog';
 import { trackingT } from './alerts';
+import { clearOutbox } from './outbox';
 import { STANDING_STATUSES, initialState, needsLocationUpdates, regionsFor, syncState, type Region, type TrackingState, type TrackingTarget } from './rules';
 import { clearTrackingStore, forgetTarget, loadState, loadTarget, saveState, saveTarget, type SavedFencePoint, type SavedPausePoint } from './store';
 
@@ -284,7 +285,7 @@ export function syncTracking(target: TrackingTarget | null): Promise<void> {
 /**
  * The session is over (sign out, a session that ended, the server refused the token): both stopped (when started) at
  * once, then again after any sync already in flight (so that sync cannot leave a task running), and the store
- * cleared, points included. Never throws.
+ * cleared, points included, and the outbox with it. Never throws.
  */
 export function stopTracking(): Promise<void> {
   const stopTasksLogged = () =>
@@ -297,6 +298,8 @@ export function stopTracking(): Promise<void> {
     // Again in turn: a sync that resumes later may have started them meanwhile.
     await stopTasksLogged();
     await clearTrackingStore();
+    // What waited to be sent belongs to the session that ended.
+    await clearOutbox();
   });
   syncing = run;
   return run;

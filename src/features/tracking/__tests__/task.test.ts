@@ -11,7 +11,8 @@ import { addSink } from '@/log/logger';
 import type { LogEvent } from '@/log/types';
 import { createTestQueryClient } from '@/test/renderWithProviders';
 
-import { stopLocationUpdates } from '../controller';
+import { stopLocationUpdates, syncTracking } from '../controller';
+import { flushOutbox, outboxItems, sendNow } from '../outbox';
 import { initialState, type TrackingTarget } from '../rules';
 import { loadState, loadTarget, saveState, saveTarget } from '../store';
 import { LOCATION_TASK, ZONE_TASK } from '../task';
@@ -405,12 +406,49 @@ describe('location task', () => {
     queryClient.clear();
   });
 
-  it('retries are at least 30 s apart, by the phone clock kept in the stored state', async () => {
+  it('a report that failed waits in the outbox; a flush (the app comes to the front) sends it while the truck stands, unchanged', async () => {
+    const report = jest.spyOn(api, 'reportMovement').mockRejectedValueOnce(new ApiError('network')).mockResolvedValue();
+
+    await drive(0, 3, 50);
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(await outboxItems()).toHaveLength(1);
+
+    // No more locations: the truck stands. An hour later the app comes to the front.
+    jest.setSystemTime(T0 + 63 * MIN);
+    await flushOutbox(api);
+
+    expect(report).toHaveBeenCalledTimes(2);
+    expect(report.mock.calls[1]).toEqual(['T1', 'P1', { detectedAt: new Date(T0).toISOString(), coords: BELGRADE, speedKmh: 50 }]);
+    expect(await outboxItems()).toEqual([]);
+  });
+
+  it('a pending report is still sent after the pause target is gone (the server decides)', async () => {
+    const report = jest.spyOn(api, 'reportMovement').mockRejectedValueOnce(new ApiError('network')).mockResolvedValue();
+    await drive(0, 3, 50);
+
+    await syncTracking(null);
+    await flushOutbox(api);
+
+    expect(report).toHaveBeenCalledTimes(2);
+  });
+
+  it('the task wake flushes the outbox too (at most every 30 s): a status position kept earlier goes out', async () => {
+    const status = jest.spyOn(api, 'sendStatusLocation').mockRejectedValueOnce(new ApiError('network')).mockResolvedValue();
+    await sendNow(api, { kind: 'status_location', tripUlid: 'T1', statusUlid: 'S1', coords: BELGRADE });
+
+    await deliverAt(T0 + 10_000, 0);
+    expect(status).toHaveBeenCalledTimes(1);
+
+    await deliverAt(T0 + 30_000, 0);
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(await outboxItems()).toEqual([]);
+  });
+
+  it('retries are at least 30 s apart, by the phone clock kept on the phone', async () => {
     const report = jest.spyOn(api, 'reportMovement').mockRejectedValueOnce(new ApiError('network')).mockRejectedValueOnce(new ApiError('network')).mockResolvedValue();
 
     await drive(0, 3, 50);
     expect(report).toHaveBeenCalledTimes(1);
-    expect((await loadState())?.reportAttemptAt).toBe(T0 + 3 * MIN);
 
     await deliverAt(T0 + 3 * MIN + 10_000, 50);
     await deliverAt(T0 + 3 * MIN + 20_000, 50);

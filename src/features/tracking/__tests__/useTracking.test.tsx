@@ -3,10 +3,12 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 import * as Location from 'expo-location';
 import { AppState, type AppStateStatus } from 'react-native';
 
+import { ApiError } from '@/api/errors';
 import { MockApi } from '@/api/mock/MockApi';
 import { createTestQueryClient, providersWrapper } from '@/test/renderWithProviders';
 
 import { LOCATION_TASK, ZONE_TASK, resetTrackingPermissionMemory, stopTracking } from '../controller';
+import { outboxItems, sendNow } from '../outbox';
 import { loadState, savePausePoint, saveState } from '../store';
 import { useTracking } from '../useTracking';
 
@@ -94,6 +96,29 @@ describe('useTracking', () => {
     expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(1);
     expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
     expect(await Location.hasStartedGeofencingAsync(ZONE_TASK)).toBe(false);
+  });
+
+  it('at start and back in the app: what the outbox kept is sent', async () => {
+    const listeners: ((state: AppStateStatus) => void)[] = [];
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+      listeners.push(listener as (state: AppStateStatus) => void);
+      return { remove: jest.fn() };
+    });
+    const api = new MockApi({ scenario: 'on_the_road', latencyMs: 0 });
+    const send = jest.spyOn(api, 'sendStatusLocation').mockRejectedValue(new ApiError('network'));
+    const item = { kind: 'status_location', tripUlid: 'T1', statusUlid: 'S1', coords: HERE } as const;
+    await sendNow(api, item);
+    expect(send).toHaveBeenCalledTimes(1);
+
+    await renderHook(() => useTracking(), { wrapper: providersWrapper(api, createTestQueryClient()) });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+
+    send.mockResolvedValue();
+    await act(() => listeners.forEach((listener) => listener('active')));
+
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+    expect(send).toHaveBeenLastCalledWith('T1', 'S1', HERE);
+    await waitFor(async () => expect(await outboxItems()).toEqual([]));
   });
 
   it('a trip with nothing to watch starts nothing', async () => {

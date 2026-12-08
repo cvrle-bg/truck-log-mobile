@@ -31,10 +31,8 @@ export interface TrackingState {
   lastDriverAlertAt: number | null;
   /** The report to send. */
   movement: { detectedAt: number; coords: Coords; speedKmh: number } | null;
-  /** Set by the caller once the server answered; the rules never set it. */
+  /** Set by the caller once the report was handed to the outbox (which sends and retries it); the rules never set it. */
   movementSent: boolean;
-  /** When the caller last tried to send the report (ms), to pace the retries; the rules never set it. */
-  reportAttemptAt: number | null;
   fenceReminded: boolean;
 }
 
@@ -77,7 +75,6 @@ const EMPTY_STATE: TrackingState = {
   lastDriverAlertAt: null,
   movement: null,
   movementSent: false,
-  reportAttemptAt: null,
   fenceReminded: false,
 };
 
@@ -97,7 +94,6 @@ export function syncState(target: TrackingTarget, state: TrackingState): Trackin
       lastDriverAlertAt: null,
       movement: null,
       movementSent: false,
-      reportAttemptAt: null,
     };
   }
   if (state.fenceKey !== fenceKey) next = { ...next, fenceKey, fenceReminded: false };

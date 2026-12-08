@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
+import { useApi } from '@/api/ApiContext';
 import { useCabin, usePauseKinds } from '@/api/queries';
 
 import { syncTracking, targetFromCabin } from './controller';
+import { flushOutbox } from './outbox';
 import type { TrackingTarget } from './rules';
 import { loadFencePoint, loadPausePoint, onPointsChange, type SavedFencePoint, type SavedPausePoint } from './store';
 
@@ -45,6 +47,7 @@ function useSavedPoints(): Points | 'cleared' | undefined {
  * open — the pause kinds are known, so a half-loaded screen never stops tracking that should run.
  */
 export function useTracking(): void {
+  const api = useApi();
   const { data: cabin } = useCabin();
   const { data: kinds } = usePauseKinds(cabin?.active?.ulid ?? null);
   const points = useSavedPoints();
@@ -68,4 +71,13 @@ export function useTracking(): void {
     });
     return () => subscription.remove();
   }, [key]);
+
+  // What the outbox kept (no signal earlier) is sent when the app starts and whenever it comes back to the front.
+  useEffect(() => {
+    void flushOutbox(api);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void flushOutbox(api);
+    });
+    return () => subscription.remove();
+  }, [api]);
 }

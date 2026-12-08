@@ -11,6 +11,7 @@ import { haptic } from '@/device/haptics';
 import { getQuickPosition } from '@/device/location';
 import { callNumber } from '@/device/links';
 import { RunningPause } from '@/features/pause/RunningPause';
+import { sendNow } from '@/features/tracking/outbox';
 import { saveFencePoint } from '@/features/tracking/store';
 import { EuCrossingButton } from '@/features/trip/EuCrossingButton';
 import { StatusTimeline } from '@/features/trip/StatusTimeline';
@@ -68,16 +69,18 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
   const queryClient = useQueryClient();
   const advancing = useRef(false);
 
-  /** After a status is marked: the one position reading, sent in the background. Errors are ignored. */
+  /** After a status is marked: the one position reading, sent through the outbox (kept and sent again on failure). */
   async function reportPosition(tripUlid: Ulid, statusUlid: Ulid): Promise<void> {
     try {
       const coords: Coords | null = await getQuickPosition();
       if (coords) {
-        await api.sendStatusLocation(tripUlid, statusUlid, coords);
-        // The center of the status zone, used when this is a standing status (loading, at the border, …).
-        await saveFencePoint(statusUlid, coords);
-        // The server names the place from these coordinates: refetch so the status shows it now.
-        void queryClient.invalidateQueries({ queryKey: queryKeys.cabin });
+        const sent = (await sendNow(api, { kind: 'status_location', tripUlid, statusUlid, coords })).result === 'sent';
+        if (sent) {
+          // The center of the status zone, used when this is a standing status (loading, at the border, …).
+          await saveFencePoint(statusUlid, coords);
+          // The server names the place from these coordinates: refetch so the status shows it now.
+          void queryClient.invalidateQueries({ queryKey: queryKeys.cabin });
+        }
       }
     } catch (e) {
       // The status is already saved; the place is a bonus.
