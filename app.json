@@ -15,6 +15,9 @@
         "tinted": "./assets/images/icon-ios-tinted.png"
       },
       "supportsTablet": false,
+      "entitlements": {
+        "com.apple.developer.usernotifications.time-sensitive": true
+      },
       "infoPlist": {
         "LSApplicationQueriesSchemes": [
           "comgooglemaps",

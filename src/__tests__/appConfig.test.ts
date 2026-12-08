@@ -47,6 +47,18 @@ describe('app.json permissions', () => {
   });
 });
 
+/**
+ * iOS honours a notification's `timeSensitive` interruption level (the loud movement alert, so Driving Focus does not
+ * hold it back) only with the Time Sensitive Notifications entitlement; owner 07.12.
+ */
+describe('app.json iOS entitlements', () => {
+  it('has Time Sensitive Notifications and nothing else', () => {
+    const ios = appJson.expo.ios as { entitlements?: Record<string, unknown> };
+
+    expect(ios.entitlements).toEqual({ 'com.apple.developer.usernotifications.time-sensitive': true });
+  });
+});
+
 /** The splash, seen only in a real build (Expo Go shows the app icon): the vertical logo, decided 28.11. */
 describe('app.json splash', () => {
   it('shows the vertical logo, light and dark, 160 wide (the whole logo fits the Android 12+ circle)', () => {
