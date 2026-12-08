@@ -11,6 +11,7 @@ import { addSink } from '@/log/logger';
 import type { LogEvent } from '@/log/types';
 import { createTestQueryClient } from '@/test/renderWithProviders';
 
+import { stopLocationUpdates } from '../controller';
 import { initialState, type TrackingTarget } from '../rules';
 import { loadState, loadTarget, saveState, saveTarget } from '../store';
 import { LOCATION_TASK, ZONE_TASK } from '../task';
@@ -217,6 +218,87 @@ describe('location task', () => {
     expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
     expect(report).not.toHaveBeenCalled();
     expect((await loadState())?.movingSince).toBeNull();
+  });
+
+  /** One fix delivered on its own at `at`, with no device speed. */
+  async function deliverFix(at: number, latitude: number, accuracy: number | null): Promise<void> {
+    jest.setSystemTime(at);
+    const coords = { latitude, longitude: 20.4489, accuracy, altitude: null, altitudeAccuracy: null, heading: null, speed: null };
+    await executors.get(LOCATION_TASK)!(body({ locations: [{ coords, timestamp: at }] }));
+  }
+
+  it('a parked phone with ±500 m cell jitter (500 m accuracy) every 30 s for 20 min: no alert, no report', async () => {
+    const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
+    const jitter = [500, -500, 250, -250, 0];
+
+    for (let i = 0; i <= 40; i += 1) {
+      await deliverFix(T0 + i * 30_000, LAT + jitter[i % jitter.length] / 111_195, 500);
+    }
+
+    expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('coarse fixes (300–800 m, no speed) of a truck at 80 km/h for 6 min: one alert and one report', async () => {
+    const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
+    const accuracies = [300, 500, 800, 400, 600, 700];
+
+    for (let i = 0; i <= 12; i += 1) {
+      await deliverFix(T0 + i * 30_000, LAT + ((80 / 3.6) * 30 * i) / 111_195, accuracies[i % accuracies.length]);
+    }
+
+    expect(notificationIds()).toEqual(['movement-alert']);
+    expect(report).toHaveBeenCalledTimes(1);
+    const { speedKmh } = report.mock.calls[0][2];
+    expect(speedKmh).toBeGreaterThan(30);
+    expect(speedKmh).toBeLessThanOrEqual(80);
+  });
+
+  it('a device speed of 0 is no speed: precise fixes 500 m apart every 30 s still alert after 3 min', async () => {
+    const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
+
+    for (let i = 0; i <= 7; i += 1) {
+      jest.setSystemTime(T0 + i * 30_000);
+      const coords = { latitude: LAT + (500 * i) / 111_195, longitude: 20.4489, accuracy: 20, altitude: null, altitudeAccuracy: null, heading: null, speed: 0 };
+      await executors.get(LOCATION_TASK)!(body({ locations: [{ coords, timestamp: T0 + i * 30_000 }] }));
+    }
+
+    expect(notificationIds()).toEqual(['movement-alert']);
+    expect(report).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts fixes per accuracy and logs the counts once when the location updates stop (no coordinates)', async () => {
+    await Location.startLocationUpdatesAsync(LOCATION_TASK);
+    jest.spyOn(api, 'reportMovement').mockResolvedValue();
+    const accuracies = [10, 20, 50, 300, 900, null];
+
+    for (const [i, accuracy] of accuracies.entries()) {
+      await deliverFix(T0 + i * 30_000, LAT, accuracy);
+    }
+    expect(events.filter((e) => e.area === 'tracking.accuracy')).toEqual([]);
+
+    await stopLocationUpdates();
+
+    const lines = events.filter((e) => e.area === 'tracking.accuracy');
+    expect(lines).toMatchObject([{ severity: 'info', source: 'os', attributes: { le_20m: 2, le_100m: 1, le_500m: 1, over_500m: 1, no_accuracy: 1 } }]);
+    expect(JSON.stringify(lines)).not.toContain('44.78');
+
+    // Counted afresh after the stop: a second stop with nothing counted logs nothing.
+    await Location.startLocationUpdatesAsync(LOCATION_TASK);
+    await stopLocationUpdates();
+    expect(events.filter((e) => e.area === 'tracking.accuracy')).toHaveLength(1);
+  });
+
+  it('while the updates run, the counts are logged at most every 30 min', async () => {
+    jest.spyOn(api, 'reportMovement').mockResolvedValue();
+
+    for (let i = 0; i <= 70; i += 1) {
+      await deliverFix(T0 + i * 30_000, LAT, 20);
+    }
+
+    const lines = events.filter((e) => e.area === 'tracking.accuracy');
+    expect(lines).toHaveLength(1);
+    expect(lines[0].attributes).toEqual({ le_20m: 61, le_100m: 0, le_500m: 0, over_500m: 0, no_accuracy: 0 });
   });
 
   it('a batch of locations is evaluated sample by sample', async () => {

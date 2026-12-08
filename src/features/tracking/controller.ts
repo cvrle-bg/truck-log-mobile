@@ -7,6 +7,7 @@ import { ensureNotificationPermission } from '@/device/notifications';
 import { t } from '@/i18n/t';
 import { log } from '@/log/logger';
 
+import { flushFixAccuracy } from './accuracyLog';
 import { trackingT } from './alerts';
 import { STANDING_STATUSES, initialState, needsLocationUpdates, regionsFor, syncState, type Region, type TrackingState, type TrackingTarget } from './rules';
 import { clearTrackingStore, forgetTarget, loadState, loadTarget, saveState, saveTarget, type SavedFencePoint, type SavedPausePoint } from './store';
@@ -175,10 +176,11 @@ async function offerBatterySettingsOnce(): Promise<void> {
   }
 }
 
-/** Stops the location updates when they run. */
+/** Stops the location updates when they run, then logs the accuracy counts of the fixes they delivered. */
 export async function stopLocationUpdates(): Promise<void> {
   if (await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)) {
     await Location.stopLocationUpdatesAsync(LOCATION_TASK);
+    await flushFixAccuracy();
   }
 }
 

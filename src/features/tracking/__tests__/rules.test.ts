@@ -1,6 +1,7 @@
 import type { Coords, Tracking } from '../../../api/types';
 import {
-  MAX_SAMPLE_ACCURACY_M,
+  DEVICE_SPEED_MAX_ACCURACY_M,
+  MAX_REPORT_SPEED_KMH,
   MAX_SAMPLE_GAP_MS,
   PAUSE_ZONE_M,
   STANDING_STATUSES,
@@ -74,7 +75,7 @@ describe('initialState and the target key', () => {
       pauseKey: 'T1|P1',
       fenceKey: 'T1|S1',
       pauseLeftZone: false,
-      last: null,
+      fixes: [],
       prevSampleAt: null,
       movingSince: null,
       lastDriverAlertAt: null,
@@ -252,8 +253,8 @@ describe('evaluateSample: fix accuracy', () => {
     return Array.from({ length: minutes * 2 + 1 }, (_, i) => at(i / 2, null, i % 2 === 0 ? BELGRADE : north(500), accuracyM));
   }
 
-  it('the gate is 100 m', () => {
-    expect(MAX_SAMPLE_ACCURACY_M).toBe(100);
+  it('the device speed counts only for a fix of 100 m or better', () => {
+    expect(DEVICE_SPEED_MAX_ACCURACY_M).toBe(100);
   });
 
   it('a parked truck with jumpy 300 m fixes far apart never alerts and never reports', () => {
@@ -262,7 +263,6 @@ describe('evaluateSample: fix accuracy', () => {
     expect(all.flat()).toEqual([]);
     expect(state.movingSince).toBeNull();
     expect(state.movement).toBeNull();
-    expect(state.last).toBeNull();
   });
 
   it('the same jumps with precise (20 m) fixes alert and report as before', () => {
@@ -280,14 +280,14 @@ describe('evaluateSample: fix accuracy', () => {
     expect(state.movement).toEqual({ detectedAt: 0, coords: BELGRADE, speedKmh: 50 });
   });
 
-  it('a device speed with poor accuracy is unknown (not moving)', () => {
+  it('a device speed of a fix worse than 100 m is not used (the parked truck stays still)', () => {
     const t = target();
     const { all, state } = run(t, initialState(t), [0, 1, 2, 3, 4].map((m) => at(m, 50, BELGRADE, 150)));
     expect(all.flat()).toEqual([]);
     expect(state.movingSince).toBeNull();
   });
 
-  it('a fix without an accuracy is unknown (not moving)', () => {
+  it('a device speed of a fix without an accuracy is not used', () => {
     const t = target();
     const { all, state } = run(t, initialState(t), [0, 1, 2, 3, 4].map((m) => at(m, 50, BELGRADE, null)));
     expect(all.flat()).toEqual([]);
@@ -296,21 +296,116 @@ describe('evaluateSample: fix accuracy', () => {
 
   it('exactly 100 m still counts', () => {
     const t = target();
-    const r = evaluateSample(t, initialState(t), at(0, 50, BELGRADE, MAX_SAMPLE_ACCURACY_M));
+    const r = evaluateSample(t, initialState(t), at(0, 50, BELGRADE, DEVICE_SPEED_MAX_ACCURACY_M));
     expect(r.state.movingSince).toBe(0);
   });
+});
 
-  it('a coarse fix never becomes the anchor for a derived speed, but counts as a sample for the gap', () => {
+describe('evaluateSample: error-aware speed', () => {
+  /** `northM` north and `eastM` east of Belgrade. */
+  const offset = (northM: number, eastM: number): Coords => ({
+    lat: BELGRADE.lat + northM / 111_195,
+    lng: BELGRADE.lng + eastM / (111_195 * Math.cos((BELGRADE.lat * Math.PI) / 180)),
+  });
+  /** Cell jitter: up to 500 m from the truck, in every direction. */
+  const JITTER: Coords[] = [offset(500, 0), offset(-500, 0), offset(0, 500), offset(0, -500), offset(350, 350), offset(-350, -350), BELGRADE];
+
+  /** A truck parked at Belgrade for 20 min, one cell fix every 30 s, jumping up to 500 m around, accuracy `accuracyM`. */
+  const parked = (accuracyM: number | null): Sample[] =>
+    Array.from({ length: 41 }, (_, i) => at(i / 2, null, JITTER[i % JITTER.length], accuracyM));
+
+  /** A truck driving north at `kmh` for `minutes`, one fix every 30 s without a device speed, accuracies in turn. */
+  const driving = (kmh: number, minutes: number, accuracies: (number | null)[]): Sample[] =>
+    Array.from({ length: minutes * 2 + 1 }, (_, i) => at(i / 2, null, north((kmh / 3.6) * 30 * i), accuracies[i % accuracies.length]));
+
+  it('a parked phone with ±500 m cell jitter every 30 s for 20 min: no alert', () => {
     const t = target();
-    const s0 = evaluateSample(t, initialState(t), at(0, null, BELGRADE)).state;
-    const coarse = evaluateSample(t, s0, at(1, null, north(5000), 300));
-    expect(coarse.state.last).toEqual(s0.last);
-    expect(coarse.state.prevSampleAt).toBe(1 * MIN);
-    expect(coarse.state.movingSince).toBeNull();
-    // Back at the anchor a minute later: 0 km/h from the precise anchor, not 300 km/h from the coarse fix.
-    const back = evaluateSample(t, coarse.state, at(2, null, BELGRADE));
-    expect(back.state.movingSince).toBeNull();
-    expect(back.state.last?.at).toBe(2 * MIN);
+    const { all, state } = run(t, initialState(t), parked(500));
+    expect(all.flat()).toEqual([]);
+    expect(state.movingSince).toBeNull();
+    expect(state.movement).toBeNull();
+  });
+
+  it('a parked phone with ±500 m jitter and no accuracy at all (counted as 1000 m): no alert', () => {
+    const t = target();
+    expect(run(t, initialState(t), parked(null)).all.flat()).toEqual([]);
+  });
+
+  it('coarse fixes (300–800 m) of a truck at 80 km/h: the alert comes within 6 min', () => {
+    const t = target();
+    const { all, state } = run(t, initialState(t), driving(80, 6, [300, 500, 800, 400, 600, 700]));
+    const alertAt = all.findIndex((actions) => actions.some((a) => a.type === 'alert_driver'));
+    expect(alertAt).toBeGreaterThan(0);
+    expect(all[alertAt]).toEqual([{ type: 'alert_driver', loud: false }, { type: 'report_movement' }]);
+    // Reported: when the count started, and a speed the fixes prove (above the threshold, at most the real 80 km/h).
+    expect(state.movement?.detectedAt).toBe(alertAt * 30_000 - 3 * MIN);
+    expect(state.movement?.speedKmh).toBeGreaterThan(30);
+    expect(state.movement?.speedKmh).toBeLessThanOrEqual(80);
+  });
+
+  it('fixes without an accuracy (counted as 1000 m) of a truck at 80 km/h still alert within 6 min', () => {
+    const t = target();
+    const { all } = run(t, initialState(t), driving(80, 6, [null]));
+    expect(all.flat()).toContainEqual({ type: 'alert_driver', loud: false });
+  });
+
+  it('precise fixes without a device speed at 50 km/h: alert after 3 min', () => {
+    const t = target();
+    const { all } = run(t, initialState(t), driving(50, 4, [10]));
+    // Moving from the first pair (30 s), so 3 min later at 3:30.
+    expect(all.findIndex((actions) => actions.some((a) => a.type === 'alert_driver'))).toBe(7);
+  });
+
+  it('unknown samples between moving ones do not reset the count', () => {
+    const t = target();
+    const along = (min: number) => north((50 / 3.6) * 60 * min);
+    // Device speed at 0, 1 and 3 min; between them vague fixes that prove nothing either way.
+    const unknown = (min: number): Sample => ({ at: min * MIN, coords: along(min), speedMps: null, accuracyM: null });
+    const { all, state } = run(t, initialState(t), [at(0, 50, along(0)), at(1, 50, along(1)), unknown(1.5), unknown(2), unknown(2.5), at(3, 50, along(3))]);
+    expect(all.slice(2, 5).flat()).toEqual([]);
+    expect(all[5]).toEqual([{ type: 'alert_driver', loud: false }, { type: 'report_movement' }]);
+    expect(state.movement?.detectedAt).toBe(0);
+  });
+
+  it('a known stop resets the count', () => {
+    const t = target();
+    const { all, state } = run(t, initialState(t), [at(0, 50), at(1, 50), at(1.5, 10), at(2, 50), at(3, 50)]);
+    expect(all.flat()).toEqual([]);
+    expect(state.movingSince).toBe(2 * MIN);
+  });
+
+  it('every pair proving a speed at or below the threshold is a stop', () => {
+    const t = target();
+    // No device speed; 30 s apart, 10 m accuracy, the same place: at most (0 + 20 m) / 30 s = 2.4 km/h.
+    const { state } = run(t, initialState(t), [at(0, 50), at(1, 50), at(1.5, null), at(2, null)]);
+    expect(state.movingSince).toBeNull();
+  });
+
+  it('a gap over 2 min resets the count, also when an unknown sample comes first', () => {
+    const t = target();
+    // 2 km from the last fix in 3 min, with 1 km of doubt: neither proven moving nor proven still.
+    const unknown: Sample = { at: 5 * MIN, coords: north(2000), speedMps: null, accuracyM: null };
+    const { all, state } = run(t, initialState(t), [at(0, 50), at(1, 50), at(2, 50), unknown, at(5.5, 50), at(6, 50)]);
+    expect(all.flat()).toEqual([]);
+    expect(state.movingSince).toBe(5.5 * MIN);
+  });
+
+  it('the reported speed is clamped to 1000 km/h (the server refuses more)', () => {
+    const t = target();
+    const { state } = run(t, initialState(t), [0, 1, 2, 3].map((m) => at(m, 1500)));
+    expect(MAX_REPORT_SPEED_KMH).toBe(1000);
+    expect(state.movement?.speedKmh).toBe(1000);
+  });
+
+  it('keeps at most 10 recent fixes, none older than 3 min, about evenly spread', () => {
+    const t = target();
+    const samples = Array.from({ length: 200 }, (_, i): Sample => ({ at: i * 2_000, coords: BELGRADE, speedMps: null, accuracyM: 10 }));
+    const { state } = run(t, initialState(t), samples);
+    expect(state.fixes.length).toBeLessThanOrEqual(10);
+    expect(state.fixes.length).toBeGreaterThanOrEqual(9);
+    const last = samples[samples.length - 1].at;
+    expect(state.fixes.every((fix) => last - fix.at <= 3 * MIN)).toBe(true);
+    expect(last - state.fixes[0].at).toBeGreaterThanOrEqual(2.5 * MIN);
   });
 });
 
@@ -341,7 +436,7 @@ describe('syncState: two keys', () => {
     const s1 = { ...run(t1, initialState(t1), [at(0, 50), at(1, 50), at(2, 50), at(3, 50)]).state, pauseLeftZone: true, movementSent: true, fenceReminded: true };
     const t2 = target({ fence: fenceA, pause: { ulid: 'P2', startedAt: '2026-12-05T11:00:00Z', center: BELGRADE } });
     const s2 = syncState(t2, s1);
-    expect(s2).toMatchObject({ pauseKey: 'T1|P2', pauseLeftZone: false, last: null, movingSince: null, lastDriverAlertAt: null, movement: null, movementSent: false, reportAttemptAt: null, fenceReminded: true });
+    expect(s2).toMatchObject({ pauseKey: 'T1|P2', pauseLeftZone: false, fixes: [], movingSince: null, lastDriverAlertAt: null, movement: null, movementSent: false, reportAttemptAt: null, fenceReminded: true });
   });
 });
 

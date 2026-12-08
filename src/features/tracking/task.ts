@@ -14,6 +14,7 @@ import { ApiError, type ErrorCode } from '@/api/errors';
 import { endSession } from '@/api/session';
 import { log } from '@/log/logger';
 
+import { countFixAccuracy } from './accuracyLog';
 import { fenceReminder, movementAlert } from './alerts';
 import { LOCATION_TASK, ZONE_TASK, startLocationUpdates, stopLocationUpdates, stopZones } from './controller';
 import { evaluateSample, initialState, onZoneExit, regionsFor, syncState, type Sample, type TrackingState, type TrackingTarget } from './rules';
@@ -158,10 +159,12 @@ async function onLocations(data: LocationData): Promise<void> {
     await stopLocationUpdates();
     return;
   }
+  const locations = data.locations ?? [];
+  await countFixAccuracy(locations.map((location) => location.coords.accuracy), Date.now());
   let state = now.state;
   let wantsReport = false;
   // Each location is its own sample, with its own time (a batch can hold a minute of them).
-  for (const location of data.locations ?? []) {
+  for (const location of locations) {
     const result = evaluateSample(now.target, state, toSample(location));
     state = result.state;
     for (const action of result.actions) {
