@@ -78,14 +78,14 @@ App-only codes (never sent by the server): `access.denied`, `network`, `unknown`
 | POST | `/trips/{trip}/reject` | `{ reason }` (3–500 chars) | 204 |
 | POST | `/trips/{trip}/start` | — | 204 (422 with a `trip.*` code when blocked) |
 | POST | `/trips/{trip}/advance-status` | `{ expected_status_ulid }` | `TripStatus` (422 `trip.status_already_reached` if it is not the trip's `next_status_ulid`; `trip.pause_running` while a pause runs) |
-| PUT | `/trips/{trip}/statuses/{status}/location` | `{ lat, lng }` | 204 |
+| PUT | `/trips/{trip}/statuses/{status}/location` | `{ lat, lng }` | 204. Sent once after the status is marked, through the outbox (below), with the position as read; the phone keeps its own zone centre apart (below) |
 | POST | `/trips/{trip}/complete` | multipart, optional file field `cmr` | 204 (422 `trip.cmr_required`; for the trip's driver also `trip.pause_running` while a pause runs and `trip.statuses_pending` until every status is marked) |
 | GET | `/trips/{trip}/cmr` | — | the file itself: `Content-Type` `application/pdf`, `image/jpeg` or `image/png`, `Content-Disposition` inline, `Cache-Control: no-store` (404 `not_found` without a CMR; 403 `forbidden`); any other answer is shown as „The CMR could not be opened.” |
 | GET | `/pause-kinds?trip={ulid}` | — | `PauseKind[]` (the trip's limits; another driver's trip → 403 `forbidden`) |
 | POST | `/trips/{trip}/pauses` | `{ kind: PauseKindCode }` | `TripPause` |
 | POST | `/trips/{trip}/pauses/end` | — | 204 |
-| PUT | `/trips/{trip}/pauses/{pause}/location` | `{ point: 'start' \| 'end', lat, lng }` | 204, also when the point is not kept (422 `pause.still_running` for `end` while the pause runs; another trip's pause → 404). Sent once at the start and once after the end; the start point is also the center of the pause's 300 m tracking zone on the phone |
-| POST | `/trips/{trip}/pauses/{pause}/movement` | `{ detected_at, lat, lng, speed_kmh }` (`speed_kmh` int ≥ `tracking.pause_speed_kmh`) | 204; the server keeps the first report of a pause (422 `pause.none_running` after the pause ended, `pause.no_movement_alerts` for a kind without alerts, `validation.invalid` below the threshold). The app sends it once per pause, from the background, and resends it after no answer or a 5xx/429 until a 204 or one of those refusals |
+| PUT | `/trips/{trip}/pauses/{pause}/location` | `{ point: 'start' \| 'end', lat, lng }` | 204, also when the point is not kept (422 `pause.still_running` for `end` while the pause runs; another trip's pause → 404). Sent once at the start and once after the end (the end only after the end call answered), through the outbox (below); the start point is also the center of the pause's 300 m tracking zone on the phone, when it is fresh and precise (below) |
+| POST | `/trips/{trip}/pauses/{pause}/movement` | `{ detected_at, lat, lng, speed_kmh }` (`speed_kmh` int, `tracking.pause_speed_kmh` ≤ x ≤ 1000) | 204; the server keeps the first report of a pause (422 `pause.none_running` after the pause ended, `pause.no_movement_alerts` for a kind without alerts, `validation.invalid` outside the range). The app sends it once per pause, from the background, through the outbox (below): `detected_at` stays the moment the movement started, and the speed is rounded and capped at 1000 |
 | GET | `/schengen` | — | `Schengen` |
 | POST | `/eu-crossings/border` | `{ direction: 'enter' \| 'exit' }` | 204 |
 | POST | `/eu-crossings` | `NewCrossing` | 204 |
@@ -101,6 +101,12 @@ App-only codes (never sent by the server): `access.denied`, `network`, `unknown`
 | POST | `/notifications/{notification}/read` | — | 204 (`{notification}` is the UUID) |
 
 There is no `/notification-prefs`. The location and movement routes share the server's `api-tracking` throttle (30/min per driver).
+
+**Outbox (owner 07.12.).** The status position, the pause start and end points and the movement report go through an outbox on the phone (its own storage key): each is tried at once, and after no answer, a 5xx (`server.error`), a 429 (`auth.throttled`) or an unknown failure it is kept with its original body and time and sent again when the app comes to the front, when a tracking task wakes (at most every 30 s) and after a background check of the server (below). A 204 or a final answer removes it: `pause.none_running`, `pause.no_movement_alerts`, `validation.invalid`, `forbidden`, `not_found`, and `pause.still_running` for an `end` point (the app sends that one only after the end call answered). 401 (`auth.expired`) ends the session. At most one item per kind, ids and point, at most 20 items; an item older than 24 h is dropped unsent. The outbox is cleared with the rest of the tracking data when the session ends.
+
+**Background check (owner 07.12.).** Before the first (silent) movement alert of a pause, and on Android also at most every 10 min while the location updates run, the location task asks `GET /cabin` (10 s at most). A pause that is no longer the trip's `open_pause` stops being watched without an alert; a status that is no longer `current_status_ulid` loses its zone; a trip that is no longer `active` stops all tracking. No answer or an error: the alert goes out anyway. 401 ends the session.
+
+**Zone centres (owner 07.12.).** The phone draws a zone only around a position at most 60 s old and at most 100 m vague: the quick reading when it is good enough, otherwise one fresh precise reading (15 s at most, never a permission prompt). Without one, a pause has no zone (its location updates run from the start), and a standing status has none until the app, back in front, reads a good one while that status is still the current one. The positions sent to the server are the ones read, unchanged.
 
 ## Response types
 
