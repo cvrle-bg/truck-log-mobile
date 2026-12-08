@@ -19,7 +19,8 @@ export interface HttpApiOptions {
   tokens: TokenStore;
   locale: () => string;
   timezone: () => string;
-  deviceName?: () => string;
+  /** The token's name on the server (one token per name); may read storage. */
+  deviceName?: () => string | Promise<string>;
   /** Cloudflare Access service token; sent on every request when set. */
   serviceToken?: ServiceToken | null;
 }
@@ -387,7 +388,7 @@ export class HttpApi implements Api {
     if (await this.options.tokens.get()) {
       await this.logout();
     }
-    const device_name = this.deviceName();
+    const device_name = await this.deviceName();
     let result: { token: string; driver: Driver };
     try {
       result = await this.request<{ token: string; driver: Driver }>('POST', LOGIN_PATH, {
@@ -408,14 +409,15 @@ export class HttpApi implements Api {
   }
 
   async loginTwoFactor(challenge: string, answer: TwoFactorAnswer): Promise<Driver> {
+    const device_name = await this.deviceName();
     const result = await this.request<{ token: string; driver: Driver }>('POST', TWO_FACTOR_PATH, {
-      area: 'auth.two_factor', body: { challenge, ...answer, device_name: this.deviceName() },
+      area: 'auth.two_factor', body: { challenge, ...answer, device_name },
     });
     return this.startSession(result, 'auth.two_factor');
   }
 
-  private deviceName(): string {
-    return this.options.deviceName?.() ?? 'Toura mobile';
+  private async deviceName(): Promise<string> {
+    return (await this.options.deviceName?.()) ?? 'Toura mobile';
   }
 
   private async startSession(result: { token: string; driver: Driver }, area: string): Promise<Driver> {

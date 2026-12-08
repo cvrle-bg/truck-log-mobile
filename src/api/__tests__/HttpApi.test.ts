@@ -406,6 +406,24 @@ describe('HttpApi auth and headers', () => {
     expect(tokens.value).toBe('tok-1');
   });
 
+  it('login and loginTwoFactor send the device name the app reads (it may take a storage read)', async () => {
+    const calls: Call[] = [];
+    const fetchFn = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return json(200, { token: 'tok-1', driver: { ulid: 'd1', name: 'Marko' } });
+    }) as unknown as typeof fetch;
+    const api = new HttpApi({
+      baseUrl: 'https://x.test/api/v1', fetch: fetchFn, tokens: memoryTokens(), locale: () => 'sr', timezone: () => 'Europe/Belgrade',
+      deviceName: () => Promise.resolve('Pixel 8 · k3x9q2'),
+    });
+
+    await api.login('a@b.rs', 'secret');
+    await api.loginTwoFactor('c40', { code: '123456' });
+
+    const names = calls.filter((c) => c.url.includes('/login')).map((c) => JSON.parse(c.init.body as string).device_name);
+    expect(names).toEqual(['Pixel 8 · k3x9q2', 'Pixel 8 · k3x9q2']);
+  });
+
   it('sends the bearer token, locale and timezone on the next request', async () => {
     const { api, calls } = setup((url) => (url.endsWith('/login') ? json(200, { token: 'tok-1', driver: {} }) : json(200, { active: null })));
     await api.login('a@b.rs', 'secret');
