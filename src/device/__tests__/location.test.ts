@@ -3,12 +3,23 @@ import type { LogEvent } from '@/log/types';
 
 import * as Location from 'expo-location';
 
-import { getLastKnownCoords, getQuickPosition, resetLocationPermissionMemory } from '../location';
+import {
+  FRESH_FIX_TIMEOUT_MS,
+  ZONE_CENTRE_MAX_ACCURACY_M,
+  ZONE_CENTRE_MAX_AGE_MS,
+  getLastKnownCoords,
+  getQuickFix,
+  getQuickPosition,
+  resetLocationPermissionMemory,
+  zoneCentre,
+} from '../location';
 
 const granted = { status: 'granted', granted: true, canAskAgain: true, expires: 'never' } as never;
 const undetermined = { status: 'undetermined', granted: false, canAskAgain: true, expires: 'never' } as never;
 const denied = { status: 'denied', granted: false, canAskAgain: false, expires: 'never' } as never;
-const fix = (lat: number, lng: number, ageMs = 0) => ({ coords: { latitude: lat, longitude: lng, accuracy: 10 }, timestamp: Date.now() - ageMs }) as never;
+const fixWith = (lat: number, lng: number, accuracy: number | null, ageMs = 0) =>
+  ({ coords: { latitude: lat, longitude: lng, accuracy }, timestamp: Date.now() - ageMs }) as never;
+const fix = (lat: number, lng: number, ageMs = 0) => fixWith(lat, lng, 10, ageMs);
 
 beforeEach(() => {
   resetLocationPermissionMemory();
@@ -75,6 +86,66 @@ describe('getQuickPosition', () => {
     jest.mocked(Location.getLastKnownPositionAsync).mockRejectedValueOnce(new Error('location services off'));
 
     expect(await getQuickPosition()).toBeNull();
+  });
+});
+
+describe('getQuickFix', () => {
+  it('the same reading with its accuracy and time', async () => {
+    jest.mocked(Location.getLastKnownPositionAsync).mockResolvedValueOnce(fixWith(45.2671, 19.8335, 35, 20_000));
+
+    expect(await getQuickFix()).toEqual({ coords: { lat: 45.2671, lng: 19.8335 }, accuracyM: 35, at: Date.now() - 20_000 });
+  });
+});
+
+describe('zoneCentre: a centre for a zone is fresh and precise', () => {
+  const quick = (accuracyM: number | null, ageMs = 0) => ({ coords: { lat: 45.2671, lng: 19.8335 }, accuracyM, at: Date.now() - ageMs });
+
+  it(`a quick fix at most ${ZONE_CENTRE_MAX_AGE_MS / 1000} s old and ${ZONE_CENTRE_MAX_ACCURACY_M} m vague is the centre; no other reading`, async () => {
+    expect(await zoneCentre(quick(100, 60_000))).toEqual({ lat: 45.2671, lng: 19.8335 });
+    expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['older than 60 s', quick(20, 61_000)],
+    ['vaguer than 100 m', quick(101)],
+    ['without an accuracy', quick(null)],
+    ['missing', null],
+  ])('a quick fix %s: one fresh high-accuracy reading, used when it is good', async (_name, fix) => {
+    jest.mocked(Location.getCurrentPositionAsync).mockResolvedValueOnce(fixWith(46.1, 19.6676, 15));
+
+    expect(await zoneCentre(fix)).toEqual({ lat: 46.1, lng: 19.6676 });
+    expect(Location.getCurrentPositionAsync).toHaveBeenCalledWith({ accuracy: Location.Accuracy.High });
+  });
+
+  it('the fresh reading is vague too: no centre', async () => {
+    jest.mocked(Location.getCurrentPositionAsync).mockResolvedValueOnce(fixWith(46.1, 19.6676, 400));
+
+    expect(await zoneCentre(quick(800))).toBeNull();
+  });
+
+  it('never prompts: without the permission no reading and no centre', async () => {
+    jest.mocked(Location.getForegroundPermissionsAsync).mockResolvedValue(undetermined);
+
+    expect(await zoneCentre(quick(800))).toBeNull();
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled();
+  });
+
+  it(`gives up the fresh reading after ${FRESH_FIX_TIMEOUT_MS / 1000} s`, async () => {
+    jest.useFakeTimers();
+    jest.mocked(Location.getCurrentPositionAsync).mockReturnValueOnce(new Promise(() => undefined));
+
+    const centre = zoneCentre(quick(800));
+    await jest.advanceTimersByTimeAsync(FRESH_FIX_TIMEOUT_MS);
+
+    expect(await centre).toBeNull();
+    jest.useRealTimers();
+  });
+
+  it('never throws: a failing reading is no centre', async () => {
+    jest.mocked(Location.getCurrentPositionAsync).mockRejectedValueOnce(new Error('location off'));
+
+    expect(await zoneCentre(quick(800))).toBeNull();
   });
 });
 

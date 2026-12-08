@@ -9,7 +9,7 @@ import { createTestQueryClient, providersWrapper } from '@/test/renderWithProvid
 
 import { LOCATION_TASK, ZONE_TASK, resetTrackingPermissionMemory, stopTracking } from '../controller';
 import { outboxItems, sendNow } from '../outbox';
-import { loadState, savePausePoint, saveState } from '../store';
+import { loadFencePoint, loadPendingFence, loadState, savePausePoint, savePendingFence, saveState } from '../store';
 import { useTracking } from '../useTracking';
 
 const HERE = { lat: 44.7866, lng: 20.4489 };
@@ -119,6 +119,45 @@ describe('useTracking', () => {
     await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
     expect(send).toHaveBeenLastCalledWith('T1', 'S1', HERE);
     await waitFor(async () => expect(await outboxItems()).toEqual([]));
+  });
+
+  it('a standing status still waiting for a centre: tried again at start and back in the app, then its zone starts', async () => {
+    const listeners: ((state: AppStateStatus) => void)[] = [];
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+      listeners.push(listener as (state: AppStateStatus) => void);
+      return { remove: jest.fn() };
+    });
+    const api = new MockApi({ scenario: 'on_the_road', latencyMs: 0 });
+    // „Na granici” (at the border): a standing status.
+    const current = (await api.cabin()).active!.current_status_ulid!;
+    await savePendingFence(current);
+    const vague = { coords: { latitude: 44.9, longitude: 20.5, accuracy: 400 }, timestamp: Date.now() } as never;
+    jest.mocked(Location.getCurrentPositionAsync).mockResolvedValueOnce(vague);
+
+    await renderHook(() => useTracking(), { wrapper: providersWrapper(api, createTestQueryClient()) });
+    await waitFor(() => expect(Location.getCurrentPositionAsync).toHaveBeenCalledTimes(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(await loadFencePoint()).toBeNull();
+    expect(Location.startGeofencingAsync).not.toHaveBeenCalled();
+
+    jest.mocked(Location.getCurrentPositionAsync).mockResolvedValueOnce({ coords: { latitude: 44.8125, longitude: 20.4012, accuracy: 15 }, timestamp: Date.now() } as never);
+    await act(() => listeners.forEach((listener) => listener('active')));
+
+    await waitFor(async () => expect(await loadFencePoint()).toEqual({ statusUlid: current, coords: { lat: 44.8125, lng: 20.4012 } }));
+    expect(await loadPendingFence()).toBeNull();
+    await waitFor(() => expect(Location.startGeofencingAsync).toHaveBeenCalledWith(ZONE_TASK, [expect.objectContaining({ identifier: `status:${current}` })]));
+  });
+
+  it('a status waiting for a centre that is no longer the current standing one: forgotten, no reading', async () => {
+    const api = new MockApi({ scenario: 'on_the_road', latencyMs: 0 });
+    const cabin = jest.spyOn(api, 'cabin');
+    await savePendingFence('S-OLD');
+
+    await renderHook(() => useTracking(), { wrapper: providersWrapper(api, createTestQueryClient()) });
+
+    await waitFor(() => expect(cabin).toHaveBeenCalled());
+    await waitFor(async () => expect(await loadPendingFence()).toBeNull());
+    expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled();
   });
 
   it('a trip with nothing to watch starts nothing', async () => {

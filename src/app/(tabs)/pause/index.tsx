@@ -6,10 +6,9 @@ import { errorText } from '@/api/errors';
 import { queryKeys, useApiMutation, useCabin, usePauseKinds } from '@/api/queries';
 import type { PauseKind, Trip, TripPause, Ulid } from '@/api/types';
 import { haptic } from '@/device/haptics';
-import { reportPausePosition } from '@/features/pause/reportPausePosition';
+import { reportPauseStart } from '@/features/pause/reportPausePosition';
 import { RunningPause } from '@/features/pause/RunningPause';
 import { scheduleReminderForPause } from '@/features/pause/reminder';
-import { savePausePoint } from '@/features/tracking/store';
 import { durationLabel } from '@/format/duration';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
@@ -66,11 +65,12 @@ function PickKind({ trip }: { trip: Trip }) {
 
   /**
    * Success handler of „start”: the reminder, when the kind has a limit (the driver's press may ask for the
-   * permission), and the start position — sent, and kept as the center of the pause's tracking zone.
+   * permission), and the start position — sent as read, and kept as the center of the pause's tracking zone only
+   * when it is fresh and precise (or a fresh precise reading is); otherwise the pause has no center.
    */
   function onPauseStarted(pause: TripPause, variables: StartVariables): void {
     void scheduleReminderForPause(pause, variables.kind.name, { ask: true });
-    void reportPausePosition(api, variables.tripUlid, pause.ulid, 'start').then((coords) => (coords ? savePausePoint(pause.ulid, coords) : undefined));
+    void reportPauseStart(api, variables.tripUlid, pause.ulid);
   }
 
   const start = useApiMutation((variables: StartVariables, api) => api.startPause(variables.tripUlid, variables.kind.code), {

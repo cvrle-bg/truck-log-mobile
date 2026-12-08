@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import { Alert, AppState, Linking, Platform } from 'react-native';
 
-import type { Cabin, PauseKind } from '@/api/types';
+import type { Cabin, PauseKind, Ulid } from '@/api/types';
 import { ensureNotificationPermission } from '@/device/notifications';
 import { t } from '@/i18n/t';
 import { log } from '@/log/logger';
@@ -22,6 +22,13 @@ export const LOCATION_TASK = 'toura-location';
  * What to watch now, from the cabin: the open pause when its kind has movement alerts (centered on its saved start
  * point, or none), and the current status when it is a standing one with its saved point. `null` = nothing.
  */
+/** The active trip's current status when it is a standing one (loading, at the border, …); otherwise `null`. */
+export function standingStatusUlid(cabin: Cabin): Ulid | null {
+  const trip = cabin.active;
+  const status = trip?.statuses.find((s) => s.ulid === trip.current_status_ulid);
+  return status?.kind_code != null && STANDING_STATUSES.includes(status.kind_code) ? status.ulid : null;
+}
+
 export function targetFromCabin(
   cabin: Cabin,
   kinds: PauseKind[] | undefined,
@@ -37,9 +44,8 @@ export function targetFromCabin(
   const pause = open && alerts
     ? { ulid: open.ulid, startedAt: open.started_at, center: pausePoint?.pauseUlid === open.ulid ? pausePoint.coords : null }
     : null;
-  const status = trip.statuses.find((s) => s.ulid === trip.current_status_ulid);
-  const standing = status?.kind_code != null && STANDING_STATUSES.includes(status.kind_code);
-  const fence = status && standing && fencePoint?.statusUlid === status.ulid ? { statusUlid: status.ulid, center: fencePoint.coords } : null;
+  const standing = standingStatusUlid(cabin);
+  const fence = standing !== null && fencePoint?.statusUlid === standing ? { statusUlid: standing, center: fencePoint.coords } : null;
   if (!pause && !fence) {
     return null;
   }

@@ -10,6 +10,7 @@ import { renderTripRoutes } from '@/test/renderTripRoutes';
 import { markStatuses } from '@/test/markStatuses';
 import { pullToRefresh } from '@/test/pullToRefresh';
 import { resetLocationPermissionMemory } from '@/device/location';
+import { outboxItems } from '@/features/tracking/outbox';
 import { loadFencePoint } from '@/features/tracking/store';
 import { setLocale } from '@/i18n/t';
 import { palette } from '@/ui/theme';
@@ -202,14 +203,17 @@ describe('cabin: next status', () => {
     expect(await loadFencePoint()).toEqual({ statusUlid: next, coords: { lat: 44.8125, lng: 20.4012 } });
   });
 
-  it('keeps no point when sending the position failed', async () => {
+  it('keeps the point also when sending the position failed (the outbox sends it later)', async () => {
     const { api } = await renderCabin();
     const send = jest.spyOn(api, 'sendStatusLocation').mockRejectedValue(new ApiError('network'));
+    const next = (await api.cabin()).active!.next_status_ulid!;
 
     await fireEvent.press(screen.getByRole('button', { name: 'Prošao granicu' }));
 
     await waitFor(() => expect(send).toHaveBeenCalled());
-    expect(await loadFencePoint()).toBeNull();
+    await waitFor(() => expect(AsyncStorage.setItem).toHaveBeenCalledWith('tracking', expect.any(String)));
+    expect(await loadFencePoint()).toEqual({ statusUlid: next, coords: { lat: 44.8125, lng: 20.4012 } });
+    expect(await outboxItems()).toHaveLength(1);
   });
 
   it('refetches the cabin once the position is sent, so the status shows the place the server named', async () => {

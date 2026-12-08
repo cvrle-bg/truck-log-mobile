@@ -3,13 +3,50 @@ import { AppState } from 'react-native';
 
 import { useApi } from '@/api/ApiContext';
 import { useCabin, usePauseKinds } from '@/api/queries';
+import type { Ulid } from '@/api/types';
+import { zoneCentre } from '@/device/location';
 
-import { syncTracking, targetFromCabin } from './controller';
+import { standingStatusUlid, syncTracking, targetFromCabin } from './controller';
 import { flushOutbox } from './outbox';
 import type { TrackingTarget } from './rules';
-import { loadFencePoint, loadPausePoint, onPointsChange, type SavedFencePoint, type SavedPausePoint } from './store';
+import {
+  loadFencePoint,
+  loadPausePoint,
+  loadPendingFence,
+  onPointsChange,
+  saveFencePoint,
+  savePendingFence,
+  type SavedFencePoint,
+  type SavedPausePoint,
+} from './store';
 
 interface Points { fence: SavedFencePoint | null; pause: SavedPausePoint | null }
+
+let retrying: Promise<void> | null = null;
+
+/**
+ * One try at a time: the status waiting for a zone centre gets one when it is still `standing` (the saved point
+ * then starts its zone through the points listener); a status that is no longer the current standing one stops waiting.
+ */
+function retryPendingFence(standing: Ulid | null): Promise<void> {
+  retrying ??= (async () => {
+    const pending = await loadPendingFence();
+    if (pending === null) {
+      return;
+    }
+    if (pending !== standing) {
+      await savePendingFence(null);
+      return;
+    }
+    const centre = await zoneCentre(null);
+    if (centre && (await loadPendingFence()) === pending) {
+      await saveFencePoint(pending, centre);
+    }
+  })().finally(() => {
+    retrying = null;
+  });
+  return retrying;
+}
 
 /**
  * The saved points, read on mount and again whenever one is saved; `undefined` until first read. `'cleared'` once the
@@ -71,6 +108,21 @@ export function useTracking(): void {
     });
     return () => subscription.remove();
   }, [key]);
+
+  // A standing status marked without a good zone centre: read one again at start and whenever the app comes back to
+  // the front, while it is still the current standing status (a status that moved on stops waiting).
+  const standing = cabin === undefined ? undefined : standingStatusUlid(cabin);
+  useEffect(() => {
+    if (standing === undefined) {
+      return;
+    }
+    const retry = () => void retryPendingFence(standing);
+    retry();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') retry();
+    });
+    return () => subscription.remove();
+  }, [standing]);
 
   // What the outbox kept (no signal earlier) is sent when the app starts and whenever it comes back to the front.
   useEffect(() => {

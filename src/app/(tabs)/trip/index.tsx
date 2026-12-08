@@ -6,14 +6,12 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useApi } from '@/api/ApiContext';
 import { errorText } from '@/api/errors';
 import { queryKeys, useApiMutation, useCabin } from '@/api/queries';
-import type { Coords, Trip, TripStatus, Ulid } from '@/api/types';
+import type { Trip, TripStatus, Ulid } from '@/api/types';
 import { haptic } from '@/device/haptics';
-import { getQuickPosition } from '@/device/location';
 import { callNumber } from '@/device/links';
 import { RunningPause } from '@/features/pause/RunningPause';
-import { sendNow } from '@/features/tracking/outbox';
-import { saveFencePoint } from '@/features/tracking/store';
 import { EuCrossingButton } from '@/features/trip/EuCrossingButton';
+import { reportStatusPosition } from '@/features/trip/reportStatusPosition';
 import { StatusTimeline } from '@/features/trip/StatusTimeline';
 import { vehicleLine } from '@/features/trip/vehicleLine';
 import { useT } from '@/i18n/useT';
@@ -69,19 +67,11 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
   const queryClient = useQueryClient();
   const advancing = useRef(false);
 
-  /** After a status is marked: the one position reading, sent through the outbox (kept and sent again on failure). */
+  /** After a status is marked: its position (see reportStatusPosition). */
   async function reportPosition(tripUlid: Ulid, statusUlid: Ulid): Promise<void> {
     try {
-      const coords: Coords | null = await getQuickPosition();
-      if (coords) {
-        const sent = (await sendNow(api, { kind: 'status_location', tripUlid, statusUlid, coords })).result === 'sent';
-        if (sent) {
-          // The center of the status zone, used when this is a standing status (loading, at the border, …).
-          await saveFencePoint(statusUlid, coords);
-          // The server names the place from these coordinates: refetch so the status shows it now.
-          void queryClient.invalidateQueries({ queryKey: queryKeys.cabin });
-        }
-      }
+      // The server names the place from the coordinates: refetch once it has them, so the status shows it now.
+      await reportStatusPosition(api, tripUlid, statusUlid, () => void queryClient.invalidateQueries({ queryKey: queryKeys.cabin }));
     } catch (e) {
       // The status is already saved; the place is a bonus.
       log.error({ source: 'os', area: 'trip.status_location', message: 'status position could not be sent', cause: e });

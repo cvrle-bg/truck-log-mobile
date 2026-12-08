@@ -18,9 +18,11 @@ interface Stored {
   state: TrackingState | null;
   fencePoint: SavedFencePoint | null;
   pausePoint: SavedPausePoint | null;
+  /** A status marked without a good zone centre: the app tries to read one again while it is the current standing status. */
+  pendingFence: Ulid | null;
 }
 
-const EMPTY: Stored = { target: null, state: null, fencePoint: null, pausePoint: null };
+const EMPTY: Stored = { target: null, state: null, fencePoint: null, pausePoint: null, pendingFence: null };
 
 /** `cleared`: the whole store was cleared (the session is over), not a point saved. */
 type PointsListener = (cleared: boolean) => void;
@@ -72,10 +74,16 @@ export const loadState = (): Promise<TrackingState | null> => get('state');
 export const loadFencePoint = (): Promise<SavedFencePoint | null> => get('fencePoint');
 export const loadPausePoint = (): Promise<SavedPausePoint | null> => get('pausePoint');
 
+export const loadPendingFence = (): Promise<Ulid | null> => get('pendingFence');
+
+/** The zone centre of a status (a newer status's point also ends the wait of an older one). */
 export async function saveFencePoint(statusUlid: Ulid, coords: Coords): Promise<void> {
-  await update((stored) => ({ ...stored, fencePoint: { statusUlid, coords } }));
+  await update((stored) => ({ ...stored, fencePoint: { statusUlid, coords }, pendingFence: null }));
   notify();
 }
+
+/** Marks a status as waiting for a zone centre (`null`: nothing waits). */
+export const savePendingFence = (statusUlid: Ulid | null): Promise<void> => update((stored) => ({ ...stored, pendingFence: statusUlid }));
 
 export async function savePausePoint(pauseUlid: Ulid, coords: Coords): Promise<void> {
   await update((stored) => ({ ...stored, pausePoint: { pauseUlid, coords } }));
