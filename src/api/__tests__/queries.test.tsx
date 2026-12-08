@@ -6,6 +6,7 @@ import type { Api } from '@/api/Api';
 import { ApiError } from '@/api/errors';
 import { MockApi } from '@/api/mock/MockApi';
 import { uid } from '@/api/mock/scenarios/base';
+import { createQueryClient } from '@/api/queryClient';
 import {
   queryKeys, useApiMutation, useCabin, useCompany, useMe, useMyVehicles, useNotifications, usePauseKinds, usePlanned,
   useRequests, useSchengen, useTrip,
@@ -39,7 +40,7 @@ describe('query hooks read through the Api from context', () => {
     expect(result.current.client.getQueryData(key)).toEqual(expected);
   });
 
-  it('usePauseKinds reads the trip\'s kinds under [pauseKinds, ulid]', async () => {
+  it('usePauseKinds reads the trip\'s kinds under the cabin\'s key, [cabin, pauseKinds, ulid]', async () => {
     const mockApi = api();
     const trip = (await mockApi.cabin()).active as Trip;
     const spy = jest.spyOn(mockApi, 'pauseKinds');
@@ -47,8 +48,35 @@ describe('query hooks read through the Api from context', () => {
 
     await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
     expect(spy).toHaveBeenCalledWith(trip.ulid);
-    expect(queryKeys.pauseKinds(trip.ulid)).toEqual(['pauseKinds', trip.ulid]);
-    expect(result.current.client.getQueryData(['pauseKinds', trip.ulid])).toEqual(result.current.query.data);
+    expect(queryKeys.pauseKinds(trip.ulid)).toEqual(['cabin', 'pauseKinds', trip.ulid]);
+    expect(result.current.client.getQueryData(['cabin', 'pauseKinds', trip.ulid])).toEqual(result.current.query.data);
+  });
+
+  it('usePauseKinds is refetched whenever the cabin is (a kind changed on the server is seen with it)', async () => {
+    const mockApi = api();
+    const trip = (await mockApi.cabin()).active as Trip;
+    const spy = jest.spyOn(mockApi, 'pauseKinds');
+    const { result } = await renderHook(() => ({ cabin: useCabin(), kinds: usePauseKinds(trip.ulid), client: useQueryClient() }), {
+      wrapper: providersWrapper(mockApi, createQueryClient({ queries: { retry: false } })),
+    });
+    await waitFor(() => expect(result.current.kinds.isSuccess).toBe(true));
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    await result.current.client.invalidateQueries({ queryKey: queryKeys.cabin });
+
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+  });
+
+  it('usePauseKinds is stale as soon as the cabin is (not kept for the whole app run)', async () => {
+    const mockApi = api();
+    const trip = (await mockApi.cabin()).active as Trip;
+    const client = createQueryClient({ queries: { retry: false } });
+    const { result } = await renderHook(() => ({ cabin: useCabin(), kinds: usePauseKinds(trip.ulid) }), { wrapper: providersWrapper(mockApi, client) });
+    await waitFor(() => expect(result.current.kinds.isSuccess).toBe(true));
+
+    const staleTime = (queryKey: readonly unknown[]) => client.getQueryCache().find({ queryKey, exact: true })?.observers[0]?.options.staleTime;
+    expect(staleTime(queryKeys.pauseKinds(trip.ulid))).toBe(30_000);
+    expect(staleTime(queryKeys.pauseKinds(trip.ulid))).toBe(staleTime(queryKeys.cabin));
   });
 
   it('usePauseKinds waits for a trip', async () => {

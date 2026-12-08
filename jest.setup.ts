@@ -27,14 +27,28 @@ const mockGranted = { status: 'granted', granted: true, canAskAgain: true, expir
 /** Background location tasks the system runs now (geofencing and location updates): started by name, stopped by name. */
 const mockStartedLocationTasks = new Set<string>();
 
+/**
+ * As strict as the native module: stopping a task that does not run rejects (Android's TaskNotFoundException), and
+ * Android refuses to start the location service while the app is not in the foreground.
+ */
 jest.mock('expo-location', () => {
   const start = (name: string) => {
     mockStartedLocationTasks.add(name);
     return Promise.resolve();
   };
   const stop = (name: string) => {
+    if (!mockStartedLocationTasks.has(name)) {
+      return Promise.reject(new Error(`TaskNotFoundException: task '${name}' not found`));
+    }
     mockStartedLocationTasks.delete(name);
     return Promise.resolve();
+  };
+  const startUpdates = (name: string) => {
+    const { AppState, Platform } = jest.requireActual<typeof import('react-native')>('react-native');
+    if (Platform.OS === 'android' && AppState.currentState !== 'active') {
+      return Promise.reject(new Error('ForegroundServiceStartNotAllowedException: the app is in the background'));
+    }
+    return start(name);
   };
   const started = (name: string) => Promise.resolve(mockStartedLocationTasks.has(name));
   return {
@@ -48,7 +62,7 @@ jest.mock('expo-location', () => {
     startGeofencingAsync: jest.fn((name: string) => start(name)),
     stopGeofencingAsync: jest.fn((name: string) => stop(name)),
     hasStartedGeofencingAsync: jest.fn((name: string) => started(name)),
-    startLocationUpdatesAsync: jest.fn((name: string) => start(name)),
+    startLocationUpdatesAsync: jest.fn((name: string) => startUpdates(name)),
     stopLocationUpdatesAsync: jest.fn((name: string) => stop(name)),
     hasStartedLocationUpdatesAsync: jest.fn((name: string) => started(name)),
     GeofencingEventType: { Enter: 1, Exit: 2 },

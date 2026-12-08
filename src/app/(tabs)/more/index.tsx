@@ -26,7 +26,7 @@ export default function MoreScreen() {
    * the root layout shows login. Also when the call failed: the phone forgets the driver either way.
    */
   function onLoggedOut(): void {
-    signOutLocally(queryClient);
+    void signOutLocally(queryClient);
   }
 
   const logout = useApiMutation((_: void, api) => api.logout(), { invalidate: [], area: 'auth.logout', onSuccess: onLoggedOut, onError: onLoggedOut });

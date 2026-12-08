@@ -398,6 +398,9 @@ describe('location task', () => {
     expect(queryClient.getQueryData(['me'])).toBeNull();
     expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(false);
     expect(await loadTarget()).toBeNull();
+    // One stop, not two at once (a second stop of a stopped task throws on Android).
+    expect(Location.stopLocationUpdatesAsync).toHaveBeenCalledTimes(1);
+    expect(events.filter((e) => e.severity === 'error')).toEqual([]);
     unregister();
     queryClient.clear();
   });

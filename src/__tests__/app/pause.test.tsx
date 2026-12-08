@@ -179,8 +179,8 @@ describe('pause: no pause running', () => {
   it('shows the error text with a retry when the kinds cannot load', async () => {
     const view = await renderWithProviders(<PauseScreen />, { scenario: 'on_the_road' });
     jest.spyOn(view.api, 'pauseKinds').mockRejectedValue(new ApiError('network'));
-    view.queryClient.removeQueries({ queryKey: ['pauseKinds'] });
-    await view.queryClient.invalidateQueries({ queryKey: ['pauseKinds'] });
+    view.queryClient.removeQueries({ queryKey: ['cabin', 'pauseKinds'] });
+    await view.queryClient.invalidateQueries({ queryKey: ['cabin', 'pauseKinds'] });
 
     expect(await screen.findByText('No connection. Try again.')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeOnTheScreen();

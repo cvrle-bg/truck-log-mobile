@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { waitFor } from '@testing-library/react-native';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
-import { Alert, Linking, Platform, type AlertButton } from 'react-native';
+import { Alert, AppState, Linking, Platform, type AlertButton } from 'react-native';
 
 import { MockApi } from '@/api/mock/MockApi';
 import { signOutLocally } from '@/api/session';
@@ -298,6 +298,26 @@ describe('Android: location updates from the pause start', () => {
     expect(Location.startGeofencingAsync).toHaveBeenCalledWith(ZONE_TASK, [expect.objectContaining({ identifier: 'pause:P1' })]);
   });
 
+  it('in the background: never starts the location service (Android forbids it), no offer, one info line; the return to the app starts it', async () => {
+    const alert = jest.spyOn(Alert, 'alert');
+    AppState.currentState = 'background';
+
+    await syncTracking(pauseTarget(HERE));
+    await syncTracking({ ...pauseTarget(HERE), fence: { statusUlid: 'S1', center: HERE } });
+
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
+    expect(events.filter((e) => e.severity === 'error')).toEqual([]);
+    expect(events.filter((e) => e.area === 'tracking.location')).toMatchObject([{ severity: 'info', source: 'os' }]);
+    expect(Location.startGeofencingAsync).toHaveBeenCalled();
+
+    AppState.currentState = 'active';
+    await syncTracking({ ...pauseTarget(HERE), fence: { statusUlid: 'S1', center: HERE } });
+
+    expect(Location.startLocationUpdatesAsync).toHaveBeenCalledTimes(1);
+    expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(true);
+  });
+
   it('only a fence (no pause): no location updates', async () => {
     await syncTracking({ ...pauseTarget(HERE), pause: null, fence: { statusUlid: 'S1', center: HERE } });
 
@@ -444,6 +464,27 @@ describe('stopTracking', () => {
     expect(await Location.hasStartedGeofencingAsync(ZONE_TASK)).toBe(false);
     expect(await loadTarget()).toBeNull();
     expect(events.filter((e) => e.severity === 'error')).toEqual([]);
+  });
+
+  it('two stops at once (Android): each stop tolerates a task the other already stopped; no error logged', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    await Location.startGeofencingAsync(ZONE_TASK, []);
+    await Location.startLocationUpdatesAsync(LOCATION_TASK);
+
+    await Promise.all([stopTracking(), stopTracking()]);
+
+    expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(false);
+    expect(await Location.hasStartedGeofencingAsync(ZONE_TASK)).toBe(false);
+    expect(events.filter((e) => e.severity === 'error')).toEqual([]);
+  });
+
+  it('a stop that fails while the task still runs is still logged', async () => {
+    await Location.startLocationUpdatesAsync(LOCATION_TASK);
+    jest.mocked(Location.stopLocationUpdatesAsync).mockRejectedValueOnce(new Error('location service busy'));
+
+    await stopTracking();
+
+    expect(events.filter((e) => e.area === 'tracking.sync')).toMatchObject([{ severity: 'error' }]);
   });
 
   it('a sync after the stop still runs (the next driver)', async () => {

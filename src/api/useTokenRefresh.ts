@@ -19,7 +19,7 @@ export function useTokenRefresh(): void {
     const refresh = (): void => {
       api.refreshTokenIfDue().catch((e: unknown) => {
         if (isSessionEnded(e)) {
-          signOutLocally(queryClient);
+          void signOutLocally(queryClient);
         }
       });
     };

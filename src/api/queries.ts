@@ -17,8 +17,11 @@ export const queryKeys = {
   trip: (ulid: Ulid) => ['trip', ulid],
   /** Every cached trip (prefix of `trip(ulid)`). */
   trips: ['trip'],
-  /** The kinds with one trip's limits. The prefix `['pauseKinds']` reaches every trip's. */
-  pauseKinds: (tripUlid: Ulid) => ['pauseKinds', tripUlid] as const,
+  /**
+   * The kinds with one trip's limits, under the cabin's key: every refetch or invalidation of the cabin reaches them too
+   * (a kind's `alerts_on_movement` or limit can change on the server). The prefix `['cabin', 'pauseKinds']` reaches every trip's.
+   */
+  pauseKinds: (tripUlid: Ulid) => ['cabin', 'pauseKinds', tripUlid] as const,
   /** One trip's CMR file (bytes in memory only; see `useCmrFile`). */
   cmr: (tripUlid: Ulid) => ['cmr', tripUlid] as const,
   schengen: ['schengen'],
@@ -58,13 +61,13 @@ export function useTrip(ulid: Ulid) {
   return useQuery({ queryKey: queryKeys.trip(ulid), queryFn: () => api.trip(ulid), enabled: ulid !== '' });
 }
 
+/** Stale like the cabin (the app's default), so a return to the app refetches both. */
 export function usePauseKinds(tripUlid: Ulid | null) {
   const api = useApi();
   return useQuery({
     queryKey: queryKeys.pauseKinds(tripUlid ?? ''),
     queryFn: () => api.pauseKinds(tripUlid ?? ''),
     enabled: tripUlid !== null,
-    staleTime: Infinity,
   });
 }
 

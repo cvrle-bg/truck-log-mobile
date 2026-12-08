@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
-import { Alert, Linking, Platform } from 'react-native';
+import { Alert, AppState, Linking, Platform } from 'react-native';
 
 import type { Cabin, PauseKind } from '@/api/types';
 import { ensureNotificationPermission } from '@/device/notifications';
@@ -52,6 +52,7 @@ let asking: Promise<boolean> | null = null;
 export function resetTrackingPermissionMemory(): void {
   asking = null;
   batteryOfferShown = false;
+  backgroundStartLogged = false;
 }
 
 function logRefused(message: string): false {
@@ -105,10 +106,24 @@ async function ensureBackgroundPermission(): Promise<boolean> {
 
 const sameRegions = (a: Region[], b: Region[]): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-/** Starts the location updates unless they run already (from the zone task too, so it must not need a screen). */
-export async function startLocationUpdates(): Promise<void> {
+/** The skipped background start was logged in this app run (once is enough; reset when the updates start). */
+let backgroundStartLogged = false;
+
+/**
+ * Starts the location updates unless they run already (from the zone task too, so it must not need a screen).
+ * Android forbids starting the location service while the app is not in the foreground: then nothing starts (logged
+ * once) and the sync on the return to the app starts it. Resolves whether the updates run.
+ */
+export async function startLocationUpdates(): Promise<boolean> {
   if (await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)) {
-    return;
+    return true;
+  }
+  if (Platform.OS === 'android' && AppState.currentState !== 'active') {
+    if (!backgroundStartLogged) {
+      backgroundStartLogged = true;
+      log.info({ source: 'os', area: 'tracking.location', message: 'app in the background: location updates start when it opens' });
+    }
+    return false;
   }
   const tr = await trackingT();
   await Location.startLocationUpdatesAsync(LOCATION_TASK, {
@@ -125,6 +140,8 @@ export async function startLocationUpdates(): Promise<void> {
       killServiceOnDestroy: false,
     },
   });
+  backgroundStartLogged = false;
+  return true;
 }
 
 /**
@@ -176,19 +193,32 @@ async function offerBatterySettingsOnce(): Promise<void> {
   }
 }
 
+/**
+ * Stops a task when it runs. Two stops at once (a sign-out while a sync stops it) both see it running; the native stop
+ * of the second then throws (Android: TaskNotFoundException). That is no failure as long as the task no longer runs.
+ */
+async function stopTask(name: string, has: (name: string) => Promise<boolean>, stop: (name: string) => Promise<void>): Promise<boolean> {
+  if (!(await has(name))) {
+    return false;
+  }
+  try {
+    await stop(name);
+  } catch (e) {
+    if (await has(name)) throw e;
+  }
+  return true;
+}
+
 /** Stops the location updates when they run, then logs the accuracy counts of the fixes they delivered. */
 export async function stopLocationUpdates(): Promise<void> {
-  if (await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)) {
-    await Location.stopLocationUpdatesAsync(LOCATION_TASK);
+  if (await stopTask(LOCATION_TASK, Location.hasStartedLocationUpdatesAsync, Location.stopLocationUpdatesAsync)) {
     await flushFixAccuracy();
   }
 }
 
 /** Stops the zones when they run. */
 export async function stopZones(): Promise<void> {
-  if (await Location.hasStartedGeofencingAsync(ZONE_TASK)) {
-    await Location.stopGeofencingAsync(ZONE_TASK);
-  }
+  await stopTask(ZONE_TASK, Location.hasStartedGeofencingAsync, Location.stopGeofencingAsync);
 }
 
 async function stopTasks(): Promise<void> {
@@ -226,8 +256,8 @@ async function syncNow(target: TrackingTarget | null): Promise<void> {
       await Location.stopGeofencingAsync(ZONE_TASK);
     }
     if (wantsLocationUpdates(target, state)) {
-      await startLocationUpdates();
-      if (Platform.OS === 'android' && target.pause !== null) {
+      const running = await startLocationUpdates();
+      if (running && Platform.OS === 'android' && target.pause !== null) {
         // Only the flag is awaited; the driver's answer never holds up tracking or the next sync.
         await offerBatterySettingsOnce();
       }

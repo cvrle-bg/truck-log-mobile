@@ -27,7 +27,7 @@ export function createQueryClient(overrides: DefaultOptions = {}): QueryClient {
   };
   const onError = (error: unknown): void => {
     if (isSessionEnded(error)) {
-      signOutLocally(client);
+      void signOutLocally(client);
     }
   };
   const client: QueryClient = new QueryClient({
