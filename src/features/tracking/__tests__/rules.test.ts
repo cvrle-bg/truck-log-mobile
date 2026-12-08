@@ -1,4 +1,4 @@
-import type { Coords, Tracking } from '../../../api/types';
+import type { Cabin, Coords, Tracking } from '../../../api/types';
 import {
   DEVICE_SPEED_MAX_ACCURACY_M,
   MAX_REPORT_SPEED_KMH,
@@ -12,6 +12,7 @@ import {
   onZoneExit,
   syncState,
   regionsFor,
+  targetAfterCabin,
   type Action,
   type Sample,
   type TrackingState,
@@ -82,6 +83,7 @@ describe('initialState and the target key', () => {
       movement: null,
       movementSent: false,
       fenceReminded: false,
+      serverCheckAt: null,
     });
   });
 
@@ -405,6 +407,34 @@ describe('evaluateSample: error-aware speed', () => {
     const last = samples[samples.length - 1].at;
     expect(state.fixes.every((fix) => last - fix.at <= 3 * MIN)).toBe(true);
     expect(last - state.fixes[0].at).toBeGreaterThanOrEqual(2.5 * MIN);
+  });
+});
+
+describe('targetAfterCabin: what the server still confirms', () => {
+  const withFence = () => target({ fence: { statusUlid: 'S1', center: BELGRADE } });
+  /** The parts of a cabin the check reads. */
+  const cabin = (active: { ulid: string; open_pause: { ulid: string } | null; current_status_ulid: string | null } | null) =>
+    ({ active }) as unknown as Cabin;
+
+  it('the same trip, pause and status: unchanged', () => {
+    expect(targetAfterCabin(withFence(), cabin({ ulid: 'T1', open_pause: { ulid: 'P1' }, current_status_ulid: 'S1' }))).toEqual(withFence());
+  });
+
+  it('the pause ended: only the fence stays', () => {
+    expect(targetAfterCabin(withFence(), cabin({ ulid: 'T1', open_pause: null, current_status_ulid: 'S1' }))).toEqual({ ...withFence(), pause: null });
+  });
+
+  it('another pause runs now: the old one is not watched', () => {
+    expect(targetAfterCabin(target(), cabin({ ulid: 'T1', open_pause: { ulid: 'P2' }, current_status_ulid: null }))).toBeNull();
+  });
+
+  it('the status moved on: only the pause stays', () => {
+    expect(targetAfterCabin(withFence(), cabin({ ulid: 'T1', open_pause: { ulid: 'P1' }, current_status_ulid: 'S2' }))).toEqual({ ...withFence(), fence: null });
+  });
+
+  it('the trip was completed (no active trip) or another trip is active: nothing', () => {
+    expect(targetAfterCabin(withFence(), cabin(null))).toBeNull();
+    expect(targetAfterCabin(withFence(), cabin({ ulid: 'T2', open_pause: { ulid: 'P1' }, current_status_ulid: 'S1' }))).toBeNull();
   });
 });
 

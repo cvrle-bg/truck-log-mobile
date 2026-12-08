@@ -6,7 +6,7 @@ import { Platform } from 'react-native';
 import { api } from '@/api';
 import { ApiError } from '@/api/errors';
 import { registerSessionClient } from '@/api/session';
-import type { Coords, Tracking } from '@/api/types';
+import type { Cabin, Coords, Tracking } from '@/api/types';
 import { addSink } from '@/log/logger';
 import type { LogEvent } from '@/log/types';
 import { createTestQueryClient } from '@/test/renderWithProviders';
@@ -15,7 +15,7 @@ import { stopLocationUpdates, syncTracking } from '../controller';
 import { flushOutbox, outboxItems, sendNow } from '../outbox';
 import { initialState, type TrackingTarget } from '../rules';
 import { loadState, loadTarget, saveState, saveTarget } from '../store';
-import { LOCATION_TASK, ZONE_TASK } from '../task';
+import { LOCATION_TASK, SERVER_CHECK_EVERY_MS, SERVER_CHECK_TIMEOUT_MS, ZONE_TASK } from '../task';
 
 type Executor = (body: unknown) => Promise<unknown>;
 const { executors } = jest.requireMock<{ executors: Map<string, Executor> }>('expo-task-manager');
@@ -186,10 +186,18 @@ describe('location task without a target', () => {
   });
 });
 
+/** A cabin as the server check reads it: the active trip, its open pause and its current status. */
+function cabin(active: { ulid: string; open_pause: { ulid: string } | null; current_status_ulid: string | null } | null): Cabin {
+  return { active, tracking: TRACKING } as unknown as Cabin;
+}
+const CABIN_STILL_PAUSED = cabin({ ulid: 'T1', open_pause: { ulid: 'P1' }, current_status_ulid: 'S1' });
+
 describe('location task', () => {
   beforeEach(async () => {
     await saveTarget(PAUSE_TARGET);
     await saveState({ ...initialState(PAUSE_TARGET), pauseLeftZone: true });
+    // The server still has the pause running, unless a test says otherwise.
+    jest.spyOn(api, 'cabin').mockResolvedValue(CABIN_STILL_PAUSED);
   });
 
   it('3 min at 50 km/h: one quiet alert and one movement report from the first moving sample', async () => {
@@ -505,5 +513,133 @@ describe('location task', () => {
     expect(events.length).toBeGreaterThan(0);
     expect(JSON.stringify(events)).not.toContain(String(LAT));
     expect(JSON.stringify(events)).not.toContain('44.78');
+  });
+});
+
+describe('location task: the server check', () => {
+  beforeEach(async () => {
+    await saveTarget(PAUSE_TARGET);
+    await saveState({ ...initialState(PAUSE_TARGET), pauseLeftZone: true });
+    await Location.startGeofencingAsync(ZONE_TASK, []);
+    await Location.startLocationUpdatesAsync(LOCATION_TASK);
+  });
+
+  it('before the first alert: the pause ended on the server → no alert, no report, tracking stopped', async () => {
+    const check = jest.spyOn(api, 'cabin').mockResolvedValue(cabin({ ulid: 'T1', open_pause: null, current_status_ulid: 'S1' }));
+    const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
+
+    await drive(0, 3, 50);
+
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+    expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(false);
+    expect(await Location.hasStartedGeofencingAsync(ZONE_TASK)).toBe(false);
+    expect(await loadTarget()).toBeNull();
+  });
+
+  it('the pause ended but the standing status is still current: only its zone keeps running', async () => {
+    const withFence = { ...PAUSE_TARGET, fence: { statusUlid: 'S1', center: BELGRADE } };
+    await saveTarget(withFence);
+    jest.spyOn(api, 'cabin').mockResolvedValue(cabin({ ulid: 'T1', open_pause: null, current_status_ulid: 'S1' }));
+
+    await drive(0, 3, 50);
+
+    expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+    expect(await loadTarget()).toEqual({ ...withFence, pause: null });
+    expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(false);
+    expect(jest.mocked(Location.startGeofencingAsync).mock.calls.at(-1)?.[1]?.map((r) => r.identifier)).toEqual(['status:S1']);
+  });
+
+  it.each([['network', new ApiError('network')], ['server.error', new ApiError('server.error')], ['a TypeError', new TypeError('boom')]])(
+    'the check fails (%s): the alert comes anyway, and the report',
+    async (_name, error) => {
+      jest.spyOn(api, 'cabin').mockRejectedValue(error);
+      const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
+
+      await drive(0, 3, 50);
+
+      expect(notificationIds()).toEqual(['movement-alert']);
+      expect(report).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('no answer within 10 s: the alert comes anyway', async () => {
+    jest.spyOn(api, 'cabin').mockImplementation(() => new Promise(() => undefined));
+    jest.spyOn(api, 'reportMovement').mockResolvedValue();
+    await drive(0, 2.5, 50);
+
+    const last = deliverAt(T0 + 3 * MIN, 50);
+    await jest.advanceTimersByTimeAsync(SERVER_CHECK_TIMEOUT_MS);
+    await last;
+
+    expect(notificationIds()).toEqual(['movement-alert']);
+  });
+
+  it('the pause is still running: the alert comes; checked once, not before the loud repeats', async () => {
+    const check = jest.spyOn(api, 'cabin').mockResolvedValue(CABIN_STILL_PAUSED);
+    jest.spyOn(api, 'reportMovement').mockResolvedValue();
+
+    await drive(0, 8, 50);
+
+    expect(notificationIds()).toEqual(['movement-alert', 'movement-alert']);
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
+  it('auth.expired: the session ends, no alert', async () => {
+    jest.spyOn(api, 'cabin').mockRejectedValue(new ApiError('auth.expired'));
+
+    await drive(0, 3, 50);
+
+    expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+    expect(await loadTarget()).toBeNull();
+    expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(false);
+  });
+
+  it('a check that worked flushes the outbox at once (not paced)', async () => {
+    jest.spyOn(api, 'cabin').mockResolvedValue(CABIN_STILL_PAUSED);
+    jest.spyOn(api, 'reportMovement').mockResolvedValue();
+    const status = jest.spyOn(api, 'sendStatusLocation').mockRejectedValueOnce(new ApiError('network')).mockResolvedValue();
+    await drive(0, 2.5, 50);
+    jest.setSystemTime(T0 + 2.5 * MIN + 20_000);
+    await sendNow(api, { kind: 'status_location', tripUlid: 'T1', statusUlid: 'S1', coords: BELGRADE });
+
+    await deliverAt(T0 + 3 * MIN, 50);
+
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(await outboxItems()).toEqual([]);
+  });
+
+  it('iOS: no check while nothing alerts', async () => {
+    const check = jest.spyOn(api, 'cabin').mockResolvedValue(CABIN_STILL_PAUSED);
+
+    await drive(0, 25, 0);
+
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  describe('Android (updates run all pause)', () => {
+    beforeEach(() => {
+      jest.replaceProperty(Platform, 'OS', 'android');
+    });
+
+    it('checks at most every 10 min while the truck stands', async () => {
+      const check = jest.spyOn(api, 'cabin').mockResolvedValue(CABIN_STILL_PAUSED);
+
+      await drive(0, 25, 0);
+
+      expect(SERVER_CHECK_EVERY_MS).toBe(10 * MIN);
+      expect(check).toHaveBeenCalledTimes(3);
+    });
+
+    it('the trip was completed elsewhere: zones and updates stop, nothing is watched', async () => {
+      jest.spyOn(api, 'cabin').mockResolvedValue(cabin(null));
+
+      await deliverAt(T0, 0);
+
+      expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(false);
+      expect(await Location.hasStartedGeofencingAsync(ZONE_TASK)).toBe(false);
+      expect(await loadTarget()).toBeNull();
+    });
   });
 });

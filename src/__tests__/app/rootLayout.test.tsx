@@ -156,9 +156,12 @@ describe('root layout', () => {
       coords: { latitude: 44.78, longitude: 20.44, accuracy: 20, altitude: null, altitudeAccuracy: null, heading: null, speed: 50 / 3.6 },
       timestamp: now - (8 - i) * 30_000,
     }));
-    await act(() => executors.get('toura-location')!({ data: { locations }, error: null, executionInfo: { eventId: 'e1', taskName: 'toura-location' } }));
+    // Not awaited here: before the first alert the task asks the server for the cabin, and the mock answers after its
+    // latency timer, which runs while waitFor moves the clock.
+    const delivered = executors.get('toura-location')!({ data: { locations }, error: null, executionInfo: { eventId: 'e1', taskName: 'toura-location' } });
 
     await waitFor(() => expect(app.getPathname()).toBe('/login'), SLOW);
+    await act(() => delivered);
     expect(appQueryClient.getQueryData(['me'])).toBeNull();
     await waitFor(() => expect(AsyncStorage.removeItem).toHaveBeenCalledWith('tracking'));
     // Let any late reload or sync run.

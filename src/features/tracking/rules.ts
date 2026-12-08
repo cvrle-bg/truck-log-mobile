@@ -1,4 +1,4 @@
-import type { Coords, Iso, StatusKindCode, Tracking, Ulid } from '../../api/types';
+import type { Cabin, Coords, Iso, StatusKindCode, Tracking, Ulid } from '../../api/types';
 
 /** What to watch, from the cabin. */
 export interface TrackingTarget {
@@ -34,6 +34,8 @@ export interface TrackingState {
   /** Set by the caller once the report was handed to the outbox (which sends and retries it); the rules never set it. */
   movementSent: boolean;
   fenceReminded: boolean;
+  /** When the location task last asked the server whether the pause still runs (ms); the rules never set it. */
+  serverCheckAt: number | null;
 }
 
 export interface Region { identifier: string; latitude: number; longitude: number; radius: number; notifyOnEnter: false; notifyOnExit: true }
@@ -76,6 +78,7 @@ const EMPTY_STATE: TrackingState = {
   movement: null,
   movementSent: false,
   fenceReminded: false,
+  serverCheckAt: null,
 };
 
 /** The state with the parts whose key changed reset: a new pause resets the pause fields, a new fence only `fenceReminded`. */
@@ -94,6 +97,7 @@ export function syncState(target: TrackingTarget, state: TrackingState): Trackin
       lastDriverAlertAt: null,
       movement: null,
       movementSent: false,
+      serverCheckAt: null,
     };
   }
   if (state.fenceKey !== fenceKey) next = { ...next, fenceKey, fenceReminded: false };
@@ -102,6 +106,24 @@ export function syncState(target: TrackingTarget, state: TrackingState): Trackin
 
 export function initialState(target: TrackingTarget): TrackingState {
   return syncState(target, EMPTY_STATE);
+}
+
+/**
+ * What of the target the server still confirms: the pause only while it is the trip's open pause, the fence only
+ * while its status is the trip's current one, nothing when the trip is no longer the active one. `null` when nothing
+ * is left to watch. A new pause or status is not picked up here (the app does that when it opens).
+ */
+export function targetAfterCabin(target: TrackingTarget, cabin: Cabin): TrackingTarget | null {
+  const trip = cabin.active;
+  if (!trip || trip.ulid !== target.tripUlid) {
+    return null;
+  }
+  const pause = target.pause && trip.open_pause?.ulid === target.pause.ulid ? target.pause : null;
+  const fence = target.fence && trip.current_status_ulid === target.fence.statusUlid ? target.fence : null;
+  if (!pause && !fence) {
+    return null;
+  }
+  return pause === target.pause && fence === target.fence ? target : { ...target, pause, fence };
 }
 
 /** `pause:<ulid>` (PAUSE_ZONE_M around pause.center, when there is one) and `status:<ulid>` (static_fence_m around fence.center). */

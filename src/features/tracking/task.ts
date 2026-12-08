@@ -10,17 +10,34 @@ import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
 
 import { api } from '@/api';
-import type { ErrorCode } from '@/api/errors';
+import { ApiError, type ErrorCode } from '@/api/errors';
+import { endSession } from '@/api/session';
+import type { Cabin } from '@/api/types';
 import { log } from '@/log/logger';
 
 import { countFixAccuracy } from './accuracyLog';
 import { fenceReminder, movementAlert } from './alerts';
 import { LOCATION_TASK, ZONE_TASK, startLocationUpdates, stopLocationUpdates, stopZones } from './controller';
 import { flushOutbox, sendNow, type SendOutcome } from './outbox';
-import { evaluateSample, initialState, onZoneExit, regionsFor, syncState, type Sample, type TrackingState, type TrackingTarget } from './rules';
+import {
+  evaluateSample,
+  initialState,
+  onZoneExit,
+  regionsFor,
+  syncState,
+  targetAfterCabin,
+  type Sample,
+  type TrackingState,
+  type TrackingTarget,
+} from './rules';
 import { forgetTarget, loadState, loadTarget, saveState, saveTarget } from './store';
 
 export { LOCATION_TASK, ZONE_TASK };
+
+/** Android: the location task asks the server at most this often whether the pause still runs. */
+export const SERVER_CHECK_EVERY_MS = 10 * 60_000;
+/** The check before the first alert waits at most this long; then the alert goes out anyway. */
+export const SERVER_CHECK_TIMEOUT_MS = 10_000;
 
 /** Final refusals of a movement report that say the pause is over or not ours: it stops being watched. */
 const PAUSE_OVER: readonly ErrorCode[] = ['pause.none_running', 'forbidden', 'not_found'];
@@ -77,39 +94,80 @@ function pauseOver(outcomes: SendOutcome[], target: TrackingTarget): boolean {
 }
 
 /**
- * Hands the pause's movement report to the outbox (which tries it at once and keeps it after a failure), or — with
- * none to hand over — lets the outbox send what waits, at most every 30 s. Resolves what the answers say: the session
- * ended (already ended by the outbox), the pause is over, or nothing.
+ * Lets the outbox send what waits — at once after a server check that worked (`checked`), otherwise at most every
+ * 30 s and only when no report is handed over now — then hands the pause's movement report to the outbox (which
+ * tries it at once and keeps it after a failure). Resolves what the answers say: the session ended (already ended by
+ * the outbox), the pause is over, or nothing.
  */
-async function report(target: TrackingTarget, state: TrackingState): Promise<{ state: TrackingState; end?: 'session' | 'pause' }> {
-  let outcomes: SendOutcome[];
+async function report(target: TrackingTarget, state: TrackingState, checked: boolean): Promise<{ state: TrackingState; end?: 'session' | 'pause' }> {
+  const outcomes: SendOutcome[] = [];
+  const handOver = target.pause !== null && state.movement !== null && !state.movementSent;
+  if (checked || !handOver) {
+    outcomes.push(...(await flushOutbox(api, { paced: !checked })));
+  }
+  const ended = () => outcomes.some((o) => o.result === 'session_ended');
   let next = state;
-  if (target.pause && state.movement && !state.movementSent) {
+  if (!ended() && handOver && target.pause && state.movement) {
     next = { ...state, movementSent: true };
     await saveState(next);
     const { detectedAt, coords, speedKmh } = state.movement;
     const report = { detectedAt: new Date(detectedAt).toISOString(), coords, speedKmh };
-    outcomes = [await sendNow(api, { kind: 'movement', tripUlid: target.tripUlid, pauseUlid: target.pause.ulid, report })];
-  } else {
-    outcomes = await flushOutbox(api, { paced: true });
+    outcomes.push(await sendNow(api, { kind: 'movement', tripUlid: target.tripUlid, pauseUlid: target.pause.ulid, report }));
   }
-  if (outcomes.some((o) => o.result === 'session_ended')) return { state: next, end: 'session' };
+  if (ended()) return { state: next, end: 'session' };
   if (pauseOver(outcomes, target)) return { state: next, end: 'pause' };
   return { state: next };
 }
 
-/** The pause is over (or not ours): location updates stop; a standing status still watched keeps only its zone. */
-async function endPause(target: TrackingTarget, state: TrackingState): Promise<void> {
-  await stopLocationUpdates();
-  const next: TrackingTarget = { ...target, pause: null };
-  if (!next.fence) {
+/**
+ * Watches `next` instead of `target`: nothing left stops both and forgets the target; no pause left stops the
+ * location updates; the zones follow what is left.
+ */
+async function retarget(target: TrackingTarget, next: TrackingTarget | null, state: TrackingState): Promise<void> {
+  if (!next || (!next.pause && !next.fence)) {
+    await stopLocationUpdates();
     await stopZones();
     await forgetTarget();
     return;
   }
+  if (!next.pause) {
+    await stopLocationUpdates();
+  }
   await saveTarget(next);
   await saveState(syncState(next, state));
-  await Location.startGeofencingAsync(ZONE_TASK, regionsFor(next));
+  const regions = regionsFor(next);
+  if (regions.length > 0) {
+    await Location.startGeofencingAsync(ZONE_TASK, regions);
+  } else {
+    await stopZones();
+  }
+}
+
+/** The pause is over (or not ours): location updates stop; a standing status still watched keeps only its zone. */
+function endPause(target: TrackingTarget, state: TrackingState): Promise<void> {
+  return retarget(target, { ...target, pause: null }, state);
+}
+
+type ServerAnswer = { kind: 'cabin'; cabin: Cabin } | { kind: 'session_ended' } | { kind: 'failed' };
+
+/** The cabin, or why not: the session ended, or no answer (no signal, an error, nothing within SERVER_CHECK_TIMEOUT_MS). */
+async function checkServer(): Promise<ServerAnswer> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer within ${SERVER_CHECK_TIMEOUT_MS} ms`)), SERVER_CHECK_TIMEOUT_MS);
+  });
+  try {
+    return { kind: 'cabin', cabin: await Promise.race([api.cabin(), timeout]) };
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'auth.expired') {
+      log.warn({ source: 'os', area: 'tracking.server_check', message: 'session ended: tracking stops', cause: e });
+      return { kind: 'session_ended' };
+    }
+    log.warn({ source: 'os', area: 'tracking.server_check', message: 'server check failed: tracking goes on as it is', cause: e });
+    return { kind: 'failed' };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function onZone(data: ZoneData): Promise<void> {
@@ -155,20 +213,56 @@ async function onLocations(data: LocationData): Promise<void> {
   }
   const locations = data.locations ?? [];
   await countFixAccuracy(locations.map((location) => location.coords.accuracy), Date.now());
+  let target = now.target;
   let state = now.state;
-  // Each location is its own sample, with its own time (a batch can hold a minute of them).
+  // Each location is its own sample, with its own time (a batch can hold a minute of them). The alerts wait for the
+  // server check below.
+  const alerts: boolean[] = [];
   for (const location of locations) {
-    const result = evaluateSample(now.target, state, toSample(location));
+    const result = evaluateSample(target, state, toSample(location));
     state = result.state;
     for (const action of result.actions) {
-      if (action.type === 'alert_driver') await movementAlert(action.loud);
+      if (action.type === 'alert_driver') alerts.push(action.loud);
     }
   }
   await saveState(state);
-  // The report goes to the outbox once; what waits there is tried again at most every 30 s.
-  const outcome = await report(now.target, state);
+
+  // Before the first (silent) alert, and on Android (updates run the whole pause) every SERVER_CHECK_EVERY_MS: does
+  // the server still have this pause running? A pause ended elsewhere stops being watched, without an alert. No
+  // answer: the alert goes out anyway.
+  const at = Date.now();
+  const lastCheck = state.serverCheckAt ?? null;
+  const due = Platform.OS === 'android' && (lastCheck === null || at - lastCheck >= SERVER_CHECK_EVERY_MS);
+  let checked = false;
+  if (alerts.includes(false) || due) {
+    state = { ...state, serverCheckAt: at };
+    await saveState(state);
+    const answer = await checkServer();
+    if (answer.kind === 'session_ended') {
+      await endSession();
+      return;
+    }
+    if (answer.kind === 'cabin') {
+      checked = true;
+      const next = targetAfterCabin(target, answer.cabin);
+      if (next !== target) {
+        log.info({ source: 'os', area: 'tracking.server_check', message: next?.pause ? 'status moved on: its zone stops' : 'pause no longer running: no longer watched' });
+        await retarget(target, next, state);
+        if (!next?.pause) {
+          await flushOutbox(api);
+          return;
+        }
+        target = next;
+        state = syncState(next, state);
+      }
+    }
+  }
+
+  for (const loud of alerts) await movementAlert(loud);
+  // The report goes to the outbox once; what waits there is tried again at most every 30 s (at once after a check).
+  const outcome = await report(target, state, checked);
   if (outcome.end === 'pause') {
-    await endPause(now.target, outcome.state);
+    await endPause(target, outcome.state);
   }
 }
 
