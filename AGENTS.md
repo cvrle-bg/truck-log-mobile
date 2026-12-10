@@ -48,3 +48,10 @@ Docs: https://docs.expo.dev/eas/index.md
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+
+## Granice projekta i git pravila (lokalna pravila rada)
+
+- **Samo unutar projekta:** Radim samo unutar `truck-log-mobile`. Sve van njega (čitanje, menjanje, pokretanje — Xcode build, instalacija na telefon, simulator, Chrome/DevTools, Metro van odobrenja, Docker, drugi repo npr. `truck-log`, `~/Library`, globalne konfiguracije, serveri) tek kad vlasnik odobri, svaki put.
+- **Evidencija izlaska van projekta:** Svaki odobreni izlazak van projekta upisuje se **pre odlaska** u `notes/pristup_van_projekta.md` (tačan lokalni datum i vreme iz `date "+%Y-%m-%d %H:%M:%S %Z"` uzeto neposredno pre odlaska; šta, gde, zašto, dokle važi odobrenje). Jedno odobrenje važi samo za taj jedan posao.
+- **Spojene grane ostaju:** Nikad ne brišem niti nudim brisanje spojenih git grana posle spajanja u `main` — istorija grana treba da postoji. Posle merge-a samo javim šta je spojeno.
+- **`notes/` se ne commituju:** Ažuriram `notes/` prema sekciji iznad, ali nikad ne radim `git add` niti commit bilo čega pod `notes/`. Pre svakog commita proveravam `git status --short`, ostavljam `notes/` unstaged i dodajem samo kod, docs i config po konkretnoj putanji.
