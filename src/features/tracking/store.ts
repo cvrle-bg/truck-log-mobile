@@ -104,7 +104,7 @@ export const saveStateIfTarget = (target: TrackingTarget, state: TrackingState):
 export const replaceTargetIf = (expected: TrackingTarget, next: TrackingTarget | null, state: TrackingState | null): Promise<boolean> =>
   updateIfTarget(expected, (stored) => ({ ...stored, target: next, state: next === null ? null : state }));
 
-export const loadFencePoint =(): Promise<SavedFencePoint | null> => get('fencePoint');
+export const loadFencePoint = (): Promise<SavedFencePoint | null> => get('fencePoint');
 export const loadPausePoint = (): Promise<SavedPausePoint | null> => get('pausePoint');
 
 export const loadPendingFence = (): Promise<Ulid | null> => get('pendingFence');
