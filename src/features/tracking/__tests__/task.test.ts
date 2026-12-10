@@ -11,7 +11,7 @@ import { addSink } from '@/log/logger';
 import type { LogEvent } from '@/log/types';
 import { createTestQueryClient } from '@/test/renderWithProviders';
 
-import { stopLocationUpdates, syncTracking } from '../controller';
+import { stopLocationUpdates, stopTracking, syncTracking } from '../controller';
 import { flushOutbox, outboxItems, sendNow } from '../outbox';
 import { initialState, type TrackingTarget } from '../rules';
 import { loadState, loadTarget, saveState, saveTarget } from '../store';
@@ -608,6 +608,56 @@ describe('location task: the server check', () => {
 
     expect(status).toHaveBeenCalledTimes(2);
     expect(await outboxItems()).toEqual([]);
+  });
+
+  /** Lets pending promises and storage run (setImmediate is real here). */
+  async function until(condition: () => boolean): Promise<void> {
+    for (let i = 0; i < 200 && !condition(); i += 1) await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  /** The cabin call waits until the test answers it. */
+  function heldCabin() {
+    let answer: (cabin: Cabin) => void = () => undefined;
+    const check = jest.spyOn(api, 'cabin').mockImplementation(() => new Promise<Cabin>((resolve) => (answer = resolve)));
+    return { check, answer: (cabin: Cabin) => answer(cabin) };
+  }
+
+  it('the app moved to another pause while the check waited: the new pause is left alone (compare-and-set)', async () => {
+    const { check, answer } = heldCabin();
+    const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
+    await drive(0, 2.5, 50);
+    const delivered = deliverAt(T0 + 3 * MIN, 50);
+    await until(() => check.mock.calls.length === 1);
+
+    // The driver ended pause P1 and started P2 (no start point yet: updates run from the start).
+    const next: TrackingTarget = { ...PAUSE_TARGET, pause: { ulid: 'P2', startedAt: '2026-12-05T10:02:00Z', center: null } };
+    await syncTracking(next);
+    answer(cabin({ ulid: 'T1', open_pause: { ulid: 'P2' }, current_status_ulid: 'S1' }));
+    await delivered;
+
+    expect(await loadTarget()).toEqual(next);
+    expect((await loadState())?.pauseKey).toBe('T1|P2');
+    expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(true);
+    expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('the session ended while the check waited: nothing is saved, alerted or queued afterwards', async () => {
+    const { check, answer } = heldCabin();
+    const report = jest.spyOn(api, 'reportMovement').mockRejectedValue(new ApiError('network'));
+    await drive(0, 2.5, 50);
+    const delivered = deliverAt(T0 + 3 * MIN, 50);
+    await until(() => check.mock.calls.length === 1);
+
+    await stopTracking();
+    answer(CABIN_STILL_PAUSED);
+    await delivered;
+
+    expect(await loadTarget()).toBeNull();
+    expect(await loadState()).toBeNull();
+    expect(await outboxItems()).toEqual([]);
+    expect(report).not.toHaveBeenCalled();
+    expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
   });
 
   it('iOS: no check while nothing alerts', async () => {

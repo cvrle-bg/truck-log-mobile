@@ -30,7 +30,7 @@ import {
   type TrackingState,
   type TrackingTarget,
 } from './rules';
-import { forgetTarget, loadState, loadTarget, saveState, saveTarget } from './store';
+import { forgetTarget, isTarget, loadState, loadTarget, saveState, saveStateIfTarget, saveTarget } from './store';
 
 export { LOCATION_TASK, ZONE_TASK };
 
@@ -108,8 +108,12 @@ async function report(target: TrackingTarget, state: TrackingState, checked: boo
   const ended = () => outcomes.some((o) => o.result === 'session_ended');
   let next = state;
   if (!ended() && handOver && target.pause && state.movement) {
-    next = { ...state, movementSent: true };
-    await saveState(next);
+    // Compare-and-set: a target the app changed meanwhile (or a session that ended) is not written over nor reported.
+    const sent = { ...state, movementSent: true };
+    if (!(await saveStateIfTarget(target, sent))) {
+      return { state };
+    }
+    next = sent;
     const { detectedAt, coords, speedKmh } = state.movement;
     const report = { detectedAt: new Date(detectedAt).toISOString(), coords, speedKmh };
     outcomes.push(await sendNow(api, { kind: 'movement', tripUlid: target.tripUlid, pauseUlid: target.pause.ulid, report }));
@@ -240,6 +244,12 @@ async function onLocations(data: LocationData): Promise<void> {
     const answer = await checkServer();
     if (answer.kind === 'session_ended') {
       await endSession();
+      return;
+    }
+    // The check can take SERVER_CHECK_TIMEOUT_MS: meanwhile the app may have moved to another pause or the session
+    // may have ended. Then what it watches now is left alone: no retarget, no alert, no report.
+    if (!(await isTarget(target))) {
+      log.info({ source: 'os', area: 'tracking.server_check', message: 'what is watched changed during the check: left alone' });
       return;
     }
     if (answer.kind === 'cabin') {

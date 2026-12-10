@@ -71,7 +71,29 @@ export const saveTarget = (target: TrackingTarget | null): Promise<void> => upda
 export const loadTarget = (): Promise<TrackingTarget | null> => get('target');
 export const saveState = (state: TrackingState | null): Promise<void> => update((stored) => ({ ...stored, state }));
 export const loadState = (): Promise<TrackingState | null> => get('state');
-export const loadFencePoint = (): Promise<SavedFencePoint | null> => get('fencePoint');
+const sameTarget = (a: TrackingTarget | null, b: TrackingTarget | null): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** Whether `target` is still what is watched (the app may have changed it, or the session ended, meanwhile). */
+export const isTarget = (target: TrackingTarget): Promise<boolean> => serial(async () => sameTarget((await read()).target, target));
+
+/** Compare-and-set: saves `state` only while `target` is still what is watched; resolves whether it was saved. */
+export function saveStateIfTarget(target: TrackingTarget, state: TrackingState): Promise<boolean> {
+  return serial(async () => {
+    const stored = await read();
+    if (!sameTarget(stored.target, target)) {
+      return false;
+    }
+    try {
+      await AsyncStorage.setItem(KEY, JSON.stringify({ ...stored, state }));
+      return true;
+    } catch (e) {
+      log.error({ source: 'os', area: 'tracking.store', message: 'tracking store could not be written', cause: e });
+      return false;
+    }
+  });
+}
+
+export const loadFencePoint =(): Promise<SavedFencePoint | null> => get('fencePoint');
 export const loadPausePoint = (): Promise<SavedPausePoint | null> => get('pausePoint');
 
 export const loadPendingFence = (): Promise<Ulid | null> => get('pendingFence');
