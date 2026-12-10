@@ -10,7 +10,17 @@ import type { LogEvent } from '@/log/types';
 import { createTestQueryClient } from '@/test/renderWithProviders';
 
 import { LOCATION_TASK, stopTracking } from '../controller';
-import { OUTBOX_FLUSH_GAP_MS, OUTBOX_MAX_AGE_MS, OUTBOX_MAX_ITEMS, clearOutbox, flushOutbox, outboxItems, sendNow } from '../outbox';
+import {
+  OUTBOX_FLUSH_GAP_MS,
+  OUTBOX_MAX_AGE_MS,
+  OUTBOX_MAX_ITEMS,
+  PAUSE_FLUSH_BEFORE_END_MS,
+  clearOutbox,
+  flushOutbox,
+  flushPauseItems,
+  outboxItems,
+  sendNow,
+} from '../outbox';
 
 const HERE: Coords = { lat: 44.7866123, lng: 20.4489 };
 const T0 = Date.parse('2026-12-05T10:00:00Z');
@@ -198,6 +208,39 @@ describe('outbox: flush', () => {
 
     expect(pause).toHaveBeenCalledTimes(1);
     expect(await outboxItems()).toEqual([]);
+  });
+});
+
+describe('outbox: before a pause ends', () => {
+  it('sends only the waiting items of that pause', async () => {
+    const movement = jest.spyOn(api, 'reportMovement').mockRejectedValueOnce(new ApiError('network')).mockResolvedValue();
+    const status = jest.spyOn(api, 'sendStatusLocation').mockRejectedValue(new ApiError('network'));
+    const other = jest.spyOn(api, 'sendPauseLocation').mockRejectedValueOnce(new ApiError('network'));
+    await sendNow(api, MOVEMENT);
+    await sendNow(api, STATUS);
+    await sendNow(api, { ...START, pauseUlid: 'P0' });
+
+    await flushPauseItems(api, 'P1');
+
+    expect(movement).toHaveBeenCalledTimes(2);
+    expect(status).toHaveBeenCalledTimes(1);
+    expect(other).toHaveBeenCalledTimes(1);
+    expect((await outboxItems()).map((item) => item.kind)).toEqual(['status_location', 'pause_location']);
+  });
+
+  it(`waits at most ${PAUSE_FLUSH_BEFORE_END_MS / 1000} s, so a send without an answer never holds the end`, async () => {
+    jest.spyOn(api, 'reportMovement').mockRejectedValueOnce(new ApiError('network')).mockImplementation(() => new Promise(() => undefined));
+    await sendNow(api, MOVEMENT);
+    let done = false;
+
+    const flushing = flushPauseItems(api, 'P1').then(() => (done = true));
+    await jest.advanceTimersByTimeAsync(PAUSE_FLUSH_BEFORE_END_MS - 1);
+    expect(done).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    await flushing;
+
+    expect(PAUSE_FLUSH_BEFORE_END_MS).toBe(5_000);
+    expect(done).toBe(true);
   });
 });
 

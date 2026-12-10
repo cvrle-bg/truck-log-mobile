@@ -210,6 +210,43 @@ async function runFlush(api: Api, paced: boolean): Promise<SendOutcome[]> {
   return outcomes;
 }
 
+/** `flushPauseItems` waits at most this long, so a send without an answer never holds the pause end. */
+export const PAUSE_FLUSH_BEFORE_END_MS = 5_000;
+
+const ofPause = (item: NewOutboxItem, pauseUlid: Ulid): boolean => item.kind !== 'status_location' && item.pauseUlid === pauseUlid;
+
+/**
+ * Before the pause ends: what waits for this pause (its movement report, its points) is sent, oldest first, so the
+ * server still has the pause running when it gets them. Waits at most PAUSE_FLUSH_BEFORE_END_MS; a send still
+ * running then goes on alone. Never throws.
+ */
+export async function flushPauseItems(api: Api, pauseUlid: Ulid): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, PAUSE_FLUSH_BEFORE_END_MS);
+  });
+  try {
+    await Promise.race([runPauseFlush(api, pauseUlid), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function runPauseFlush(api: Api, pauseUlid: Ulid): Promise<void> {
+  const now = Date.now();
+  const due = await serial(async () => withoutExpired((await read()).items, now).filter((item) => ofPause(item, pauseUlid)));
+  const outcomes: SendOutcome[] = [];
+  for (const { createdAt: _createdAt, ...item } of due) {
+    const outcome = await attempt(api, item as NewOutboxItem);
+    outcomes.push(outcome);
+    if (outcome.result === 'session_ended') {
+      await endSession();
+      return;
+    }
+  }
+  await settle(outcomes);
+}
+
 /** What is waiting (oldest first). */
 export function outboxItems(): Promise<OutboxItem[]> {
   return serial(async () => (await read()).items);

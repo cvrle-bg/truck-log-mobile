@@ -6,6 +6,7 @@ import * as Notifications from 'expo-notifications';
 import { ApiError } from '@/api/errors';
 import type { TripPause } from '@/api/types';
 import { resetLocationPermissionMemory } from '@/device/location';
+import { sendNow } from '@/features/tracking/outbox';
 import { loadPausePoint } from '@/features/tracking/store';
 import { setLocale } from '@/i18n/t';
 import { addSink } from '@/log/logger';
@@ -268,6 +269,26 @@ describe('pause: running (pause_running)', () => {
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(send).toHaveBeenCalledWith(cabin.ulid, cabin.open_pause!.ulid, 'end', { lat: 44.8125, lng: 20.4012 });
     expect(order).toEqual(['end resolved', 'location']);
+    expect(await screen.findByText('Pause ended.')).toBeOnTheScreen();
+  });
+
+  it('a movement report of this pause still waiting in the outbox goes out before the end call', async () => {
+    const { api } = await renderPause('pause_running');
+    const cabin = (await api.cabin()).active!;
+    const order: string[] = [];
+    const report = jest.spyOn(api, 'reportMovement').mockRejectedValueOnce(new ApiError('network')).mockImplementation(async () => void order.push('movement'));
+    const original = api.endPause.bind(api);
+    jest.spyOn(api, 'endPause').mockImplementation(async (...args) => {
+      order.push('end');
+      await original(...args);
+    });
+    const kept = { detectedAt: '2026-12-05T09:57:00.000Z', coords: { lat: 44.8125, lng: 20.4012 }, speedKmh: 50 };
+    await sendNow(api, { kind: 'movement', tripUlid: cabin.ulid, pauseUlid: cabin.open_pause!.ulid, report: kept });
+
+    await fireEvent.press(await screen.findByTestId('end-pause'));
+
+    await waitFor(() => expect(order).toEqual(['movement', 'end']));
+    expect(report).toHaveBeenLastCalledWith(cabin.ulid, cabin.open_pause!.ulid, kept);
     expect(await screen.findByText('Pause ended.')).toBeOnTheScreen();
   });
 

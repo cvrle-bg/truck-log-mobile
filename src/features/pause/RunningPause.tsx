@@ -7,6 +7,7 @@ import { haptic } from '@/device/haptics';
 import { cancelPauseReminder } from '@/device/notifications';
 import { reportPausePosition } from '@/features/pause/reportPausePosition';
 import { useNow } from '@/features/pause/useNow';
+import { flushPauseItems } from '@/features/tracking/outbox';
 import { durationLabel } from '@/format/duration';
 import { clockTime } from '@/format/time';
 import { useT } from '@/i18n/useT';
@@ -34,7 +35,12 @@ export function RunningPause({ trip, pause }: { trip: Trip; pause: TripPause }) 
     void reportPausePosition(api, tripUlid, pause.ulid, 'end');
   }
 
-  const end = useApiMutation((tripUlid: Ulid, api) => api.endPause(tripUlid), {
+  // What waits in the outbox for this pause (a movement report kept without signal) goes first: the server takes it
+  // only while the pause runs.
+  const end = useApiMutation(async (tripUlid: Ulid, api) => {
+    await flushPauseItems(api, pause.ulid);
+    await api.endPause(tripUlid);
+  }, {
     invalidate: [queryKeys.cabin, queryKeys.trip(trip.ulid)],
     success: 'Pause ended.',
     area: 'pause.end',
