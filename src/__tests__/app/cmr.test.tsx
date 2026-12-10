@@ -6,7 +6,7 @@ import { ApiError } from '@/api/errors';
 import { queryKeys } from '@/api/queries';
 import type { Cabin, CmrFile, DocumentFile, Pdfjs } from '@/api/types';
 import { loadPdfjsFiles } from '@/features/cmr/pdfjsAssets';
-import type { PdfjsFiles } from '@/features/cmr/pdfjsPage';
+import { FILE_CHUNK_CHARS, type PdfjsFiles } from '@/features/cmr/pdfjsPage';
 import { renderTripRoutes } from '@/test/renderTripRoutes';
 
 /** The bundled pdf.js, read from the app bundle (expo-asset + expo-file-system): stand-ins here. */
@@ -153,7 +153,14 @@ describe('CMR screen', () => {
     });
 
     expect(webview.props.methods.postMessage).toHaveBeenCalledTimes(1);
-    expect(webview.props.methods.postMessage).toHaveBeenCalledWith(PDF.base64);
+    // A small file is one piece: where it goes, the whole size in bytes („%PDF-1.4”), the last one.
+    expect(JSON.parse(webview.props.methods.postMessage.mock.calls[0][0])).toEqual({ at: 0, size: 8, last: true, chunk: PDF.base64 });
+
+    // A second load end sends nothing again.
+    await act(async () => {
+      webview.props.onLoadEnd({ nativeEvent: { url: PAGE_URL } });
+    });
+    expect(webview.props.methods.postMessage).toHaveBeenCalledTimes(1);
   });
 
   it('ignores Android page messages other than ready and error', async () => {
@@ -223,10 +230,10 @@ describe('CMR screen', () => {
       });
     }
 
-    it('shows a spinner, and the error state with Try again after 30 s of silence', async () => {
+    it('shows a spinner; once the file went in, the first page gets 60 s, then the error state with Try again', async () => {
       await loadedPage();
 
-      await advance(29_900);
+      await advance(59_900);
       expect(screen.getByTestId('cmr-pdf-loading')).toBeOnTheScreen();
       expect(screen.queryByText('The CMR could not be opened.')).toBeNull();
 
@@ -237,33 +244,75 @@ describe('CMR screen', () => {
       expect(screen.queryByTestId('cmr-pdf-loading')).toBeNull();
     });
 
-    it('starts the 30 s again with each drawn page', async () => {
-      const webview = await loadedPage();
+    it(`a big file goes in pieces of ${FILE_CHUNK_CHARS} characters, the next only when the page asks; 30 s for each piece, 60 s after the last`, async () => {
+      // Three pieces: two full ones and a short last one.
+      const big: CmrFile = { mime: 'application/pdf', base64: 'QUJD'.repeat((FILE_CHUNK_CHARS * 2) / 4 + 2) };
+      await renderCmr(big);
+      const webview = await screen.findByTestId('webview');
+      const sent = () => webview.props.methods.postMessage.mock.calls.map(([message]: [string]) => JSON.parse(message));
+      await act(async () => {
+        webview.props.onLoadEnd({ nativeEvent: { url: PAGE_URL } });
+      });
+      const size = (big.base64.length / 4) * 3;
+      expect(sent()).toEqual([{ at: 0, size, last: false, chunk: big.base64.slice(0, FILE_CHUNK_CHARS) }]);
 
-      await advance(20_000);
-      await say(webview, '{"type":"progress"}');
-      await advance(10_000);
-      expect(screen.queryByText('The CMR could not be opened.')).toBeNull();
-      expect(screen.getByTestId('cmr-pdf-loading')).toBeOnTheScreen();
+      // No ask, no piece; 30 s of silence while the file goes in is a failure, but each piece starts it again.
+      await advance(29_000);
+      expect(sent()).toHaveLength(1);
+      await say(webview, '{"type":"next"}');
+      expect(sent()[1]).toEqual({ at: (FILE_CHUNK_CHARS / 4) * 3, size, last: false, chunk: big.base64.slice(FILE_CHUNK_CHARS, FILE_CHUNK_CHARS * 2) });
+      await advance(29_000);
+      await say(webview, '{"type":"next"}');
+      expect(sent()[2]).toEqual({ at: ((FILE_CHUNK_CHARS * 2) / 4) * 3, size, last: true, chunk: big.base64.slice(FILE_CHUNK_CHARS * 2) });
+      expect(sent().map((part: { chunk: string }) => part.chunk).join('')).toBe(big.base64);
 
-      await advance(19_900);
+      // A stray ask after the last piece sends nothing more.
+      await say(webview, '{"type":"next"}');
+      expect(sent()).toHaveLength(3);
+
+      await advance(59_900);
       expect(screen.queryByText('The CMR could not be opened.')).toBeNull();
       await advance(100);
       expect(screen.getByText('The CMR could not be opened.')).toBeOnTheScreen();
     });
 
-    it('hides the spinner on ready and stops waiting', async () => {
+    it('a piece the page never asks for: the error state after 30 s', async () => {
+      await renderCmr({ mime: 'application/pdf', base64: 'QUJD'.repeat(FILE_CHUNK_CHARS / 4 + 1) });
+      const webview = await screen.findByTestId('webview');
+      await act(async () => {
+        webview.props.onLoadEnd({ nativeEvent: { url: PAGE_URL } });
+      });
+
+      await advance(29_900);
+      expect(screen.queryByText('The CMR could not be opened.')).toBeNull();
+      await advance(100);
+      expect(screen.getByText('The CMR could not be opened.')).toBeOnTheScreen();
+    });
+
+    it('hides the spinner on ready (the first page) and stops waiting', async () => {
       const webview = await loadedPage();
 
       await advance(5_000);
-      await say(webview, '{"type":"ready","pages":1}');
+      await say(webview, '{"type":"ready","pages":3}');
       expect(screen.queryByTestId('cmr-pdf-loading')).toBeNull();
 
-      // A late progress does not start the wait again.
-      await say(webview, '{"type":"progress"}');
+      // A late ask sends nothing and does not start the wait again.
+      await say(webview, '{"type":"next"}');
       await advance(120_000);
+      expect(webview.props.methods.postMessage).toHaveBeenCalledTimes(1);
       expect(screen.queryByText('The CMR could not be opened.')).toBeNull();
       expect(screen.getByTestId('webview')).toBeOnTheScreen();
+    });
+
+    it('a later page that cannot be drawn (error after ready): the error state with Try again, not a CMR with a page missing', async () => {
+      const webview = await loadedPage();
+      await say(webview, '{"type":"ready","pages":3}');
+
+      await say(webview, '{"type":"error"}');
+
+      expect(screen.getByText('The CMR could not be opened.')).toBeOnTheScreen();
+      expect(screen.getByText('Try again')).toBeOnTheScreen();
+      expect(screen.queryByTestId('webview')).toBeNull();
     });
 
     it('starts waiting on mount: a page that never ends loading fails after 30 s', async () => {
@@ -296,7 +345,7 @@ describe('CMR screen', () => {
       expect(screen.queryByTestId('cmr-pdf-loading')).toBeNull();
     });
 
-    it('starts the 30 s again when the page has loaded', async () => {
+    it('starts the wait again when the page has loaded (a one-piece file: 60 s for the first page)', async () => {
       await renderCmr(PDF);
       const webview = await screen.findByTestId('webview');
 
@@ -304,7 +353,7 @@ describe('CMR screen', () => {
       await act(async () => {
         webview.props.onLoadEnd({ nativeEvent: { url: PAGE_URL } });
       });
-      await advance(29_900);
+      await advance(59_900);
       expect(screen.queryByText('The CMR could not be opened.')).toBeNull();
 
       await advance(100);
@@ -317,15 +366,15 @@ describe('CMR screen', () => {
       await say(webview, '{"type":"error"}');
       expect(screen.getByText('The CMR could not be opened.')).toBeOnTheScreen();
 
-      // The new viewer waits on its own; its page loads at 20 s, so it may wait until 50 s. A leftover wait of the
-      // old viewer (due at 30 s) is the only thing that could fail it before then.
+      // The new viewer waits on its own; its page loads at 20 s, so it may wait until 80 s. A leftover wait of the
+      // old viewer (due at 60 s) is the only thing that could fail it before then.
       await fireEvent.press(screen.getByText('Try again'));
       const again = await screen.findByTestId('webview');
       await advance(20_000);
       await act(async () => {
         again.props.onLoadEnd({ nativeEvent: { url: PAGE_URL } });
       });
-      await advance(29_900);
+      await advance(59_900);
       expect(screen.getByTestId('webview')).toBeOnTheScreen();
       expect(screen.queryByText('The CMR could not be opened.')).toBeNull();
 
@@ -347,7 +396,7 @@ describe('CMR screen', () => {
       });
       expect(await screen.findByTestId('cmr-image')).toBeOnTheScreen();
 
-      await advance(60_000);
+      await advance(120_000);
       expect(screen.getByTestId('cmr-image')).toBeOnTheScreen();
       expect(screen.queryByText('The CMR could not be opened.')).toBeNull();
     });

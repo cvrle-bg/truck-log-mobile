@@ -5,7 +5,7 @@ import { WebView, type WebViewProps } from 'react-native-webview';
 import type { CmrFile } from '@/api/types';
 
 import { loadPdfjsFiles } from './pdfjsAssets';
-import { pageMessage, pdfjsPage } from './pdfjsPage';
+import { fileChunk, fileChunkCount, pageMessage, pdfjsPage } from './pdfjsPage';
 
 const PDF_PREFIX = 'data:application/pdf;base64,';
 /**
@@ -19,10 +19,12 @@ const PAGE_URL = 'about:blank';
  */
 const EVERY_URL_TO_OUR_CHECK = ['*'];
 /**
- * How long the Android page may stay silent (not loaded, or no page drawn yet) before the viewer gives up: counted
- * from mount, and again from the load and from each drawn page.
+ * How long the Android page may stay silent while the file goes in before the viewer gives up: counted from mount,
+ * and again from the load and from each piece sent.
  */
 const PAGE_SILENCE_MS = 30_000;
+/** After the last piece: how long the first page may take to draw (one big scanned page on a slow phone; owner 10.12.). */
+const FIRST_PAGE_MS = 60_000;
 /**
  * Replaces the library's own error view (technical English: domain, code, description). A failure calls `onFail`
  * at once, which swaps the viewer for the screen's error state with Try again.
@@ -81,15 +83,21 @@ export function CmrViewer({ file, onFail }: { file: CmrFile; onFail: () => void 
 /**
  * Android: the page with the bundled pdf.js (read from the app bundle on mount; unreadable is a failure). The page may
  * load nothing else as a document; the file goes in only by `postMessage` once the page has loaded, never in the HTML
- * or a URL. The page answers `progress` (a page drawn), `ready` or `error`; anything else is ignored and nothing from
- * it is shown or logged. A spinner covers the page until `ready`; 30 s without a word (counted from mount, from the
- * load and from each drawn page) is a failure.
+ * or a URL, one piece at a time (`fileChunk`): the next only when the page asks (`next`), so the bridge never holds
+ * more than one. The page answers `next`, `ready` (the first page is drawn) or `error`; anything else is ignored and
+ * nothing from it is shown or logged. A spinner covers the page until `ready`. A failure: 30 s without a word while
+ * the file goes in (from mount, from the load, from each piece sent), 60 s after the last piece without the first
+ * page, or an `error` at any time (also a later page that cannot be drawn: a CMR with a missing page is not shown).
  */
 function PdfjsViewer({ base64, onFail }: { base64: string; onFail: () => void }) {
   const webview = useRef<WebViewHandle>(null);
   const silence = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** `ready` or a failure came: later messages change nothing. */
+  /** A failure came: later messages change nothing. */
   const settled = useRef(false);
+  /** `ready` came: only an `error` still counts. */
+  const shown = useRef(false);
+  /** The next piece of the file to send (0: none sent yet). */
+  const nextChunk = useRef(0);
   const [html, setHtml] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   /** One object per page, so a re-render (the spinner going away) never loads the page again. */
@@ -139,9 +147,17 @@ function PdfjsViewer({ base64, onFail }: { base64: string; onFail: () => void })
     onFail();
   }
 
-  function waitForPage(): void {
+  function waitForPage(ms = PAGE_SILENCE_MS): void {
     stopWaiting();
-    silence.current = setTimeout(fail, PAGE_SILENCE_MS);
+    silence.current = setTimeout(fail, ms);
+  }
+
+  /** Sends the next piece; after the last one the first page gets FIRST_PAGE_MS. */
+  function sendNextChunk(): void {
+    const index = nextChunk.current;
+    nextChunk.current += 1;
+    webview.current?.postMessage(fileChunk(base64, index));
+    waitForPage(nextChunk.current >= fileChunkCount(base64) ? FIRST_PAGE_MS : PAGE_SILENCE_MS);
   }
 
   function onPageMessage(data: string): void {
@@ -149,15 +165,21 @@ function PdfjsViewer({ base64, onFail }: { base64: string; onFail: () => void })
     if (settled.current || message === null) {
       return;
     }
-    if (message === 'progress') {
-      waitForPage();
-    } else if (message === 'ready') {
-      settled.current = true;
-      stopWaiting();
-      setReady(true);
-    } else {
+    if (message === 'error') {
       fail();
+      return;
     }
+    if (shown.current) {
+      // After `ready` only an error counts.
+      return;
+    }
+    if (message === 'next') {
+      if (nextChunk.current > 0 && nextChunk.current < fileChunkCount(base64)) sendNextChunk();
+      return;
+    }
+    shown.current = true;
+    stopWaiting();
+    setReady(true);
   }
 
   return (
@@ -174,10 +196,9 @@ function PdfjsViewer({ base64, onFail }: { base64: string; onFail: () => void })
           incognito
           cacheEnabled={false}
           onLoadEnd={(event) => {
-            // A failed load ends here too (its event has a `code`): the file goes only to the page that loaded.
-            if (!('code' in event.nativeEvent) && !settled.current) {
-              webview.current?.postMessage(base64);
-              waitForPage();
+            // A failed load ends here too (its event has a `code`): the file goes only to the page that loaded, once.
+            if (!('code' in event.nativeEvent) && !settled.current && nextChunk.current === 0) {
+              sendNextChunk();
             }
           }}
           onMessage={(event) => onPageMessage(event.nativeEvent.data)}

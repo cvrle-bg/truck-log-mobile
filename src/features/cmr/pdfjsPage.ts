@@ -1,7 +1,9 @@
 /**
- * The Android PDF page: one HTML document with the pdf.js bundled in the app (see `pdfjsAssets`) inside it, which waits
- * for the CMR (base64) by message and draws every page on a canvas. The page never carries the file itself, and it can
- * make no request: everything it runs is in the HTML, and its CSP allows no fetch, frame, worker or form.
+ * The Android PDF page: one HTML document with the pdf.js bundled in the app (see `pdfjsAssets`) inside it, which takes
+ * the CMR by message in pieces (`fileChunk`, one at a time: it asks for the next with `next`) and draws it on canvases:
+ * the first page at once (then `ready`), the others only while they are on the screen or one screen away (a page far
+ * away is dropped and drawn again when it comes back), at most at 2x pixels. The page never carries the file itself,
+ * and it can make no request: everything it runs is in the HTML, and its CSP allows no fetch, frame, worker or form.
  *
  * pdf.js runs without a worker URL: the worker script runs in the page first and sets `globalThis.pdfjsWorker`, so
  * pdf.js uses that in-page worker (its „fake worker”) and never starts a `Worker` or imports a file. pdf.js's own
@@ -45,12 +47,31 @@ const pages = document.getElementById('pages');
 const post = (message) => {
   if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(message));
 };
-const file = new Promise((resolve) => {
-  const once = (event) => {
-    document.removeEventListener('message', once);
-    resolve(event.data);
+const file = new Promise((resolve, reject) => {
+  let bytes = null;
+  const onPart = (event) => {
+    try {
+      const part = JSON.parse(event.data);
+      if (bytes === null) {
+        if (!Number.isInteger(part.size) || part.size <= 0) throw new Error('size');
+        bytes = new Uint8Array(part.size);
+      }
+      if (!Number.isInteger(part.at) || part.at < 0 || typeof part.chunk !== 'string') throw new Error('part');
+      const binary = atob(part.chunk);
+      if (part.at + binary.length > bytes.length) throw new Error('part');
+      for (let i = 0; i < binary.length; i += 1) bytes[part.at + i] = binary.charCodeAt(i);
+      if (part.last === true) {
+        document.removeEventListener('message', onPart);
+        resolve(bytes);
+      } else {
+        post({ type: 'next' });
+      }
+    } catch (e) {
+      document.removeEventListener('message', onPart);
+      reject(e);
+    }
   };
-  document.addEventListener('message', once);
+  document.addEventListener('message', onPart);
 });
 const toBytes = (base64) => {
   const binary = atob(base64);
@@ -68,39 +89,90 @@ class BundledFiles {
     return toBytes(decoders.get(filename));
   }
 }
+let failed = false;
+const fail = () => {
+  if (failed) return;
+  failed = true;
+  pages.textContent = '';
+  post({ type: 'error' });
+};
 try {
   const pdfjsLib = window.pdfjsLib;
   if (!pdfjsLib || !window.pdfjsWorker) throw new Error('pdfjs');
-  const data = await file;
-  if (typeof data !== 'string') throw new Error('file');
   const pdf = await pdfjsLib.getDocument({
-    data: toBytes(data),
+    data: await file,
     BinaryDataFactory: BundledFiles,
     useWorkerFetch: false,
     disableWorkerRendering: true,
     verbosity: 0,
   }).promise;
   const width = document.documentElement.clientWidth;
-  const ratio = window.devicePixelRatio || 1;
-  for (let number = 1; number <= pdf.numPages; number += 1) {
-    const page = await pdf.getPage(number);
-    const viewport = page.getViewport({ scale: (width / page.getViewport({ scale: 1 }).width) * ratio });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.floor(viewport.width);
-    canvas.height = Math.floor(viewport.height);
-    pages.appendChild(canvas);
-    await page.render({ canvas, viewport }).promise;
-    post({ type: 'progress' });
-  }
+  const ratio = Math.min(window.devicePixelRatio || 1, 2);
+  const slots = [];
+  const addSlot = async (number) => {
+    const size = (await pdf.getPage(number)).getViewport({ scale: 1 });
+    const element = document.createElement('div');
+    element.className = 'page';
+    element.style.height = Math.round((width * size.height) / size.width) + 'px';
+    pages.appendChild(element);
+    const slot = { number, element, canvas: null, near: false };
+    slots.push(slot);
+    return slot;
+  };
+  const drop = (slot) => {
+    if (!slot.canvas) return;
+    slot.canvas.width = 0;
+    slot.canvas.height = 0;
+    slot.canvas.remove();
+    slot.canvas = null;
+  };
+  let drawing = Promise.resolve();
+  const draw = (slot) => {
+    drawing = drawing.then(async () => {
+      if (failed || slot.canvas || !slot.near) return;
+      const page = await pdf.getPage(slot.number);
+      const viewport = page.getViewport({ scale: (width / page.getViewport({ scale: 1 }).width) * ratio });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      await page.render({ canvas, viewport }).promise;
+      page.cleanup();
+      slot.canvas = canvas;
+      slot.element.appendChild(canvas);
+      if (!slot.near) drop(slot);
+    }).catch(fail);
+    return drawing;
+  };
+  const first = await addSlot(1);
+  first.near = true;
+  await draw(first);
+  if (failed) return;
   post({ type: 'ready', pages: pdf.numPages });
+  for (let number = 2; number <= pdf.numPages; number += 1) await addSlot(number);
+  if (typeof IntersectionObserver !== 'function') {
+    for (const slot of slots) {
+      slot.near = true;
+      draw(slot);
+    }
+    return;
+  }
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      const slot = slots.find((s) => s.element === entry.target);
+      if (!slot) continue;
+      slot.near = entry.isIntersecting;
+      if (slot.near) draw(slot);
+      else drop(slot);
+    }
+  }, { rootMargin: '100% 0px' });
+  for (const slot of slots) observer.observe(slot.element);
 } catch {
-  pages.textContent = '';
-  post({ type: 'error' });
+  fail();
 }
 })();
 `;
 
-const STYLE = 'html,body{margin:0;padding:0;background:#d9d9d9}canvas{display:block;width:100%;margin:0 0 8px;background:#fff}';
+const STYLE = 'html,body{margin:0;padding:0;background:#d9d9d9}.page{margin:0 0 8px;background:#fff}canvas{display:block;width:100%;height:100%}';
 
 /**
  * The CSP. Scripts: only the three inline scripts, by hash (a script injected any other way does not run), and
@@ -148,14 +220,40 @@ export function pdfjsPage(files: PdfjsFiles): string {
 }
 
 /**
- * What the page said: `progress` (one more page drawn), `ready`, `error`, or null for anything else (ignored; nothing
- * from the page is shown or logged).
+ * The file goes to the page in pieces of this many base64 characters, one message each, so no single message (and no
+ * copy the WebView bridge makes of it) holds the whole file. A multiple of 4: each piece decodes on its own.
  */
-export function pageMessage(data: string): 'progress' | 'ready' | 'error' | null {
+export const FILE_CHUNK_CHARS = 512 * 1024;
+
+/** How many pieces the file goes in (at least one). */
+export function fileChunkCount(base64: string): number {
+  return Math.max(1, Math.ceil(base64.length / FILE_CHUNK_CHARS));
+}
+
+/**
+ * Piece `index` of the file as the page's message: where its bytes go (`at`), the size of the whole file in bytes
+ * (`size`, for the page's one array), whether it is the last, and its base64 text.
+ */
+export function fileChunk(base64: string, index: number): string {
+  const start = index * FILE_CHUNK_CHARS;
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  return JSON.stringify({
+    at: (start / 4) * 3,
+    size: (base64.length / 4) * 3 - padding,
+    last: start + FILE_CHUNK_CHARS >= base64.length,
+    chunk: base64.slice(start, start + FILE_CHUNK_CHARS),
+  });
+}
+
+/**
+ * What the page said: `next` (send the next piece), `ready` (the first page is drawn), `error`, or null for anything
+ * else (ignored; nothing from the page is shown or logged).
+ */
+export function pageMessage(data: string): 'next' | 'ready' | 'error' | null {
   try {
     const message: unknown = JSON.parse(data);
     if (typeof message === 'object' && message !== null && 'type' in message) {
-      if (message.type === 'progress') return 'progress';
+      if (message.type === 'next') return 'next';
       if (message.type === 'ready') return 'ready';
       if (message.type === 'error') return 'error';
     }
