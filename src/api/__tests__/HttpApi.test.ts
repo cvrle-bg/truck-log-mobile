@@ -1023,6 +1023,16 @@ describe('HttpApi CMR file', () => {
     expect(headers(calls[0]).traceparent).toMatch(/^00-/);
   });
 
+  it('forbids the HTTP cache to store the file (Cache-Control: no-store on the request); JSON calls do not send it', async () => {
+    const { api, calls } = setup(() => file(200, 'application/pdf', PDF_BYTES), 'tok-1');
+    await api.cmrFile('T1');
+    expect(headers(calls[0])['Cache-Control']).toBe('no-store');
+
+    const json = setup(() => new Response('{"ulid":"T1"}', { status: 200, headers: { 'Content-Type': 'application/json' } }), 'tok-1');
+    await json.api.cabin().catch(() => undefined);
+    expect(headers(json.calls[0])['Cache-Control']).toBeUndefined();
+  });
+
   it('strips the content type parameters', async () => {
     const { api } = setup(() => file(200, 'image/jpeg; charset=binary', new Uint8Array([1, 2, 3])), 'tok-1');
     await expect(api.cmrFile('T1')).resolves.toEqual({ mime: 'image/jpeg', base64: 'AQID' });

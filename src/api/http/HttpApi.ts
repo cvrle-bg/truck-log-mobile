@@ -178,6 +178,11 @@ export class HttpApi implements Api {
       'Accept-Language': this.options.locale(),
       'X-Timezone': this.options.timezone(),
     };
+    if (call.file) {
+      // The file is never written to disk: the request itself forbids the HTTP cache (OkHttp, URLSession) to store it,
+      // whatever the server or a proxy answers.
+      headers['Cache-Control'] = 'no-store';
+    }
     const access = this.options.serviceToken;
     if (access) {
       headers['CF-Access-Client-Id'] = access.clientId;
