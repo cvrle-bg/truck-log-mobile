@@ -11,6 +11,7 @@ import { addSink } from '@/log/logger';
 import type { LogEvent } from '@/log/types';
 import { createTestQueryClient } from '@/test/renderWithProviders';
 
+import * as accuracyLog from '../accuracyLog';
 import { stopLocationUpdates, stopTracking, syncTracking } from '../controller';
 import { flushOutbox, outboxItems, sendNow } from '../outbox';
 import { initialState, type TrackingTarget } from '../rules';
@@ -658,6 +659,37 @@ describe('location task: the server check', () => {
     expect(await outboxItems()).toEqual([]);
     expect(report).not.toHaveBeenCalled();
     expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+  });
+
+  it('the session ended while the samples were handled: their fixes are not saved into the cleared store', async () => {
+    jest.spyOn(accuracyLog, 'countFixAccuracy').mockImplementationOnce(async () => {
+      await stopTracking();
+    });
+    const check = jest.spyOn(api, 'cabin').mockResolvedValue(CABIN_STILL_PAUSED);
+
+    await deliverAt(T0, 50);
+
+    expect(await loadTarget()).toBeNull();
+    expect(await loadState()).toBeNull();
+    expect(check).not.toHaveBeenCalled();
+    expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+  });
+
+  it('a report refused as pause.none_running after the app moved to another pause: the new pause is left alone', async () => {
+    jest.spyOn(api, 'cabin').mockResolvedValue(CABIN_STILL_PAUSED);
+    const next: TrackingTarget = { ...PAUSE_TARGET, pause: { ulid: 'P2', startedAt: '2026-12-05T10:02:00Z', center: null } };
+    // While the report is on its way the driver ends P1 and starts P2; then the server refuses the report of P1.
+    jest.spyOn(api, 'reportMovement').mockImplementation(async () => {
+      await syncTracking(next);
+      throw new ApiError('pause.none_running');
+    });
+
+    await drive(0, 3, 50);
+
+    expect(await loadTarget()).toEqual(next);
+    expect((await loadState())?.pauseKey).toBe('T1|P2');
+    expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(true);
+    expect(events.filter((e) => e.message === 'what is watched changed meanwhile: left alone')).toHaveLength(1);
   });
 
   it('iOS: no check while nothing alerts', async () => {

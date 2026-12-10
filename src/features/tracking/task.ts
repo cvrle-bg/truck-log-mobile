@@ -30,7 +30,7 @@ import {
   type TrackingState,
   type TrackingTarget,
 } from './rules';
-import { forgetTarget, isTarget, loadState, loadTarget, saveState, saveStateIfTarget, saveTarget } from './store';
+import { isTarget, loadState, loadTarget, replaceTargetIf, saveStateIfTarget } from './store';
 
 export { LOCATION_TASK, ZONE_TASK };
 
@@ -125,31 +125,36 @@ async function report(target: TrackingTarget, state: TrackingState, checked: boo
 
 /**
  * Watches `next` instead of `target`: nothing left stops both and forgets the target; no pause left stops the
- * location updates; the zones follow what is left.
+ * location updates; the zones follow what is left. Compare-and-set: only while `target` is still what is watched (the
+ * app may have moved to another pause, or the session ended, meanwhile); otherwise nothing is changed or stopped.
+ * Resolves whether it was applied.
  */
-async function retarget(target: TrackingTarget, next: TrackingTarget | null, state: TrackingState): Promise<void> {
-  if (!next || (!next.pause && !next.fence)) {
+async function retarget(target: TrackingTarget, next: TrackingTarget | null, state: TrackingState): Promise<boolean> {
+  const left = next && (next.pause || next.fence) ? next : null;
+  if (!(await replaceTargetIf(target, left, left ? syncState(left, state) : null))) {
+    log.info({ source: 'os', area: 'tracking.task', message: 'what is watched changed meanwhile: left alone' });
+    return false;
+  }
+  if (!left) {
     await stopLocationUpdates();
     await stopZones();
-    await forgetTarget();
-    return;
+    return true;
   }
-  if (!next.pause) {
+  if (!left.pause) {
     await stopLocationUpdates();
   }
-  await saveTarget(next);
-  await saveState(syncState(next, state));
-  const regions = regionsFor(next);
+  const regions = regionsFor(left);
   if (regions.length > 0) {
     await Location.startGeofencingAsync(ZONE_TASK, regions);
   } else {
     await stopZones();
   }
+  return true;
 }
 
 /** The pause is over (or not ours): location updates stop; a standing status still watched keeps only its zone. */
-function endPause(target: TrackingTarget, state: TrackingState): Promise<void> {
-  return retarget(target, { ...target, pause: null }, state);
+async function endPause(target: TrackingTarget, state: TrackingState): Promise<void> {
+  await retarget(target, { ...target, pause: null }, state);
 }
 
 type ServerAnswer = { kind: 'cabin'; cabin: Cabin } | { kind: 'session_ended' } | { kind: 'failed' };
@@ -186,7 +191,10 @@ async function onZone(data: ZoneData): Promise<void> {
     return;
   }
   const { state, actions } = onZoneExit(now.target, now.state, data.region.identifier);
-  await saveState(state);
+  // Compare-and-set: a target the app changed meanwhile (or a session that ended) is left alone.
+  if (!(await saveStateIfTarget(now.target, state))) {
+    return;
+  }
   for (const action of actions) {
     if (action.type === 'fence_reminder') await fenceReminder();
     if (action.type === 'start_location') await startLocationFromZone();
@@ -229,7 +237,11 @@ async function onLocations(data: LocationData): Promise<void> {
       if (action.type === 'alert_driver') alerts.push(action.loud);
     }
   }
-  await saveState(state);
+  // Compare-and-set: the fixes are saved only for the target they were read for; a target the app changed meanwhile
+  // (or a session that ended, whose store was cleared) is left alone.
+  if (!(await saveStateIfTarget(target, state))) {
+    return;
+  }
 
   // Before the first (silent) alert, and on Android (updates run the whole pause) every SERVER_CHECK_EVERY_MS: does
   // the server still have this pause running? A pause ended elsewhere stops being watched, without an alert. No
@@ -240,7 +252,9 @@ async function onLocations(data: LocationData): Promise<void> {
   let checked = false;
   if (alerts.includes(false) || due) {
     state = { ...state, serverCheckAt: at };
-    await saveState(state);
+    if (!(await saveStateIfTarget(target, state))) {
+      return;
+    }
     const answer = await checkServer();
     if (answer.kind === 'session_ended') {
       await endSession();
@@ -257,7 +271,9 @@ async function onLocations(data: LocationData): Promise<void> {
       const next = targetAfterCabin(target, answer.cabin);
       if (next !== target) {
         log.info({ source: 'os', area: 'tracking.server_check', message: next?.pause ? 'status moved on: its zone stops' : 'pause no longer running: no longer watched' });
-        await retarget(target, next, state);
+        if (!(await retarget(target, next, state))) {
+          return;
+        }
         if (!next?.pause) {
           await flushOutbox(api);
           return;

@@ -76,15 +76,15 @@ const sameTarget = (a: TrackingTarget | null, b: TrackingTarget | null): boolean
 /** Whether `target` is still what is watched (the app may have changed it, or the session ended, meanwhile). */
 export const isTarget = (target: TrackingTarget): Promise<boolean> => serial(async () => sameTarget((await read()).target, target));
 
-/** Compare-and-set: saves `state` only while `target` is still what is watched; resolves whether it was saved. */
-export function saveStateIfTarget(target: TrackingTarget, state: TrackingState): Promise<boolean> {
+/** Writes `change` of the stored data only while `expected` is still what is watched; resolves whether it was written. */
+function updateIfTarget(expected: TrackingTarget, change: (stored: Stored) => Stored): Promise<boolean> {
   return serial(async () => {
     const stored = await read();
-    if (!sameTarget(stored.target, target)) {
+    if (!sameTarget(stored.target, expected)) {
       return false;
     }
     try {
-      await AsyncStorage.setItem(KEY, JSON.stringify({ ...stored, state }));
+      await AsyncStorage.setItem(KEY, JSON.stringify(change(stored)));
       return true;
     } catch (e) {
       log.error({ source: 'os', area: 'tracking.store', message: 'tracking store could not be written', cause: e });
@@ -92,6 +92,17 @@ export function saveStateIfTarget(target: TrackingTarget, state: TrackingState):
     }
   });
 }
+
+/** Compare-and-set: saves `state` only while `target` is still what is watched; resolves whether it was saved. */
+export const saveStateIfTarget = (target: TrackingTarget, state: TrackingState): Promise<boolean> =>
+  updateIfTarget(target, (stored) => ({ ...stored, state }));
+
+/**
+ * Compare-and-set: watches `next` (with `state`) instead of `expected`, or nothing (`null`, the state with it), only
+ * while `expected` is still what is watched; resolves whether it was replaced.
+ */
+export const replaceTargetIf = (expected: TrackingTarget, next: TrackingTarget | null, state: TrackingState | null): Promise<boolean> =>
+  updateIfTarget(expected, (stored) => ({ ...stored, target: next, state: next === null ? null : state }));
 
 export const loadFencePoint =(): Promise<SavedFencePoint | null> => get('fencePoint');
 export const loadPausePoint = (): Promise<SavedPausePoint | null> => get('pausePoint');
