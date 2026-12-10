@@ -59,6 +59,29 @@ describe('app.json iOS entitlements', () => {
   });
 });
 
+/** app.config.js: app.json as it is; a build signed with a free Apple account drops only Time Sensitive (owner 10.12.). */
+describe('app.config.js', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- the CommonJS config Expo loads
+  const { appConfig } = require('../../app.config') as { appConfig: (config: unknown, env: Record<string, string | undefined>) => typeof appJson.expo };
+
+  it('without TOURA_FREE_SIGNING the config is app.json, Time Sensitive included', () => {
+    expect(appConfig(appJson.expo, {})).toBe(appJson.expo);
+    expect(appConfig(appJson.expo, { TOURA_FREE_SIGNING: '0' })).toBe(appJson.expo);
+  });
+
+  it('with TOURA_FREE_SIGNING=1 only the Time Sensitive entitlement is gone; everything else stays', () => {
+    const free = appConfig(appJson.expo, { TOURA_FREE_SIGNING: '1' });
+
+    expect(free.ios.entitlements).toEqual({});
+    const { entitlements: _entitlements, ...iosRest } = free.ios;
+    const { entitlements: _original, ...appIosRest } = appJson.expo.ios;
+    expect(iosRest).toEqual(appIosRest);
+    expect({ ...free, ios: undefined }).toEqual({ ...appJson.expo, ios: undefined });
+    // app.json itself is not changed.
+    expect(appJson.expo.ios.entitlements).toEqual({ 'com.apple.developer.usernotifications.time-sensitive': true });
+  });
+});
+
 /** The splash, seen only in a real build (Expo Go shows the app icon): the vertical logo, decided 28.11. */
 describe('app.json splash', () => {
   it('shows the vertical logo, light and dark, 160 wide (the whole logo fits the Android 12+ circle)', () => {
