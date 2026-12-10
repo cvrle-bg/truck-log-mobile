@@ -643,6 +643,25 @@ describe('location task: the server check', () => {
     expect(report).not.toHaveBeenCalled();
   });
 
+  it('the same pause got other details while the check waited (a status zone arrived): the quiet alert and the report still come, for the target stored now', async () => {
+    const { check, answer } = heldCabin();
+    const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
+    await drive(0, 2.5, 50);
+    const delivered = deliverAt(T0 + 3 * MIN, 50);
+    await until(() => check.mock.calls.length === 1);
+
+    const withFence: TrackingTarget = { ...PAUSE_TARGET, fence: { statusUlid: 'S1', center: BELGRADE } };
+    await syncTracking(withFence);
+    answer(CABIN_STILL_PAUSED);
+    await delivered;
+
+    expect(notificationIds()).toEqual(['movement-alert']);
+    expect(jest.mocked(Notifications.scheduleNotificationAsync).mock.calls[0][0].content).toMatchObject({ sound: false });
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(await loadTarget()).toEqual(withFence);
+    expect((await loadState())?.movementSent).toBe(true);
+  });
+
   it('the session ended while the check waited: nothing is saved, alerted or queued afterwards', async () => {
     const { check, answer } = heldCabin();
     const report = jest.spyOn(api, 'reportMovement').mockRejectedValue(new ApiError('network'));

@@ -23,6 +23,7 @@ import {
   evaluateSample,
   initialState,
   onZoneExit,
+  pauseKeyOf,
   regionsFor,
   syncState,
   targetAfterCabin,
@@ -261,10 +262,16 @@ async function onLocations(data: LocationData): Promise<void> {
       return;
     }
     // The check can take SERVER_CHECK_TIMEOUT_MS: meanwhile the app may have moved to another pause or the session
-    // may have ended. Then what it watches now is left alone: no retarget, no alert, no report.
+    // may have ended. Then what it watches now is left alone: no retarget, no alert, no report. The same pause with
+    // other details (its centre arrived, the status moved on) goes on with the target and state stored now.
     if (!(await isTarget(target))) {
-      log.info({ source: 'os', area: 'tracking.server_check', message: 'what is watched changed during the check: left alone' });
-      return;
+      const stored = await loadTarget();
+      if (!stored || pauseKeyOf(stored) !== pauseKeyOf(target)) {
+        log.info({ source: 'os', area: 'tracking.server_check', message: 'what is watched changed during the check: left alone' });
+        return;
+      }
+      target = stored;
+      state = syncState(stored, (await loadState()) ?? state);
     }
     if (answer.kind === 'cabin') {
       checked = true;

@@ -72,7 +72,8 @@ export const MAX_PLAUSIBLE_KMH = 160;
 export const MAX_REPORT_SPEED_KMH = 1000;
 const EARTH_RADIUS_M = 6_371_000;
 
-const pauseKeyOf = (t: TrackingTarget): string => `${t.tripUlid}|${t.pause?.ulid ?? ''}`;
+/** The trip and pause a target watches: the same key means the same pause (its centre or the status may differ). */
+export const pauseKeyOf = (t: TrackingTarget): string => `${t.tripUlid}|${t.pause?.ulid ?? ''}`;
 const fenceKeyOf = (t: TrackingTarget): string => `${t.tripUlid}|${t.fence?.statusUlid ?? ''}`;
 
 const EMPTY_STATE: TrackingState = {
