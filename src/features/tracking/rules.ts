@@ -25,9 +25,15 @@ export interface TrackingState {
   pauseLeftZone: boolean;
   /** Recent fixes (at most MAX_FIXES, none older than FIX_WINDOW_MS), oldest first. */
   fixes: Fix[];
-  /** Time of the previous sample, for spotting a gap that must restart the sustain. */
+  /**
+   * Time of the last sample that proved something (moving or standing), for spotting a gap that must restart the
+   * sustain. A sample that proves nothing leaves it, so a run of them longer than MAX_SAMPLE_GAP_MS restarts the count.
+   */
   prevSampleAt: number | null;
+  /** Start of the current proven run of movement (the report's `detected_at`). */
   movingSince: number | null;
+  /** The fix of the sample that started the run: at alert time the net distance from it must prove the speed. */
+  runStart: Fix | null;
   lastDriverAlertAt: number | null;
   /** The report to send. */
   movement: { detectedAt: number; coords: Coords; speedKmh: number } | null;
@@ -60,6 +66,8 @@ export const MAX_FIXES = 10;
 const FIX_SPACING_MS = FIX_WINDOW_MS / MAX_FIXES;
 /** A speed from two fixes needs them at least this far apart. */
 export const PAIR_MIN_GAP_MS = 20_000;
+/** A pair of fixes proving more than this (a truck cannot) is an outlier, e.g. a cell tower switch: it proves nothing. */
+export const MAX_PLAUSIBLE_KMH = 160;
 /** The server takes a movement report with a speed up to this (`between:<threshold>,1000`). */
 export const MAX_REPORT_SPEED_KMH = 1000;
 const EARTH_RADIUS_M = 6_371_000;
@@ -74,6 +82,7 @@ const EMPTY_STATE: TrackingState = {
   fixes: [],
   prevSampleAt: null,
   movingSince: null,
+  runStart: null,
   lastDriverAlertAt: null,
   movement: null,
   movementSent: false,
@@ -94,6 +103,7 @@ export function syncState(target: TrackingTarget, state: TrackingState): Trackin
       fixes: [],
       prevSampleAt: null,
       movingSince: null,
+      runStart: null,
       lastDriverAlertAt: null,
       movement: null,
       movementSent: false,
@@ -168,14 +178,26 @@ export function distanceMeters(a: Coords, b: Coords): number {
 
 const errorOf = (accuracyM: number | null): number => accuracyM ?? UNKNOWN_ACCURACY_M;
 
-/** Whether a sample proves the truck moves (with the speed it proves), proves it stands, or proves neither. */
-export type Verdict = { kind: 'moving'; kmh: number } | { kind: 'standing' } | { kind: 'unknown' };
+/**
+ * Whether a sample proves the truck moves (with the speed it proves; `byDevice`: proven by a precise fix's own
+ * speed, not by distances), proves it stands, or proves neither.
+ */
+export type Verdict = { kind: 'moving'; kmh: number; byDevice: boolean } | { kind: 'standing' } | { kind: 'unknown' };
+
+/** The lowest speed (km/h) the two fixes prove: their distance beyond both errors, over the time between them. */
+function lowerKmh(fix: Fix, sample: Sample): number {
+  const seconds = (sample.at - fix.at) / 1000;
+  if (seconds <= 0) return 0;
+  const meters = distanceMeters({ lat: fix.lat, lng: fix.lng }, sample.coords);
+  return (Math.max(0, meters - errorOf(sample.accuracyM) - errorOf(fix.accuracyM)) / seconds) * 3.6;
+}
 
 /**
  * The error-aware verdict. Against each kept fix at least PAIR_MIN_GAP_MS older, the distance counts only beyond both
- * fixes' errors (`lower`) or with them added (`upper`). The device's speed counts only for a precise fix. Moving: the
- * device speed or some `lower` is above the threshold. Standing: a known device speed at or below it, or every pair's
- * `upper` at or below it. Anything else proves nothing.
+ * fixes' errors (`lower`) or with them added (`upper`); a pair whose `lower` is above MAX_PLAUSIBLE_KMH is an outlier
+ * and proves nothing. The device's speed counts only for a precise fix. Moving: the device speed or some `lower` is
+ * above the threshold. Standing: a known device speed at or below it, or every pair's `upper` at or below it.
+ * Anything else proves nothing.
  */
 export function judgeSample(fixes: Fix[], sample: Sample, thresholdKmh: number): Verdict {
   const precise = sample.accuracyM !== null && sample.accuracyM <= DEVICE_SPEED_MAX_ACCURACY_M;
@@ -189,11 +211,12 @@ export function judgeSample(fixes: Fix[], sample: Sample, thresholdKmh: number):
     pairs += 1;
     const meters = distanceMeters({ lat: fix.lat, lng: fix.lng }, sample.coords);
     const error = errorOf(sample.accuracyM) + errorOf(fix.accuracyM);
-    maxLower = Math.max(maxLower, (Math.max(0, meters - error) / seconds) * 3.6);
     if (((meters + error) / seconds) * 3.6 > thresholdKmh) allUpperStill = false;
+    const lower = lowerKmh(fix, sample);
+    if (lower <= MAX_PLAUSIBLE_KMH) maxLower = Math.max(maxLower, lower);
   }
-  if (device !== null && device > thresholdKmh) return { kind: 'moving', kmh: device };
-  if (maxLower > thresholdKmh) return { kind: 'moving', kmh: maxLower };
+  if (device !== null && device > thresholdKmh) return { kind: 'moving', kmh: device, byDevice: true };
+  if (maxLower > thresholdKmh) return { kind: 'moving', kmh: maxLower, byDevice: false };
   if (device !== null || (pairs > 0 && allUpperStill)) return { kind: 'standing' };
   return { kind: 'unknown' };
 }
@@ -222,17 +245,36 @@ export function evaluateSample(target: TrackingTarget, state: TrackingState, sam
   const fixes = base.fixes ?? [];
   const verdict = judgeSample(fixes, sample, pause_speed_kmh);
 
-  const next: TrackingState = { ...base, fixes: keepFix(fixes, sample), prevSampleAt: sample.at };
+  const next: TrackingState = { ...base, fixes: keepFix(fixes, sample) };
   const actions: Action[] = [];
 
-  // A gap since the previous sample restarts the sustain; a proven stop resets it; a sample that proves nothing keeps it.
-  // After a stop movingSince is null and lastDriverAlertAt is kept, so the next sustained movement alerts loud once
-  // driver_repeat_min has passed since the last alert (and waits until then).
-  const gap = base.prevSampleAt !== null && sample.at - base.prevSampleAt > MAX_SAMPLE_GAP_MS;
-  const since = gap ? null : base.movingSince;
-  next.movingSince = verdict.kind === 'standing' ? null : verdict.kind === 'moving' ? (since ?? sample.at) : since;
+  // A sample that proves nothing changes nothing (not even prevSampleAt). A proven stop resets the count. A moving
+  // sample continues the run, unless more than MAX_SAMPLE_GAP_MS passed since the last proven sample: then a new run
+  // starts here. After a stop movingSince is null and lastDriverAlertAt is kept, so the next sustained movement
+  // alerts loud once driver_repeat_min has passed since the last alert (and waits until then).
+  if (verdict.kind === 'standing') {
+    next.prevSampleAt = sample.at;
+    next.movingSince = null;
+    next.runStart = null;
+  } else if (verdict.kind === 'moving') {
+    const gap = base.prevSampleAt !== null && sample.at - base.prevSampleAt > MAX_SAMPLE_GAP_MS;
+    const continues = !gap && base.movingSince !== null;
+    const fix: Fix = { at: sample.at, lat: sample.coords.lat, lng: sample.coords.lng, accuracyM: sample.accuracyM };
+    next.prevSampleAt = sample.at;
+    next.movingSince = continues ? base.movingSince : sample.at;
+    // A state saved by an older app version has no run start: the run's distance is counted from here.
+    next.runStart = continues ? (base.runStart ?? fix) : fix;
+  }
 
-  if (verdict.kind === 'moving' && next.movingSince !== null && sample.at - next.movingSince >= pause_sustain_min * MIN_MS) {
+  // Sustained: moving for pause_sustain_min, and — unless a precise fix's own speed proves it — the net distance from
+  // where the run started proves the speed too (cell outliers and tower ping-pong go back and forth, a truck does not).
+  const sustained =
+    verdict.kind === 'moving' &&
+    next.movingSince !== null &&
+    sample.at - next.movingSince >= pause_sustain_min * MIN_MS &&
+    (verdict.byDevice || (next.runStart !== null && lowerKmh(next.runStart, sample) > pause_speed_kmh));
+
+  if (verdict.kind === 'moving' && next.movingSince !== null && sustained) {
     if (base.lastDriverAlertAt === null) {
       actions.push({ type: 'alert_driver', loud: false });
       next.lastDriverAlertAt = sample.at;

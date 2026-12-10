@@ -1,6 +1,7 @@
 import type { Cabin, Coords, Tracking } from '../../../api/types';
 import {
   DEVICE_SPEED_MAX_ACCURACY_M,
+  MAX_PLAUSIBLE_KMH,
   MAX_REPORT_SPEED_KMH,
   MAX_SAMPLE_GAP_MS,
   PAUSE_ZONE_M,
@@ -79,6 +80,7 @@ describe('initialState and the target key', () => {
       fixes: [],
       prevSampleAt: null,
       movingSince: null,
+      runStart: null,
       lastDriverAlertAt: null,
       movement: null,
       movementSent: false,
@@ -266,12 +268,11 @@ describe('evaluateSample: fix accuracy', () => {
     expect(state.movement).toBeNull();
   });
 
-  it('the same jumps with precise (20 m) fixes alert and report as before', () => {
+  it('the same jumps with precise (20 m) fixes: each pair says 60 km/h, but back and forth goes nowhere: no alert', () => {
     const t = target();
-    const { all } = run(t, initialState(t), jumpy(4, 20));
-    // 500 m in 30 s = 60 km/h from the second fix on (the first has no anchor); 3 min later the alert.
-    expect(all.slice(0, 7).flat()).toEqual([]);
-    expect(all[7]).toEqual([{ type: 'alert_driver', loud: false }, { type: 'report_movement' }]);
+    const { all, state } = run(t, initialState(t), jumpy(10, 20));
+    expect(all.flat()).toEqual([]);
+    expect(state.movement).toBeNull();
   });
 
   it('precise fixes (20 m) at 50 km/h for 3 min alert as before', () => {
@@ -396,6 +397,59 @@ describe('evaluateSample: error-aware speed', () => {
     const { state } = run(t, initialState(t), [0, 1, 2, 3].map((m) => at(m, 1500)));
     expect(MAX_REPORT_SPEED_KMH).toBe(1000);
     expect(state.movement?.speedKmh).toBe(1000);
+  });
+
+  /** A parked phone at Belgrade, one 500 m cell fix every 30 s for `minutes`, with the fixes at `outliers` (minutes) `meters` north. */
+  const parkedWithOutliers = (minutes: number, outliers: Record<number, number>): Sample[] =>
+    Array.from({ length: minutes * 2 + 1 }, (_, i) => at(i / 2, null, north(outliers[i / 2] ?? 0), 500));
+
+  it('a parked phone at 500 m with two 1.4 km outliers 10 min apart: no alert, no report', () => {
+    const t = target();
+    const { all, state } = run(t, initialState(t), parkedWithOutliers(20, { 2: 1400, 12: 1400 }));
+    expect(all.flat()).toEqual([]);
+    expect(state.movement).toBeNull();
+  });
+
+  it('ping-pong between two towers 1.6 km apart every 1–4 min for an hour: no alert', () => {
+    const t = target();
+    const stays = [1, 4, 2, 3, 1.5, 1, 2.5, 4, 1, 3.5];
+    const samples: Sample[] = [];
+    let tower = 0;
+    let next = stays[0];
+    for (let i = 0, k = 0; i <= 120; i += 1) {
+      const min = i / 2;
+      if (min >= next) {
+        tower = 1 - tower;
+        k += 1;
+        next += stays[k % stays.length];
+      }
+      samples.push(at(min, null, north(tower * 1600), 500));
+    }
+    const { all, state } = run(t, initialState(t), samples);
+    expect(all.flat()).toEqual([]);
+    expect(state.movement).toBeNull();
+  });
+
+  it('an outlier at minute 0, a real drive from minute 40: detected at 40 or later, alerted only after 3 min of driving', () => {
+    const t = target();
+    const parked = parkedWithOutliers(40, { 0: 1400 }).slice(0, 80);
+    // From minute 40: 80 km/h north, 500 m fixes every 30 s.
+    const drive = Array.from({ length: 21 }, (_, i) => at(40 + i / 2, null, north((80 / 3.6) * 30 * i), 500));
+    const samples = [...parked, ...drive];
+    const { all, state } = run(t, initialState(t), samples);
+    const alertAt = all.findIndex((actions) => actions.some((a) => a.type === 'alert_driver'));
+    expect(alertAt).toBeGreaterThan(0);
+    expect(state.movement!.detectedAt).toBeGreaterThanOrEqual(40 * MIN);
+    expect(samples[alertAt].at - state.movement!.detectedAt).toBeGreaterThanOrEqual(3 * MIN);
+    expect(samples[alertAt].at).toBeGreaterThanOrEqual(43 * MIN);
+  });
+
+  it(`a pair faster than ${MAX_PLAUSIBLE_KMH} km/h is an outlier: it proves nothing`, () => {
+    expect(MAX_PLAUSIBLE_KMH).toBe(160);
+    const t = target();
+    // 1.4 km in 30 s with 10 m fixes: (1400 − 20) m / 30 s = 166 km/h.
+    const { state } = run(t, initialState(t), [at(0, null, BELGRADE), at(0.5, null, north(1400))]);
+    expect(state.movingSince).toBeNull();
   });
 
   it('keeps at most 10 recent fixes, none older than 3 min, about evenly spread', () => {
