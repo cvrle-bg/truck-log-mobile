@@ -11,6 +11,7 @@ import { haptic } from '@/device/haptics';
 import { callNumber } from '@/device/links';
 import { RunningPause } from '@/features/pause/RunningPause';
 import { EuCrossingButton } from '@/features/trip/EuCrossingButton';
+import { STANDING_STATUSES } from '@/features/tracking/rules';
 import { reportStatusPosition } from '@/features/trip/reportStatusPosition';
 import { StatusTimeline } from '@/features/trip/StatusTimeline';
 import { vehicleLine } from '@/features/trip/vehicleLine';
@@ -68,10 +69,11 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
   const advancing = useRef(false);
 
   /** After a status is marked: its position (see reportStatusPosition). */
-  async function reportPosition(tripUlid: Ulid, statusUlid: Ulid): Promise<void> {
+  async function reportPosition(tripUlid: Ulid, status: TripStatus): Promise<void> {
+    const standing = status.kind_code != null && STANDING_STATUSES.includes(status.kind_code);
     try {
       // The server names the place from the coordinates: refetch once it has them, so the status shows it now.
-      await reportStatusPosition(api, tripUlid, statusUlid, () => void queryClient.invalidateQueries({ queryKey: queryKeys.cabin }));
+      await reportStatusPosition(api, tripUlid, status.ulid, standing, () => void queryClient.invalidateQueries({ queryKey: queryKeys.cabin }));
     } catch (e) {
       // The status is already saved; the place is a bonus.
       log.error({ source: 'os', area: 'trip.status_location', message: 'status position could not be sent', cause: e });
@@ -80,7 +82,7 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
 
   /** Success handler of „next status”. */
   function onStatusAdvanced(status: TripStatus, variables: AdvanceVariables): void {
-    void reportPosition(variables.tripUlid, status.ulid);
+    void reportPosition(variables.tripUlid, status);
   }
 
   const advance = useApiMutation((variables: AdvanceVariables, api) => api.advanceStatus(variables.tripUlid, variables.statusUlid), {

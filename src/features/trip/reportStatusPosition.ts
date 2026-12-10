@@ -6,16 +6,17 @@ import { saveFencePoint, savePendingFence } from '@/features/tracking/store';
 
 /**
  * After a status is marked: the one position reading, sent as read through the outbox (kept and sent again on
- * failure); `onSent` runs once the server has it (it names the place from it). The center of the status zone (used
- * when this is a standing status: loading, at the border, …) is kept apart and only when fresh and precise — the
- * quick reading or one fresh precise reading; without one the status waits for it (the app tries again when it comes
- * to the front). The position sent to the server is never changed. Coordinates are never logged.
+ * failure); `onSent` runs once the server has it (it names the place from it). Only for a `standing` status (loading,
+ * at the border, …) the center of its zone is kept apart and only when fresh and precise — the quick reading or one
+ * fresh precise reading; without one the status waits for it (the app tries again when it comes to the front). The
+ * position sent to the server is never changed. Coordinates are never logged.
  */
-export async function reportStatusPosition(api: Api, tripUlid: Ulid, statusUlid: Ulid, onSent: () => void): Promise<void> {
+export async function reportStatusPosition(api: Api, tripUlid: Ulid, statusUlid: Ulid, standing: boolean, onSent: () => void): Promise<void> {
   const fix = await getQuickFix();
   if (fix && (await sendNow(api, { kind: 'status_location', tripUlid, statusUlid, coords: fix.coords })).result === 'sent') {
     onSent();
   }
+  if (!standing) return;
   const centre = await zoneCentre(fix);
   await (centre ? saveFencePoint(statusUlid, centre) : savePendingFence(statusUlid));
 }

@@ -29,7 +29,7 @@ describe('reportStatusPosition', () => {
     const send = jest.spyOn(api, 'sendStatusLocation');
     const onSent = jest.fn();
 
-    await reportStatusPosition(api, 'T1', 'S1', onSent);
+    await reportStatusPosition(api, 'T1', 'S1', true, onSent);
 
     expect(send).toHaveBeenCalledWith('T1', 'S1', { lat: 44.8125, lng: 20.4012 });
     expect(onSent).toHaveBeenCalledTimes(1);
@@ -42,7 +42,7 @@ describe('reportStatusPosition', () => {
     jest.spyOn(api, 'sendStatusLocation').mockRejectedValue(new ApiError('network'));
     const onSent = jest.fn();
 
-    await reportStatusPosition(api, 'T1', 'S1', onSent);
+    await reportStatusPosition(api, 'T1', 'S1', true, onSent);
 
     expect(onSent).not.toHaveBeenCalled();
     expect(await outboxItems()).toHaveLength(1);
@@ -54,7 +54,7 @@ describe('reportStatusPosition', () => {
     jest.mocked(Location.getCurrentPositionAsync).mockResolvedValueOnce(reading(44.8125, 20.4012, 12));
     const send = jest.spyOn(api, 'sendStatusLocation');
 
-    await reportStatusPosition(api, 'T1', 'S1', jest.fn());
+    await reportStatusPosition(api, 'T1', 'S1', true, jest.fn());
 
     expect(send).toHaveBeenCalledWith('T1', 'S1', { lat: 44.9, lng: 20.5 });
     expect(Location.getCurrentPositionAsync).toHaveBeenCalledWith({ accuracy: Location.Accuracy.High });
@@ -66,7 +66,7 @@ describe('reportStatusPosition', () => {
     jest.mocked(Location.getLastKnownPositionAsync).mockResolvedValueOnce(reading(44.9, 20.5, 20, 2 * 60_000));
     jest.mocked(Location.getCurrentPositionAsync).mockResolvedValueOnce(reading(44.8125, 20.4012, 12));
 
-    await reportStatusPosition(api, 'T1', 'S1', jest.fn());
+    await reportStatusPosition(api, 'T1', 'S1', true, jest.fn());
 
     expect(await loadFencePoint()).toEqual({ statusUlid: 'S1', coords: { lat: 44.8125, lng: 20.4012 } });
   });
@@ -76,18 +76,30 @@ describe('reportStatusPosition', () => {
     jest.mocked(Location.getCurrentPositionAsync).mockResolvedValueOnce(reading(44.9, 20.5, 300));
     const send = jest.spyOn(api, 'sendStatusLocation');
 
-    await reportStatusPosition(api, 'T1', 'S1', jest.fn());
+    await reportStatusPosition(api, 'T1', 'S1', true, jest.fn());
 
     expect(send).toHaveBeenCalledWith('T1', 'S1', { lat: 44.9, lng: 20.5 });
     expect(await loadFencePoint()).toBeNull();
     expect(await loadPendingFence()).toBe('S1');
   });
 
+  it('a status that is not a standing one (in transit): sent as read, but no zone work: no precise reading, no point, no wait', async () => {
+    jest.mocked(Location.getLastKnownPositionAsync).mockResolvedValueOnce(reading(44.9, 20.5, 600));
+    const send = jest.spyOn(api, 'sendStatusLocation');
+
+    await reportStatusPosition(api, 'T1', 'S1', false, jest.fn());
+
+    expect(send).toHaveBeenCalledWith('T1', 'S1', { lat: 44.9, lng: 20.5 });
+    expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled();
+    expect(await loadFencePoint()).toBeNull();
+    expect(await loadPendingFence()).toBeNull();
+  });
+
   it('no position at all (permission denied): nothing sent, the status waits for a centre', async () => {
     jest.mocked(Location.getForegroundPermissionsAsync).mockResolvedValue(denied);
     const send = jest.spyOn(api, 'sendStatusLocation');
 
-    await reportStatusPosition(api, 'T1', 'S1', jest.fn());
+    await reportStatusPosition(api, 'T1', 'S1', true, jest.fn());
 
     expect(send).not.toHaveBeenCalled();
     expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();

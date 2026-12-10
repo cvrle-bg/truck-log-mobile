@@ -3,7 +3,7 @@ import { AppState } from 'react-native';
 
 import { useApi } from '@/api/ApiContext';
 import { useCabin, usePauseKinds } from '@/api/queries';
-import type { Ulid } from '@/api/types';
+import type { Cabin, Ulid } from '@/api/types';
 import { zoneCentre } from '@/device/location';
 
 import { standingStatusUlid, syncTracking, targetFromCabin } from './controller';
@@ -24,17 +24,28 @@ interface Points { fence: SavedFencePoint | null; pause: SavedPausePoint | null 
 
 let retrying: Promise<void> | null = null;
 
+/** What the pending zone centre needs from the cabin: the current standing status and the active trip's statuses not reached yet. */
+interface FenceView { standing: Ulid | null; unreached: Ulid[] }
+
+function fenceViewOf(cabin: Cabin): FenceView {
+  return {
+    standing: standingStatusUlid(cabin),
+    unreached: cabin.active?.statuses.filter((status) => status.reached_at === null).map((status) => status.ulid) ?? [],
+  };
+}
+
 /**
  * One try at a time: the status waiting for a zone centre gets one when it is still `standing` (the saved point
- * then starts its zone through the points listener); a status that is no longer the current standing one stops waiting.
+ * then starts its zone through the points listener). A status not reached yet in this cabin (one from before the
+ * refetch after marking it) keeps waiting, untouched; a status that is past (or not in the active trip) stops waiting.
  */
-function retryPendingFence(standing: Ulid | null): Promise<void> {
+function retryPendingFence(view: FenceView): Promise<void> {
   retrying ??= (async () => {
     const pending = await loadPendingFence();
-    if (pending === null) {
+    if (pending === null || view.unreached.includes(pending)) {
       return;
     }
-    if (pending !== standing) {
+    if (pending !== view.standing) {
       await savePendingFence(null);
       return;
     }
@@ -109,20 +120,21 @@ export function useTracking(): void {
     return () => subscription.remove();
   }, [key]);
 
-  // A standing status marked without a good zone centre: read one again at start and whenever the app comes back to
-  // the front, while it is still the current standing status (a status that moved on stops waiting).
-  const standing = cabin === undefined ? undefined : standingStatusUlid(cabin);
+  // A standing status marked without a good zone centre: read one again at start, whenever the cabin shows another
+  // status reached and whenever the app comes back to the front, while it is still the current standing status (a
+  // status that moved on stops waiting).
+  const fenceView = cabin === undefined ? null : JSON.stringify(fenceViewOf(cabin));
   useEffect(() => {
-    if (standing === undefined) {
+    if (fenceView === null) {
       return;
     }
-    const retry = () => void retryPendingFence(standing);
+    const retry = () => void retryPendingFence(JSON.parse(fenceView) as FenceView);
     retry();
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') retry();
     });
     return () => subscription.remove();
-  }, [standing]);
+  }, [fenceView]);
 
   // What the outbox kept (no signal earlier) is sent when the app starts and whenever it comes back to the front.
   useEffect(() => {

@@ -191,12 +191,22 @@ describe('cabin: next status', () => {
     expect(screen.getByText('Status updated to Prošao granicu')).toBeOnTheScreen();
   });
 
-  it('keeps the sent position as the point of that status, for the tracking zone', async () => {
+  it('a status that is not a standing one (in transit) keeps no point', async () => {
     const { api } = await renderCabin();
+    const send = jest.spyOn(api, 'sendStatusLocation');
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Prošao granicu' }));
+
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(await loadFencePoint()).toBeNull();
+  });
+
+  it('keeps the sent position as the point of a standing status (unloading), for the tracking zone', async () => {
+    const { api } = await renderCabin('on_the_road', (api) => markStatuses(api, 2));
     const send = jest.spyOn(api, 'sendStatusLocation');
     const next = (await api.cabin()).active!.next_status_ulid!;
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Prošao granicu' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Istovar' }));
 
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(AsyncStorage.setItem).toHaveBeenCalledWith('tracking', expect.any(String)));
@@ -204,11 +214,11 @@ describe('cabin: next status', () => {
   });
 
   it('keeps the point also when sending the position failed (the outbox sends it later)', async () => {
-    const { api } = await renderCabin();
+    const { api } = await renderCabin('on_the_road', (api) => markStatuses(api, 2));
     const send = jest.spyOn(api, 'sendStatusLocation').mockRejectedValue(new ApiError('network'));
     const next = (await api.cabin()).active!.next_status_ulid!;
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Prošao granicu' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Istovar' }));
 
     await waitFor(() => expect(send).toHaveBeenCalled());
     await waitFor(() => expect(AsyncStorage.setItem).toHaveBeenCalledWith('tracking', expect.any(String)));

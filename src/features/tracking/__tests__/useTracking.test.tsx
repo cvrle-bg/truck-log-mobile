@@ -160,6 +160,21 @@ describe('useTracking', () => {
     expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled();
   });
 
+  it('a cabin that still shows the previous status does not drop the new status’s wait (no reading either)', async () => {
+    const api = new MockApi({ scenario: 'on_the_road', latencyMs: 0 });
+    const cabin = jest.spyOn(api, 'cabin');
+    // Marked on the phone; this cabin is from before the refetch, so the status is not reached in it yet.
+    const marked = (await api.cabin()).active!.next_status_ulid!;
+    await savePendingFence(marked);
+
+    await renderHook(() => useTracking(), { wrapper: providersWrapper(api, createTestQueryClient()) });
+
+    await waitFor(() => expect(cabin).toHaveBeenCalledTimes(2));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(await loadPendingFence()).toBe(marked);
+    expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled();
+  });
+
   it('a trip with nothing to watch starts nothing', async () => {
     const api = new MockApi({ scenario: 'no_trip', latencyMs: 0 });
     const cabin = jest.spyOn(api, 'cabin');
