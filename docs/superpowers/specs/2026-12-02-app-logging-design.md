@@ -188,8 +188,27 @@ Following the project's rule (tests for every function and scenario, then review
 - Whether granted permissions log at `debug`.
 - The LogBox-noise fallback above, if the phone shows it is needed.
 
-## Step 2 hooks (not built now)
+## Step 2 — built (2026-12-11, Sentry)
 
-- A `Sink` that maps `LogEvent` to the Sentry SDK (works for Sentry cloud and GlitchTip), batching and offline handled by the SDK; `debug` events become breadcrumbs, `warn`+ become events.
+The owner chose Sentry cloud (free Developer plan) and asked for the whole flow of use in the Release log, not only
+failures: a first drive test during a pause gave no alert and nothing said why.
+
+- `src/log/sentrySink.ts`: a `Sink` over `@sentry/react-native`. Every event from `info` up goes to Sentry logs
+  (`Sentry.logger.<level>`) with flat attributes (`source`, `area`, `session_id`, `http.*`, `error.*`, `attr.*`);
+  `error`/`fatal` also become issues (`captureException` with the scrubbed type, message and stack). `debug` is never
+  sent. The driver id (ulid) is the Sentry user.
+- `startSentry`: only a Release build (`!__DEV__`) with `EXPO_PUBLIC_SENTRY_DSN`. `sendDefaultPii: false`, `enableLogs`,
+  `logsOrigin: 'js'`, no console capture, no screenshots or view hierarchy, no tracing or replay. Uncaught JS errors stay
+  with Sentry's handler (it flushes before the app goes down; our `fatal` for them is a log only); unhandled rejections
+  stay with ours (Hermes keeps one tracker).
+- `Sink.flush` / `flushLogs()`: every background task run ends with it, since the system may suspend the app then.
+- Logging starts in the app entry (`src/log/boot.ts`, imported by `index.ts` before the tasks), so a headless start is
+  logged too.
+- Events added for the flow: every screen (`app.navigate`, route template), front/background with permissions
+  (`app.state`), every driver action (`useApiMutation`: started/done), every request that worked (`info`), the CMR kind
+  picked, and every step of the movement check (`tracking.*`; see `trackingLog.ts`: why a delivery did or did not
+  alert, with speeds, accuracies, run length and the distance from the pause start rounded to 10 m — never a
+  coordinate or an id).
+- Source map upload is off (`disableAutoUpload`) until a `SENTRY_AUTH_TOKEN` is set up for builds.
 - Scrubbing stays in our logger (anti-goals above), not only in the vendor's settings.
-- The server reads `traceparent` and writes the same contract with `service: 'toura-server'`.
+- Still later: the server reads `traceparent` and writes the same contract with `service: 'toura-server'`.
