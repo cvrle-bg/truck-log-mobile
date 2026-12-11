@@ -2,6 +2,8 @@ import type { LogContext, LogEvent, LogInput, Severity } from '@/log/types';
 
 export interface Sink {
   write(event: LogEvent, context: LogContext): void;
+  /** Sends what the sink still holds (a remote sink batches); a background task calls it before it ends. */
+  flush?(): Promise<void>;
 }
 
 const RANK: Record<Severity, number> = { debug: 0, info: 1, warn: 2, error: 3, fatal: 4 };
@@ -30,6 +32,15 @@ export function addSink(sink: Sink): () => void {
   return () => {
     sinks.delete(sink);
   };
+}
+
+/** Flushes every sink that batches; never throws. */
+export async function flushLogs(): Promise<void> {
+  await Promise.all([...sinks].map((sink) => sink.flush?.().catch(() => undefined)));
+}
+
+export function getContext(): LogContext {
+  return context;
 }
 
 export function setContext(partial: Partial<LogContext>): void {

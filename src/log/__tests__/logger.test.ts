@@ -1,5 +1,5 @@
 import { ApiError } from '@/api/errors';
-import { addSink, errorFields, isLogged, log, setContext } from '@/log/logger';
+import { addSink, errorFields, flushLogs, isLogged, log, setContext } from '@/log/logger';
 import type { LogContext, LogEvent } from '@/log/types';
 
 function memorySink() {
@@ -170,6 +170,15 @@ describe('logger', () => {
     remove();
     log.info({ source: 'app', area: 'a.b', message: 'm' });
     expect(events).toHaveLength(1);
+  });
+
+  it('flushLogs flushes every sink that batches and never throws', async () => {
+    const flushed: string[] = [];
+    removers.push(addSink({ write: () => {}, flush: () => Promise.resolve(void flushed.push('a')) }));
+    removers.push(addSink({ write: () => {}, flush: () => Promise.reject(new Error('offline')) }));
+    removers.push(addSink({ write: () => {} }));
+    await expect(flushLogs()).resolves.toBeUndefined();
+    expect(flushed).toEqual(['a']);
   });
 });
 

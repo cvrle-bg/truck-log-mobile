@@ -85,6 +85,12 @@
           "photosPermission": "Toura reads a photo of the signed CMR from your library.",
           "microphonePermission": false
         }
+      ],
+      [
+        "@sentry/react-native/expo",
+        {
+          "disableAutoUpload": true
+        }
       ]
     ],
     "experiments": {

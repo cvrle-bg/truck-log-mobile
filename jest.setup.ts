@@ -198,6 +198,16 @@ jest.mock('react-native-webview', () => {
   };
 });
 
+/** No native Sentry in Jest: every call is a `jest.fn()`, so a test can read what the sink sent. */
+jest.mock('@sentry/react-native', () => ({
+  init: jest.fn(),
+  setUser: jest.fn(),
+  captureException: jest.fn(),
+  flush: jest.fn(() => Promise.resolve(true)),
+  reactNativeErrorHandlersIntegration: jest.fn((options: unknown) => ({ name: 'ReactNativeErrorHandlers', options })),
+  logger: { trace: jest.fn(), debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn(), fatal: jest.fn() },
+}));
+
 jest.mock('expo-localization', () => ({
   ...jest.requireActual('expo-localization'),
   getCalendars: jest.fn(),

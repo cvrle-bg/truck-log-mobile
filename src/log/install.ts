@@ -1,6 +1,7 @@
 import { deviceContext } from '@/log/context';
 import { consoleSink } from '@/log/consoleSink';
-import { addSink, errorFields, log, setContext } from '@/log/logger';
+import { addSink, errorFields, getContext, log, setContext } from '@/log/logger';
+import { sentrySink, startSentry } from '@/log/sentrySink';
 
 type GlobalHandler = (error: unknown, isFatal?: boolean) => void;
 
@@ -60,12 +61,17 @@ function installRejectionTracker(): void {
   });
 }
 
-/** Sets the device context, adds the development sinks and hooks app-level errors. Safe to call more than once. */
+/**
+ * Sets the device context, adds the sinks (console in development, Sentry in a Release build with a DSN) and hooks
+ * app-level errors. Safe to call more than once. Sentry starts before our global handler, so ours runs first and then
+ * hands the error to Sentry's, which sends it before React Native takes the app down.
+ */
 export function installLogging(): void {
   if (installed) return;
   installed = true;
   setContext(deviceContext());
   if (__DEV__ && process.env.NODE_ENV !== 'test') addSink(consoleSink);
+  if (!__DEV__ && startSentry(getContext(), process.env.EXPO_PUBLIC_SENTRY_DSN)) addSink(sentrySink());
   installGlobalHandler();
   installRejectionTracker();
   log.info({

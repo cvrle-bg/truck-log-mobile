@@ -144,6 +144,50 @@ describe('installLogging', () => {
     expect(events.some((e) => e.area === 'app.unhandled_rejection')).toBe(true);
   });
 
+  describe('Sentry', () => {
+    const g2 = globalThis as unknown as { __DEV__: boolean };
+    const dev = g2.__DEV__;
+    const dsn = process.env.EXPO_PUBLIC_SENTRY_DSN;
+
+    afterEach(() => {
+      g2.__DEV__ = dev;
+      if (dsn === undefined) delete process.env.EXPO_PUBLIC_SENTRY_DSN;
+      else process.env.EXPO_PUBLIC_SENTRY_DSN = dsn;
+    });
+
+    function sentry(): typeof import('@sentry/react-native') {
+      return jest.requireMock<typeof import('@sentry/react-native')>('@sentry/react-native');
+    }
+
+    it('a Release build with a DSN starts Sentry before our global handler and sends app.start to it', () => {
+      g2.__DEV__ = false;
+      process.env.EXPO_PUBLIC_SENTRY_DSN = 'https://key@o1.ingest.sentry.io/2';
+      const order: string[] = [];
+      jest.mocked(sentry().init).mockImplementationOnce(() => void order.push('sentry'));
+      g.ErrorUtils = { getGlobalHandler: () => undefined, setGlobalHandler: () => void order.push('ours') };
+      const { install } = load();
+      install();
+
+      expect(order).toEqual(['sentry', 'ours']);
+      expect(sentry().logger.info).toHaveBeenCalledWith('app started', expect.objectContaining({ area: 'app.start' }));
+    });
+
+    it('a Release build without a DSN does not start Sentry', () => {
+      g2.__DEV__ = false;
+      delete process.env.EXPO_PUBLIC_SENTRY_DSN;
+      const { install } = load();
+      install();
+      expect(sentry().init).not.toHaveBeenCalled();
+    });
+
+    it('a development build never starts Sentry, even with a DSN', () => {
+      process.env.EXPO_PUBLIC_SENTRY_DSN = 'https://key@o1.ingest.sentry.io/2';
+      const { install } = load();
+      install();
+      expect(sentry().init).not.toHaveBeenCalled();
+    });
+  });
+
   it('missing HermesInternal does not throw', () => {
     delete g.HermesInternal;
     delete g.ErrorUtils;
