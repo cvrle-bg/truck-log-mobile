@@ -1,7 +1,7 @@
 import { deviceContext } from '@/log/context';
 import { consoleSink } from '@/log/consoleSink';
 import { addSink, errorFields, getContext, log, setContext } from '@/log/logger';
-import { sentrySink, startSentry } from '@/log/sentrySink';
+import { sentLevel, sentrySink, startSentry } from '@/log/sentrySink';
 
 type GlobalHandler = (error: unknown, isFatal?: boolean) => void;
 
@@ -71,13 +71,15 @@ export function installLogging(): void {
   installed = true;
   setContext(deviceContext());
   if (__DEV__ && process.env.NODE_ENV !== 'test') addSink(consoleSink);
-  if (!__DEV__ && startSentry(getContext(), process.env.EXPO_PUBLIC_SENTRY_DSN)) addSink(sentrySink());
+  if (!__DEV__ && startSentry(getContext(), process.env.EXPO_PUBLIC_SENTRY_DSN)) {
+    addSink(sentrySink(sentLevel(process.env.EXPO_PUBLIC_LOG_LEVEL)));
+  }
   installGlobalHandler();
   installRejectionTracker();
   log.info({
     source: 'app',
     area: 'app.start',
     message: 'app started',
-    attributes: { environment: __DEV__ ? 'development' : 'production' },
+    attributes: { environment: __DEV__ ? 'development' : 'production', ...(__DEV__ ? {} : { log_level: sentLevel(process.env.EXPO_PUBLIC_LOG_LEVEL) }) },
   });
 }

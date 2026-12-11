@@ -5,8 +5,16 @@ import type { LogContext, LogEvent, Severity } from '@/log/types';
 
 type Attributes = Record<string, string | number | boolean>;
 
-/** Sentry's logs take `debug` but we never send it: the release log starts at `info`. */
-const SENT: Record<Severity, boolean> = { debug: false, info: true, warn: true, error: true, fatal: true };
+const RANK: Record<Severity, number> = { debug: 0, info: 1, warn: 2, error: 3, fatal: 4 };
+
+/** The level a Release build sends from when `EXPO_PUBLIC_LOG_LEVEL` is empty or unknown (owner 11.12.). */
+export const DEFAULT_SENT_LEVEL: Severity = 'info';
+
+/** `EXPO_PUBLIC_LOG_LEVEL` as a level; anything else (empty, a typo) is DEFAULT_SENT_LEVEL. Case and spaces ignored. */
+export function sentLevel(value: string | undefined): Severity {
+  const level = value?.trim().toLowerCase();
+  return level !== undefined && Object.hasOwn(RANK, level) ? (level as Severity) : DEFAULT_SENT_LEVEL;
+}
 
 /**
  * React Native's global handler already reports an uncaught JS error to Sentry (with a flush before the app goes down),
@@ -48,14 +56,15 @@ function errorOf(event: LogEvent): Error {
 }
 
 /**
- * Sends every event from `info` up to Sentry's logs, and `error`/`fatal` also as an issue (that is what mails the owner).
- * The event is the one the logger already scrubbed: no paths, file names or emails; no coordinates are ever logged.
+ * Sends every event from `minLevel` up (`EXPO_PUBLIC_LOG_LEVEL`, `info` by default) to Sentry's logs, and
+ * `error`/`fatal` also as an issue (that is what mails the owner); an issue is sent whatever the level. The event is
+ * the one the logger already scrubbed: no paths, file names or emails; no coordinates are ever logged.
  */
-export function sentrySink(): Sink {
+export function sentrySink(minLevel: Severity = DEFAULT_SENT_LEVEL): Sink {
   let userId: string | undefined;
   return {
     write(event, context) {
-      if (!SENT[event.severity]) return;
+      if (RANK[event.severity] < RANK[minLevel] && RANK[event.severity] < RANK.error) return;
       if (context.user?.id !== userId) {
         userId = context.user?.id;
         Sentry.setUser(userId === undefined ? null : { id: userId });

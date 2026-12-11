@@ -1,6 +1,6 @@
 import * as Sentry from '@sentry/react-native';
 
-import { attributesOf, sentrySink, startSentry } from '@/log/sentrySink';
+import { attributesOf, sentLevel, sentrySink, startSentry } from '@/log/sentrySink';
 import type { LogContext, LogEvent } from '@/log/types';
 
 const context: LogContext = {
@@ -70,10 +70,29 @@ describe('sentrySink', () => {
     expect(Sentry.captureException).not.toHaveBeenCalled();
   });
 
-  it('never sends debug', () => {
+  it('by default (info) never sends debug', () => {
     sentrySink().write(event({ severity: 'debug' }), context);
     expect(Sentry.logger.debug).not.toHaveBeenCalled();
     expect(Sentry.captureException).not.toHaveBeenCalled();
+  });
+
+  it('at debug, sends debug too', () => {
+    sentrySink('debug').write(event({ severity: 'debug', message: 'fine detail' }), context);
+    expect(Sentry.logger.debug).toHaveBeenCalledWith('fine detail', expect.any(Object));
+  });
+
+  it('at warn, drops info but sends warn', () => {
+    const sink = sentrySink('warn');
+    sink.write(event({ severity: 'info' }), context);
+    sink.write(event({ severity: 'warn', message: 'coarse' }), context);
+    expect(Sentry.logger.info).not.toHaveBeenCalled();
+    expect(Sentry.logger.warn).toHaveBeenCalledWith('coarse', expect.any(Object));
+  });
+
+  it('at fatal, an error is still sent as a log and an issue: the level never silences a fault', () => {
+    sentrySink('fatal').write(event({ severity: 'error', area: 'trip.load', error: { type: 'Error', message: 'x' } }), context);
+    expect(Sentry.logger.error).toHaveBeenCalled();
+    expect(Sentry.captureException).toHaveBeenCalledTimes(1);
   });
 
   it('sends error as a log and as an issue with its type, message and stack', () => {
@@ -116,6 +135,21 @@ describe('sentrySink', () => {
   it('flush waits for Sentry', async () => {
     await sentrySink().flush?.();
     expect(Sentry.flush).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('sentLevel (EXPO_PUBLIC_LOG_LEVEL)', () => {
+  it('reads a known level, ignoring case and spaces', () => {
+    expect(sentLevel('debug')).toBe('debug');
+    expect(sentLevel(' WARN ')).toBe('warn');
+    expect(sentLevel('fatal')).toBe('fatal');
+  });
+
+  it('empty, missing or unknown is info', () => {
+    expect(sentLevel(undefined)).toBe('info');
+    expect(sentLevel('')).toBe('info');
+    expect(sentLevel('verbose')).toBe('info');
+    expect(sentLevel('toString')).toBe('info');
   });
 });
 

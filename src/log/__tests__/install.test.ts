@@ -172,6 +172,24 @@ describe('installLogging', () => {
       expect(sentry().logger.info).toHaveBeenCalledWith('app started', expect.objectContaining({ area: 'app.start' }));
     });
 
+    it('EXPO_PUBLIC_LOG_LEVEL=warn: info stays on the phone, a warning goes to Sentry', () => {
+      g2.__DEV__ = false;
+      process.env.EXPO_PUBLIC_SENTRY_DSN = 'https://key@o1.ingest.sentry.io/2';
+      const level = process.env.EXPO_PUBLIC_LOG_LEVEL;
+      process.env.EXPO_PUBLIC_LOG_LEVEL = 'warn';
+      try {
+        const { install, logger } = loadWithLogger();
+        install();
+        logger.log.warn({ source: 'os', area: 'tracking.permission', message: 'refused' });
+
+        expect(sentry().logger.info).not.toHaveBeenCalled();
+        expect(sentry().logger.warn).toHaveBeenCalledWith('refused', expect.objectContaining({ area: 'tracking.permission' }));
+      } finally {
+        if (level === undefined) delete process.env.EXPO_PUBLIC_LOG_LEVEL;
+        else process.env.EXPO_PUBLIC_LOG_LEVEL = level;
+      }
+    });
+
     it('a Release build without a DSN does not start Sentry', () => {
       g2.__DEV__ = false;
       delete process.env.EXPO_PUBLIC_SENTRY_DSN;
