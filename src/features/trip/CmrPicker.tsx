@@ -96,7 +96,11 @@ async function pickPdf(): Promise<LocalFile | null> {
 export async function pickCmr(): Promise<LocalFile | null> {
   const source = await chooseSource();
   if (source === null) {
+    log.info({ source: 'ui', area: 'cmr.pick', message: 'CMR source not chosen' });
     return null;
   }
-  return source === 'pdf' ? pickPdf() : pickPhoto(source);
+  const file = source === 'pdf' ? await pickPdf() : await pickPhoto(source);
+  // The kind only: never the file's name or path.
+  log.info({ source: 'ui', area: 'cmr.pick', message: file ? 'CMR file picked' : 'CMR pick cancelled', attributes: { from: source, ...(file ? { mime: file.mime } : {}) } });
+  return file;
 }

@@ -255,8 +255,9 @@ export class HttpApi implements Api {
       }
       throw e;
     } finally {
+      // Info, not debug: the Release log follows every call the app makes (owner 11.12.).
       if (!failing && !badJson && !signal.aborted) {
-        log.debug({ source: 'api', area: call.area, message: 'request ok', http: httpFields(call, started, { status }) });
+        log.info({ source: 'api', area: call.area, message: 'request ok', http: httpFields(call, started, { status }) });
       }
     }
   }
@@ -291,7 +292,7 @@ export class HttpApi implements Api {
       throw error;
     }
     const base64 = toBase64(buffer);
-    log.debug({ source: 'api', area: call.area, message: 'request ok', http: httpFields(call, started, { status }) });
+    log.info({ source: 'api', area: call.area, message: 'request ok', http: httpFields(call, started, { status }) });
     return { mime: known, base64 };
   }
 

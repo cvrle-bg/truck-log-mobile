@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/
 import { useCallback } from 'react';
 
 import { useT } from '@/i18n/useT';
+import { log } from '@/log/logger';
 import { toast } from '@/ui/toast';
 
 import type { Api } from './Api';
@@ -143,7 +144,13 @@ export function useApiMutation<V = void, R = unknown>(fn: (variables: V, api: Ap
     mutationFn: (variables: V) => fn(variables, api),
     scope: options.scope === undefined ? undefined : { id: options.scope },
     meta: { area: options.area },
+    // Every server action the driver starts, and its success, is in the Release log (owner 11.12.); a failure is
+    // logged where it happens (the request).
+    onMutate: () => {
+      log.info({ source: 'ui', area: options.area ?? 'mutation', message: 'driver action started' });
+    },
     onSuccess: (result, variables) => {
+      log.info({ source: 'ui', area: options.area ?? 'mutation', message: 'driver action done' });
       const { success } = options;
       if (success !== undefined) {
         toast(typeof success === 'string' ? t(success) : success(result, variables), 'success');

@@ -19,6 +19,7 @@ import { setLocale } from '@/i18n/t';
 import { useT } from '@/i18n/useT';
 import { installLogging } from '@/log/install';
 import { log } from '@/log/logger';
+import { useAppLogging } from '@/log/useAppLogging';
 import { BigButton } from '@/ui/BigButton';
 import { useColors, useScheme } from '@/ui/theme';
 import { ToastHost } from '@/ui/toast';
@@ -168,6 +169,7 @@ export default function RootLayout() {
   const ready = scenarioReady && languageReady;
   const scheme = useScheme();
   useRefetchOnAppFocus();
+  useAppLogging();
 
   if (!ready) {
     return null;

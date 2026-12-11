@@ -386,7 +386,8 @@ describe('HttpApi two-factor sign-in', () => {
     } finally {
       remove();
     }
-    const all = JSON.stringify(events);
+    // Without the random trace ids: their hex may hold „c40” by chance.
+    const all = JSON.stringify(events.map((e) => (e.http ? { ...e, http: { ...e.http, trace_id: '' } } : e)));
     expect(events.length).toBeGreaterThan(0);
     expect(all).not.toContain('c40');
     expect(all).not.toContain('123456');
@@ -832,13 +833,14 @@ describe('HttpApi logging', () => {
     expect(calls[0].url).toBe('https://x.test/api/v1/pause-kinds?trip=a%26b%2Fc');
   });
 
-  it('success logs debug with the route template', async () => {
+  it('success logs info (the Release log follows every call) with the route template, never the concrete path', async () => {
     const { events } = attach();
     const { api, calls } = setup(() => json(200, { ulid: '01JABCDEF' }));
     await api.trip('01JABCDEF');
     expect(events).toHaveLength(1);
+    expect(JSON.stringify(events[0])).not.toContain('01JABCDEF');
     expect(events[0]).toMatchObject({
-      severity: 'debug', source: 'api', area: 'trip.load', message: 'request ok',
+      severity: 'info', source: 'api', area: 'trip.load', message: 'request ok',
       http: { method: 'GET', route: '/trips/{trip}', status: 200 },
     });
     expect(events[0].http?.trace_id).toBe(headers(calls[0]).traceparent.split('-')[1]);
@@ -954,13 +956,13 @@ describe('HttpApi logging', () => {
     const { api } = setup((url) => (url.endsWith('/login') ? json(200, { token: 'tok-SECRET', driver: { ulid: 'd1', name: 'Marko', email: 'driver@mail.rs' } }) : new Response(null, { status: 204 })));
     await api.login('driver@mail.rs', 'pw-SECRET');
     await api.logout();
-    const infos = events.filter((e) => e.severity === 'info');
+    const infos = events.filter((e) => e.severity === 'info' && e.source === 'app');
     expect(infos.map((e) => [e.source, e.area, e.message])).toEqual([
       ['app', 'auth.login', 'logged in'],
       ['app', 'auth.logout', 'logged out'],
     ]);
     expect(contexts[events.indexOf(infos[0])].user).toEqual({ id: 'd1' });
-    expect(JSON.stringify(infos)).not.toMatch(/Marko|driver@mail|SECRET/);
+    expect(JSON.stringify(events)).not.toMatch(/Marko|driver@mail|SECRET/);
   });
 
   it('login leaves no secret in any event', async () => {

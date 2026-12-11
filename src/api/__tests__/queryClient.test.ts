@@ -111,7 +111,8 @@ describe('cache failures', () => {
     });
     await unmount();
     queryClient.clear();
-    expect(events).toMatchObject([{ severity: 'error', source: 'ui', area: 'trip.complete' }]);
+    expect(events.filter((e) => e.severity !== 'info')).toMatchObject([{ severity: 'error', source: 'ui', area: 'trip.complete' }]);
+    expect(events.filter((e) => e.severity === 'info')).toMatchObject([{ source: 'ui', area: 'trip.complete', message: 'driver action started' }]);
   });
 
   it('a failed mutation is logged under area mutation', async () => {

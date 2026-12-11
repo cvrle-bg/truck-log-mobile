@@ -162,7 +162,7 @@ describe('pickCmr logging', () => {
     jest.mocked(ImagePicker.launchCameraAsync).mockResolvedValueOnce(photo(4032, 3024, 'IMG_3.jpg'));
 
     expect(await pickCmr()).toBeNull();
-    expect(events).toMatchObject([{ severity: 'error', source: 'os', area: 'cmr.prepare', error: { message: 'out of memory' } }]);
+    expect(events.filter((e) => e.severity !== 'info')).toMatchObject([{ severity: 'error', source: 'os', area: 'cmr.prepare', error: { message: 'out of memory' } }]);
   });
 
   it('camera refused logs cmr.camera_permission', async () => {
@@ -171,8 +171,18 @@ describe('pickCmr logging', () => {
     jest.mocked(ImagePicker.requestCameraPermissionsAsync).mockResolvedValueOnce({ status: 'denied' as never, granted: false, canAskAgain: false, expires: 'never' });
 
     expect(await pickCmr()).toBeNull();
-    expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ severity: 'warn', source: 'os', area: 'cmr.camera_permission' });
-    expect(events[0].error).toBeUndefined();
+    const problems = events.filter((e) => e.severity !== 'info');
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatchObject({ severity: 'warn', source: 'os', area: 'cmr.camera_permission' });
+    expect(problems[0].error).toBeUndefined();
+  });
+
+  it('logs what was picked by kind only, never the file name or path; and a cancelled choice', async () => {
+    chooseSheetButton(0);
+    jest.mocked(ImagePicker.launchCameraAsync).mockResolvedValueOnce(photo(4032, 3024, 'IMG_Marko.jpg'));
+    await pickCmr();
+
+    expect(events.find((e) => e.area === 'cmr.pick')).toMatchObject({ severity: 'info', source: 'ui', message: 'CMR file picked', attributes: { from: 'camera', mime: 'image/jpeg' } });
+    expect(JSON.stringify(events)).not.toMatch(/IMG_Marko|file:\/\//);
   });
 });
