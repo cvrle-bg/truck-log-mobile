@@ -89,6 +89,8 @@
       [
         "@sentry/react-native/expo",
         {
+          "organization": "cvrle-co",
+          "project": "react-native",
           "disableAutoUpload": true
         }
       ]
