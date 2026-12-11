@@ -237,9 +237,39 @@ function keepFix(fixes: Fix[], sample: Sample): Fix[] {
   return errorOf(fix.accuracyM) < errorOf(newest.accuracyM) ? [...recent.slice(0, -1), fix] : recent;
 }
 
-export function evaluateSample(target: TrackingTarget, state: TrackingState, sample: Sample): { state: TrackingState; actions: Action[] } {
+/**
+ * Why a sample did or did not alert, for the log (owner 11.12.: every step of the movement check must be traceable).
+ * Holds no position: speeds, times and the fix's accuracy only.
+ */
+export type SampleReason =
+  | 'no_pause' // only a standing status is watched: samples are not judged
+  | 'proves_nothing' // too coarse, or no kept fix far enough back to measure against
+  | 'standing'
+  | 'moving_not_long_enough' // moving, but not for pause_sustain_min yet
+  | 'moving_distance_unproven' // moving long enough, but the net distance since the run started does not prove the speed
+  | 'alerted_repeat_not_due' // already alerted; the loud repeat waits for driver_repeat_min
+  | 'alert_silent'
+  | 'alert_loud';
+
+export interface SampleNote {
+  verdict: Verdict['kind'];
+  /** The speed the verdict proves (km/h, rounded); null unless moving. */
+  kmh: number | null;
+  byDevice: boolean;
+  accuracyM: number | null;
+  /** How long the current run of movement lasts (s); null without one. */
+  movingForS: number | null;
+  /** The lowest speed the net distance since the run started proves (km/h, rounded); null without a run. */
+  runNetKmh: number | null;
+  reason: SampleReason;
+}
+
+export function evaluateSample(target: TrackingTarget, state: TrackingState, sample: Sample): { state: TrackingState; actions: Action[]; note: SampleNote } {
   const base = syncState(target, state);
-  if (!target.pause) return { state: base, actions: [] };
+  if (!target.pause) {
+    const note: SampleNote = { verdict: 'unknown', kmh: null, byDevice: false, accuracyM: sample.accuracyM, movingForS: null, runNetKmh: null, reason: 'no_pause' };
+    return { state: base, actions: [], note };
+  }
 
   const { pause_speed_kmh, pause_sustain_min, driver_repeat_min } = target.tracking;
   // A state saved by an older app version has no fixes yet.
@@ -288,5 +318,24 @@ export function evaluateSample(target: TrackingTarget, state: TrackingState, sam
   }
 
   if (next.movement && !next.movementSent) actions.push({ type: 'report_movement' });
-  return { state: next, actions };
+
+  const alert = actions.find((a): a is Extract<Action, { type: 'alert_driver' }> => a.type === 'alert_driver');
+  const longEnough = next.movingSince !== null && sample.at - next.movingSince >= pause_sustain_min * MIN_MS;
+  let reason: SampleReason;
+  if (alert) reason = alert.loud ? 'alert_loud' : 'alert_silent';
+  else if (verdict.kind === 'unknown') reason = 'proves_nothing';
+  else if (verdict.kind === 'standing') reason = 'standing';
+  else if (!longEnough) reason = 'moving_not_long_enough';
+  else if (!sustained) reason = 'moving_distance_unproven';
+  else reason = 'alerted_repeat_not_due';
+  const note: SampleNote = {
+    verdict: verdict.kind,
+    kmh: verdict.kind === 'moving' ? Math.round(verdict.kmh) : null,
+    byDevice: verdict.kind === 'moving' && verdict.byDevice,
+    accuracyM: sample.accuracyM,
+    movingForS: next.movingSince === null ? null : Math.round((sample.at - next.movingSince) / 1000),
+    runNetKmh: next.runStart === null ? null : Math.round(lowerKmh(next.runStart, sample)),
+    reason,
+  };
+  return { state: next, actions, note };
 }

@@ -12,7 +12,7 @@ import { setLocale } from '@/i18n/t';
 import type { LogEvent } from '@/log/types';
 import { createTestQueryClient } from '@/test/renderWithProviders';
 
-import { LOCATION_TASK, ZONE_TASK, resetTrackingPermissionMemory, stopTracking, syncTracking, targetFromCabin } from '../controller';
+import { LOCATION_TASK, ZONE_TASK, resetTrackingPermissionMemory, stopTracking, syncTracking, targetFromCabin, watchAttributes } from '../controller';
 import { PAUSE_ZONE_M, type TrackingTarget } from '../rules';
 import { loadFencePoint, loadPausePoint, loadState, loadTarget, saveFencePoint, savePausePoint, saveState } from '../store';
 
@@ -110,6 +110,56 @@ describe('targetFromCabin', () => {
     const cabin = await new MockApi({ scenario: 'no_trip', latencyMs: 0 }).cabin();
 
     expect(targetFromCabin(cabin, KINDS, null, null)).toBeNull();
+  });
+});
+
+describe('watchAttributes: why the cabin asks to watch what it does (for the log)', () => {
+  it('a towed pause is open but its kind has no movement alerts', async () => {
+    const cabin = await cabinWith('in_transit', 'towed');
+
+    expect(watchAttributes(cabin, KINDS, null, { pauseUlid: 'P1', coords: HERE })).toEqual({
+      trip_active: true, pause_open: true, pause_kind: 'towed', pause_kind_alerts: false, pause_has_start_point: true, standing_status: false,
+    });
+  });
+
+  it('a break with no start point; a loading status without its point; never an id or a position', async () => {
+    const cabin = await cabinWith('loading', 'break');
+    const attributes = watchAttributes(cabin, KINDS, null, null);
+
+    expect(attributes).toEqual({
+      trip_active: true, pause_open: true, pause_kind: 'break', pause_kind_alerts: true, pause_has_start_point: false, standing_status: true, status_has_point: false,
+    });
+    expect(JSON.stringify(attributes)).not.toContain('P1');
+  });
+});
+
+describe('syncTracking: the log', () => {
+  it('one line per sync with what is watched, what was done and the permissions; no position', async () => {
+    await syncTracking(pauseTarget(HERE));
+
+    const line = events.find((e) => e.area === 'tracking.sync' && e.message === 'tracking synced');
+    expect(line).toMatchObject({
+      severity: 'info',
+      attributes: {
+        watch_pause: true, pause_has_start_point: true, watch_status: false, pause_left_zone: false,
+        zones: 'started', location_updates: 'not_needed', location_always: true, notifications: 'granted',
+      },
+    });
+    expect(JSON.stringify(events)).not.toContain(String(HERE.lat));
+  });
+
+  it('no background permission: a warning that tracking is off', async () => {
+    jest.mocked(Location.getBackgroundPermissionsAsync).mockResolvedValueOnce({ ...denied, canAskAgain: false } as never);
+
+    await syncTracking(pauseTarget(HERE));
+
+    expect(events.find((e) => e.area === 'tracking.sync' && e.severity === 'warn')).toMatchObject({ message: 'tracking off: no background location permission' });
+    expect(events.some((e) => e.message === 'tracking synced')).toBe(false);
+  });
+
+  it('the sign-out is logged', async () => {
+    await stopTracking();
+    expect(events.find((e) => e.area === 'tracking.sync')).toMatchObject({ severity: 'info', message: 'session over: tracking stops and its store is cleared' });
   });
 });
 
@@ -277,7 +327,7 @@ describe('syncTracking', () => {
 
     await expect(syncTracking(pauseTarget(HERE))).resolves.toBeUndefined();
 
-    expect(events.filter((e) => e.area === 'tracking.sync')).toMatchObject([{ severity: 'error' }]);
+    expect(events.filter((e) => e.area === 'tracking.sync' && e.severity !== 'info')).toMatchObject([{ severity: 'error' }]);
     expect(JSON.stringify(events)).not.toContain('44.7866');
   });
 });
@@ -484,7 +534,7 @@ describe('stopTracking', () => {
 
     await stopTracking();
 
-    expect(events.filter((e) => e.area === 'tracking.sync')).toMatchObject([{ severity: 'error' }]);
+    expect(events.filter((e) => e.area === 'tracking.sync' && e.severity !== 'info')).toMatchObject([{ severity: 'error' }]);
   });
 
   it('a sync after the stop still runs (the next driver)', async () => {

@@ -5,8 +5,9 @@ import { useApi } from '@/api/ApiContext';
 import { useCabin, usePauseKinds } from '@/api/queries';
 import type { Cabin, Ulid } from '@/api/types';
 import { zoneCentre } from '@/device/location';
+import { log } from '@/log/logger';
 
-import { standingStatusUlid, syncTracking, targetFromCabin } from './controller';
+import { standingStatusUlid, syncTracking, targetFromCabin, watchAttributes } from './controller';
 import { flushOutbox } from './outbox';
 import type { TrackingTarget } from './rules';
 import {
@@ -106,6 +107,14 @@ export function useTracking(): void {
   // The target as a key (its regions follow from it): the effect runs only when what is watched changes, not on
   // every cabin refetch.
   const key = target === undefined ? null : JSON.stringify(target);
+
+  // Why that is (or is not) watched, logged whenever it changes: e.g. a pause whose kind has no movement alerts.
+  const why = ready ? JSON.stringify(watchAttributes(cabin, kinds, points.fence, points.pause)) : null;
+  useEffect(() => {
+    if (why !== null) {
+      log.info({ source: 'os', area: 'tracking.watch', message: 'what the cabin asks to watch', attributes: JSON.parse(why) as Record<string, string | boolean> });
+    }
+  }, [why]);
 
   useEffect(() => {
     if (key === null) {

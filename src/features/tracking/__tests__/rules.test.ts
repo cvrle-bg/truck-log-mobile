@@ -464,6 +464,50 @@ describe('evaluateSample: error-aware speed', () => {
   });
 });
 
+describe('evaluateSample: the note for the log', () => {
+  function notes(t: TrackingTarget, samples: Sample[]) {
+    let s = initialState(t);
+    return samples.map((sample) => {
+      const r = evaluateSample(t, s, sample);
+      s = r.state;
+      return r.note;
+    });
+  }
+
+  it('moving by the device speed: not long enough, then the quiet alert, then waiting for the loud repeat, then loud', () => {
+    // One sample a minute (a longer gap than MAX_SAMPLE_GAP_MS would start a new run).
+    const reasons = notes(target(), [0, 1, 2, 3, 4, 5, 6, 7, 8].map((min) => at(min, 50))).map((n) => n.reason);
+    expect(reasons).toEqual([
+      'moving_not_long_enough', 'moving_not_long_enough', 'moving_not_long_enough', 'alert_silent',
+      'alerted_repeat_not_due', 'alerted_repeat_not_due', 'alerted_repeat_not_due', 'alerted_repeat_not_due', 'alert_loud',
+    ]);
+  });
+
+  it('carries the proven speed, how long the run lasts and the net speed since it started', () => {
+    const [first, , third] = notes(target(), [at(0, 50, BELGRADE), at(1, 50, north(1000)), at(3, 50, north(3000))]);
+    expect(first).toMatchObject({ verdict: 'moving', kmh: 50, byDevice: true, movingForS: 0, runNetKmh: 0, accuracyM: PRECISE_M });
+    expect(third).toMatchObject({ verdict: 'moving', movingForS: 180, reason: 'alert_silent' });
+    expect(third.runNetKmh).toBeGreaterThan(50);
+  });
+
+  it('a precise fix at a standstill is standing; a coarse fix with no earlier one proves nothing', () => {
+    expect(notes(target(), [at(0, 0)])[0]).toMatchObject({ verdict: 'standing', reason: 'standing', kmh: null, movingForS: null, runNetKmh: null });
+    expect(notes(target(), [at(0, null, BELGRADE, 800)])[0]).toMatchObject({ verdict: 'unknown', reason: 'proves_nothing', accuracyM: 800 });
+  });
+
+  it('moving long enough by distance pairs, but the net distance since the run started does not prove the speed', () => {
+    // Coarse fixes with no device speed bouncing 1.2 km back and forth: each pair is fast, the net distance is not.
+    const far = north(1200);
+    const samples = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5].map((min, i) => at(min, null, i % 2 === 0 ? BELGRADE : far, 50));
+    const last = notes(target(), samples).pop();
+    expect(last).toMatchObject({ verdict: 'moving', byDevice: false, reason: 'moving_distance_unproven' });
+  });
+
+  it('only a status zone watched: samples are not judged', () => {
+    expect(notes(target({ pause: null, fence: { statusUlid: 'S1', center: BELGRADE } }), [at(0, 50)])[0]).toMatchObject({ reason: 'no_pause' });
+  });
+});
+
 describe('targetAfterCabin: what the server still confirms', () => {
   const withFence = () => target({ fence: { statusUlid: 'S1', center: BELGRADE } });
   /** The parts of a cabin the check reads. */

@@ -5,6 +5,8 @@ import { AppState, type AppStateStatus } from 'react-native';
 
 import { ApiError } from '@/api/errors';
 import { MockApi } from '@/api/mock/MockApi';
+import { addSink } from '@/log/logger';
+import type { LogEvent } from '@/log/types';
 import { createTestQueryClient, providersWrapper } from '@/test/renderWithProviders';
 
 import { LOCATION_TASK, ZONE_TASK, resetTrackingPermissionMemory, stopTracking } from '../controller';
@@ -185,5 +187,21 @@ describe('useTracking', () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(Location.startGeofencingAsync).not.toHaveBeenCalled();
     expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+  });
+
+  it('logs why the cabin asks to watch what it does, once per change', async () => {
+    const events: LogEvent[] = [];
+    const remove = addSink({ write: (event) => void events.push(event) });
+    try {
+      const api = new MockApi({ scenario: 'pause_running', latencyMs: 0 });
+      await renderHook(() => useTracking(), { wrapper: providersWrapper(api, createTestQueryClient()) });
+
+      await waitFor(() => expect(events.some((e) => e.area === 'tracking.watch')).toBe(true));
+      const watch = events.filter((e) => e.area === 'tracking.watch');
+      expect(watch).toHaveLength(1);
+      expect(watch[0]).toMatchObject({ severity: 'info', attributes: { trip_active: true, pause_open: true, pause_kind_alerts: true, pause_has_start_point: false } });
+    } finally {
+      remove();
+    }
   });
 });

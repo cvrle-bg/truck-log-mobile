@@ -8,10 +8,11 @@ import { t } from '@/i18n/t';
 import { log } from '@/log/logger';
 
 import { flushFixAccuracy } from './accuracyLog';
-import { trackingT } from './alerts';
+import { notificationPermissionAttributes, trackingT } from './alerts';
 import { clearOutbox } from './outbox';
 import { STANDING_STATUSES, initialState, needsLocationUpdates, regionsFor, syncState, type Region, type TrackingState, type TrackingTarget } from './rules';
 import { clearTrackingStore, forgetTarget, loadState, loadTarget, saveState, saveTarget, type SavedFencePoint, type SavedPausePoint } from './store';
+import { targetAttributes } from './trackingLog';
 
 /** The system's zones (geofencing) around the pause start and the standing status. */
 export const ZONE_TASK = 'toura-zones';
@@ -50,6 +51,31 @@ export function targetFromCabin(
     return null;
   }
   return { tripUlid: trip.ulid, pause, fence, tracking: cabin.tracking };
+}
+
+/**
+ * Why the cabin asks to watch what it does, for the log (owner 11.12.): a pause is watched only when its kind alerts on
+ * movement, a status only when it is a standing one with a saved point. No ids, no positions.
+ */
+export function watchAttributes(
+  cabin: Cabin,
+  kinds: PauseKind[] | undefined,
+  fencePoint: SavedFencePoint | null,
+  pausePoint: SavedPausePoint | null,
+): Record<string, string | boolean> {
+  const open = cabin.active?.open_pause ?? null;
+  const standing = standingStatusUlid(cabin);
+  return {
+    trip_active: cabin.active !== null,
+    pause_open: open !== null,
+    ...(open ? {
+      pause_kind: open.kind_code,
+      pause_kind_alerts: kinds?.find((kind) => kind.code === open.kind_code)?.alerts_on_movement === true,
+      pause_has_start_point: pausePoint?.pauseUlid === open.ulid,
+    } : {}),
+    standing_status: standing !== null,
+    ...(standing !== null ? { status_has_point: fencePoint?.statusUlid === standing } : {}),
+  };
 }
 
 /** The one ask of this app run (explanation, then the system prompts); its answer holds until the app restarts. */
@@ -233,9 +259,31 @@ async function stopTasks(): Promise<void> {
   await stopZones();
 }
 
+/** What one sync did, for its log line. */
+type ZonesDone = 'none' | 'started' | 'kept' | 'stopped';
+type UpdatesDone = 'not_needed' | 'running' | 'waits_for_app' | 'stopped';
+
+async function logSync(target: TrackingTarget, state: TrackingState, zones: ZonesDone, updates: UpdatesDone): Promise<void> {
+  const background = await Location.getBackgroundPermissionsAsync().catch(() => null);
+  log.info({
+    source: 'os',
+    area: 'tracking.sync',
+    message: 'tracking synced',
+    attributes: {
+      ...targetAttributes(target),
+      pause_left_zone: state.pauseLeftZone,
+      zones,
+      location_updates: updates,
+      location_always: background?.granted === true,
+      ...(await notificationPermissionAttributes()),
+    },
+  });
+}
+
 async function syncNow(target: TrackingTarget | null): Promise<void> {
   try {
     if (target === null) {
+      log.info({ source: 'os', area: 'tracking.sync', message: 'nothing to watch: tracking stops' });
       await stopTasks();
       await forgetTarget();
       return;
@@ -251,26 +299,35 @@ async function syncNow(target: TrackingTarget | null): Promise<void> {
       await saveState(state);
     }
     if (!(await ensureBackgroundPermission())) {
+      log.warn({ source: 'os', area: 'tracking.sync', message: 'tracking off: no background location permission', attributes: targetAttributes(target) });
       return;
     }
     const regions = regionsFor(target);
     const zonesRun = await Location.hasStartedGeofencingAsync(ZONE_TASK);
+    let zones: ZonesDone = 'none';
     if (regions.length > 0) {
+      zones = 'kept';
       if (!zonesRun || !sameRegions(previous ? regionsFor(previous) : [], regions)) {
         await Location.startGeofencingAsync(ZONE_TASK, regions);
+        zones = 'started';
       }
     } else if (zonesRun) {
       await Location.stopGeofencingAsync(ZONE_TASK);
+      zones = 'stopped';
     }
+    let updates: UpdatesDone;
     if (wantsLocationUpdates(target, state)) {
       const running = await startLocationUpdates();
+      updates = running ? 'running' : 'waits_for_app';
       if (running && Platform.OS === 'android' && target.pause !== null) {
         // Only the flag is awaited; the driver's answer never holds up tracking or the next sync.
         await offerBatterySettingsOnce();
       }
     } else {
       await stopLocationUpdates();
+      updates = 'not_needed';
     }
+    await logSync(target, state, zones, updates);
   } catch (e) {
     log.error({ source: 'os', area: 'tracking.sync', message: 'tracking could not be updated', cause: e });
   }
@@ -294,6 +351,7 @@ export function syncTracking(target: TrackingTarget | null): Promise<void> {
  * cleared, points included, and the outbox with it. Never throws.
  */
 export function stopTracking(): Promise<void> {
+  log.info({ source: 'os', area: 'tracking.sync', message: 'session over: tracking stops and its store is cleared' });
   const stopTasksLogged = () =>
     stopTasks().catch((e: unknown) => log.error({ source: 'os', area: 'tracking.sync', message: 'tracking could not be stopped', cause: e }));
   // At once, outside the chain: a sync waiting on the explanation alert (whose answer may never come) must not keep

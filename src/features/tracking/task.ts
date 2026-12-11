@@ -13,7 +13,7 @@ import { api } from '@/api';
 import { ApiError, type ErrorCode } from '@/api/errors';
 import { endSession } from '@/api/session';
 import type { Cabin } from '@/api/types';
-import { log } from '@/log/logger';
+import { flushLogs, log } from '@/log/logger';
 
 import { countFixAccuracy } from './accuracyLog';
 import { fenceReminder, movementAlert } from './alerts';
@@ -28,10 +28,12 @@ import {
   syncState,
   targetAfterCabin,
   type Sample,
+  type SampleNote,
   type TrackingState,
   type TrackingTarget,
 } from './rules';
 import { isTarget, loadState, loadTarget, replaceTargetIf, saveStateIfTarget } from './store';
+import { batchAttributes, targetAttributes } from './trackingLog';
 
 export { LOCATION_TASK, ZONE_TASK };
 
@@ -115,6 +117,7 @@ async function report(target: TrackingTarget, state: TrackingState, checked: boo
       return { state };
     }
     next = sent;
+    log.info({ source: 'os', area: 'tracking.movement', message: 'movement report handed to the outbox', attributes: { speed_kmh: state.movement.speedKmh } });
     const { detectedAt, coords, speedKmh } = state.movement;
     const report = { detectedAt: new Date(detectedAt).toISOString(), coords, speedKmh };
     outcomes.push(await sendNow(api, { kind: 'movement', tripUlid: target.tripUlid, pauseUlid: target.pause.ulid, report }));
@@ -136,6 +139,7 @@ async function retarget(target: TrackingTarget, next: TrackingTarget | null, sta
     log.info({ source: 'os', area: 'tracking.task', message: 'what is watched changed meanwhile: left alone' });
     return false;
   }
+  log.info({ source: 'os', area: 'tracking.task', message: left ? 'now watched' : 'nothing left to watch: tracking stops', attributes: targetAttributes(left) });
   if (!left) {
     await stopLocationUpdates();
     await stopZones();
@@ -167,7 +171,9 @@ async function checkServer(): Promise<ServerAnswer> {
     timer = setTimeout(() => reject(new Error(`no answer within ${SERVER_CHECK_TIMEOUT_MS} ms`)), SERVER_CHECK_TIMEOUT_MS);
   });
   try {
-    return { kind: 'cabin', cabin: await Promise.race([api.cabin(), timeout]) };
+    const cabin = await Promise.race([api.cabin(), timeout]);
+    log.info({ source: 'os', area: 'tracking.server_check', message: 'server answered', attributes: { pause_open: cabin.active?.open_pause != null } });
+    return { kind: 'cabin', cabin };
   } catch (e) {
     if (e instanceof ApiError && e.code === 'auth.expired') {
       log.warn({ source: 'os', area: 'tracking.server_check', message: 'session ended: tracking stops', cause: e });
@@ -181,20 +187,29 @@ async function checkServer(): Promise<ServerAnswer> {
 }
 
 async function onZone(data: ZoneData): Promise<void> {
+  const exit = data.eventType === Location.GeofencingEventType.Exit;
+  // The zone's kind only (`pause` / `status`), never its id.
+  const zone = data.region?.identifier?.split(':')[0] ?? 'unknown';
+  log.info({ source: 'os', area: 'tracking.zone', message: exit ? 'zone left' : 'zone entered', attributes: { zone } });
   const now = await current();
   if (!now) {
     // Nothing to watch (the session or the pause ended while the app was closed): the zones stop.
+    log.info({ source: 'os', area: 'tracking.zone', message: 'nothing watched: zones stop' });
     await stopZones();
     return;
   }
   // Only leaving counts; entering (also the „inside” state the system reports when the zone starts) is ignored.
-  if (data.eventType !== Location.GeofencingEventType.Exit || !data.region.identifier) {
+  if (!exit || !data.region.identifier) {
     return;
   }
   const { state, actions } = onZoneExit(now.target, now.state, data.region.identifier);
   // Compare-and-set: a target the app changed meanwhile (or a session that ended) is left alone.
   if (!(await saveStateIfTarget(now.target, state))) {
+    log.info({ source: 'os', area: 'tracking.zone', message: 'what is watched changed meanwhile: left alone' });
     return;
+  }
+  if (actions.length === 0) {
+    log.info({ source: 'os', area: 'tracking.zone', message: 'zone left: nothing to do', attributes: { zone } });
   }
   for (const action of actions) {
     if (action.type === 'fence_reminder') await fenceReminder();
@@ -221,6 +236,7 @@ async function startLocationFromZone(): Promise<void> {
 async function onLocations(data: LocationData): Promise<void> {
   const now = await current();
   if (!now) {
+    log.info({ source: 'os', area: 'tracking.location', message: 'nothing watched: location updates stop' });
     await stopLocationUpdates();
     return;
   }
@@ -231,16 +247,21 @@ async function onLocations(data: LocationData): Promise<void> {
   // Each location is its own sample, with its own time (a batch can hold a minute of them). The alerts wait for the
   // server check below.
   const alerts: boolean[] = [];
-  for (const location of locations) {
-    const result = evaluateSample(target, state, toSample(location));
+  const samples = locations.map(toSample);
+  const notes: SampleNote[] = [];
+  for (const sample of samples) {
+    const result = evaluateSample(target, state, sample);
     state = result.state;
+    notes.push(result.note);
     for (const action of result.actions) {
       if (action.type === 'alert_driver') alerts.push(action.loud);
     }
   }
+  log.info({ source: 'os', area: 'tracking.location', message: 'locations judged', attributes: batchAttributes(target, samples, notes) });
   // Compare-and-set: the fixes are saved only for the target they were read for; a target the app changed meanwhile
   // (or a session that ended, whose store was cleared) is left alone.
   if (!(await saveStateIfTarget(target, state))) {
+    log.info({ source: 'os', area: 'tracking.location', message: 'what is watched changed meanwhile: left alone' });
     return;
   }
 
@@ -295,6 +316,7 @@ async function onLocations(data: LocationData): Promise<void> {
   // The report goes to the outbox once; what waits there is tried again at most every 30 s (at once after a check).
   const outcome = await report(target, state, checked);
   if (outcome.end === 'pause') {
+    log.info({ source: 'os', area: 'tracking.movement', message: 'movement report refused: the pause is over, no longer watched' });
     await endPause(target, outcome.state);
   }
 }
@@ -310,6 +332,9 @@ function handler<T>(task: string, run: (data: T) => Promise<void>): TaskManager.
         await run(data);
       } catch (e) {
         log.error({ source: 'os', area: 'tracking.task', message: `${task} task failed`, cause: e });
+      } finally {
+        // The system may suspend the app as soon as the task ends: what the log sinks still hold goes out now.
+        await flushLogs();
       }
     });
 }

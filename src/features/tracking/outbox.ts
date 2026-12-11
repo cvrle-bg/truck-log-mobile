@@ -109,6 +109,7 @@ async function attempt(api: Api, item: NewOutboxItem): Promise<SendOutcome> {
   const area = AREA[item.kind];
   try {
     await send(api, item);
+    log.info({ source: 'os', area, message: `${item.kind} sent` });
     return { item, result: 'sent' };
   } catch (e) {
     if (!(e instanceof ApiError)) {

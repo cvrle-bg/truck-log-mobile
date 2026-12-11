@@ -20,6 +20,23 @@ export async function trackingT(): Promise<T> {
   return translatorFor(resolveLocale(choice));
 }
 
+/**
+ * The notification permission as the system has it now, for the log: an alert scheduled without it is never seen, and
+ * nothing else would tell (owner 11.12.: a first drive test got no alert). Never throws.
+ */
+export async function notificationPermissionAttributes(): Promise<Record<string, string | number | boolean>> {
+  try {
+    const p = await Notifications.getPermissionsAsync();
+    return {
+      notifications: p.status,
+      ...(p.ios ? { ios_alert: p.ios.allowsAlert === true, ios_sound: p.ios.allowsSound === true, ios_lock_screen: p.ios.allowsDisplayOnLockScreen === true, ios_alert_style: p.ios.alertStyle } : {}),
+      ...(p.android ? { android_importance: p.android.importance } : {}),
+    };
+  } catch {
+    return { notifications: 'unknown' };
+  }
+}
+
 async function show(identifier: string, loud: boolean, title: string, body: string, t: T): Promise<void> {
   try {
     if (Platform.OS === 'android') {
@@ -36,6 +53,7 @@ async function show(identifier: string, loud: boolean, title: string, body: stri
       // Immediate: `null` on iOS; on Android the immediate trigger that names the channel.
       trigger: Platform.OS === 'android' ? { channelId: loud ? MOVEMENT_CHANNEL : QUIET_CHANNEL } : null,
     });
+    log.info({ source: 'os', area: 'tracking.alert', message: `${identifier} handed to the system`, attributes: { loud, ...(await notificationPermissionAttributes()) } });
   } catch (e) {
     log.error({ source: 'os', area: 'tracking.alert', message: `${identifier} could not be shown`, cause: e });
   }

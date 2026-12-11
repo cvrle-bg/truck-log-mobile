@@ -514,6 +514,72 @@ describe('location task', () => {
     expect(events.length).toBeGreaterThan(0);
     expect(JSON.stringify(events)).not.toContain(String(LAT));
     expect(JSON.stringify(events)).not.toContain('44.78');
+    expect(JSON.stringify(events)).not.toContain('20.44');
+  });
+
+  describe('the log of every step (owner 11.12.)', () => {
+    const judged = () => events.filter((e) => e.area === 'tracking.location' && e.message === 'locations judged');
+
+    it('each delivery says what it proved and why it did or did not alert, up to the quiet alert', async () => {
+      jest.spyOn(api, 'reportMovement').mockResolvedValue();
+
+      await drive(0, 3, 50);
+
+      const reasons = judged().map((e) => e.attributes?.reason);
+      expect(reasons[0]).toBe('moving_not_long_enough');
+      expect(reasons[reasons.length - 1]).toBe('alert_silent');
+      expect(judged()[judged().length - 1].attributes).toMatchObject({
+        samples: 1,
+        moving: 1,
+        max_kmh: 50,
+        moving_for_s: 180,
+        alerts_silent: 1,
+        speed_threshold_kmh: 30,
+        sustain_min: 3,
+        from_pause_start_m: 0,
+        accuracy_best_m: 20,
+      });
+      expect(events.find((e) => e.area === 'tracking.alert')).toMatchObject({
+        severity: 'info',
+        message: 'movement-alert handed to the system',
+        attributes: { loud: false, notifications: 'granted' },
+      });
+      expect(events.find((e) => e.area === 'tracking.movement')).toMatchObject({ message: 'movement report handed to the outbox', attributes: { speed_kmh: 50 } });
+      expect(events.find((e) => e.area === 'tracking.server_check' && e.message === 'server answered')).toMatchObject({ attributes: { pause_open: true } });
+    });
+
+    it('a parked phone with cell jitter: every delivery says it proved nothing or standing, never an alert', async () => {
+      const farLat = LAT + 500 / 111_195;
+      for (let i = 0; i <= 10; i += 1) {
+        const at = T0 + i * 30_000;
+        jest.setSystemTime(at);
+        const coords = { latitude: i % 2 === 0 ? LAT : farLat, longitude: 20.4489, accuracy: 500, altitude: null, altitudeAccuracy: null, heading: null, speed: null };
+        await executors.get(LOCATION_TASK)!(body({ locations: [{ coords, timestamp: at }] }));
+      }
+
+      const reasons = new Set(judged().map((e) => e.attributes?.reason));
+      expect([...reasons].every((r) => r === 'proves_nothing' || r === 'standing')).toBe(true);
+      expect(judged()[0].attributes).toMatchObject({ unknown: 1, accuracy_worst_m: 500 });
+    });
+
+    it('a zone event names the zone kind, never its id', async () => {
+      await zone(Location.GeofencingEventType.Exit, 'pause:P1');
+
+      expect(events.find((e) => e.area === 'tracking.zone')).toMatchObject({ message: 'zone left', attributes: { zone: 'pause' } });
+      expect(JSON.stringify(events.filter((e) => e.area === 'tracking.zone'))).not.toContain('P1');
+    });
+
+    it('every task run ends by flushing the log sinks', async () => {
+      const flush = jest.fn(() => Promise.resolve());
+      const remove = addSink({ write: () => {}, flush });
+      try {
+        await deliverAt(T0, 0);
+        await zone(Location.GeofencingEventType.Enter, 'pause:P1');
+        expect(flush).toHaveBeenCalledTimes(2);
+      } finally {
+        remove();
+      }
+    });
   });
 });
 
