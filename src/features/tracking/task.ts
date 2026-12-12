@@ -254,7 +254,7 @@ async function onLocations(data: LocationData): Promise<void> {
     state = result.state;
     notes.push(result.note);
     for (const action of result.actions) {
-      if (action.type === 'alert_driver') alerts.push(action.loud);
+      if (action.type === 'alert_driver') alerts.push(action.first);
     }
   }
   log.info({ source: 'os', area: 'tracking.location', message: batchMessage(target, notes), attributes: batchAttributes(target, samples, notes) });
@@ -265,14 +265,14 @@ async function onLocations(data: LocationData): Promise<void> {
     return;
   }
 
-  // Before the first (silent) alert, and on Android (updates run the whole pause) every SERVER_CHECK_EVERY_MS: does
+  // Before the first alert, and on Android (updates run the whole pause) every SERVER_CHECK_EVERY_MS: does
   // the server still have this pause running? A pause ended elsewhere stops being watched, without an alert. No
   // answer: the alert goes out anyway.
   const at = Date.now();
   const lastCheck = state.serverCheckAt ?? null;
   const due = Platform.OS === 'android' && (lastCheck === null || at - lastCheck >= SERVER_CHECK_EVERY_MS);
   let checked = false;
-  if (alerts.includes(false) || due) {
+  if (alerts.includes(true) || due) {
     state = { ...state, serverCheckAt: at };
     if (!(await saveStateIfTarget(target, state))) {
       return;
@@ -312,7 +312,7 @@ async function onLocations(data: LocationData): Promise<void> {
     }
   }
 
-  for (const loud of alerts) await movementAlert(loud);
+  for (let i = 0; i < alerts.length; i += 1) await movementAlert();
   // The report goes to the outbox once; what waits there is tried again at most every 30 s (at once after a check).
   const outcome = await report(target, state, checked);
   if (outcome.end === 'pause') {

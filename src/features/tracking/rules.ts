@@ -37,7 +37,8 @@ export interface TrackingState {
 
 export interface Region { identifier: string; latitude: number; longitude: number; radius: number; notifyOnEnter: false; notifyOnExit: true }
 
-export type Action = { type: 'alert_driver'; loud: boolean } | { type: 'report_movement' } | { type: 'fence_reminder' } | { type: 'start_location' };
+/** `first`: the pause's first alert (the server is asked before it whether the pause still runs). */
+export type Action = { type: 'alert_driver'; first: boolean } | { type: 'report_movement' } | { type: 'fence_reminder' } | { type: 'start_location' };
 
 export const STANDING_STATUSES: StatusKindCode[] = ['awaiting_loading', 'loading', 'at_border', 'awaiting_unloading', 'unloading'];
 
@@ -210,8 +211,8 @@ export type SampleReason =
   | 'too_coarse' // the fix is worse than PRECISE_FIX_M (or has no accuracy): it proves nothing
   | 'not_far_enough' // precise, but not neededMeters within pause_sustain_min (yet)
   | 'alerted_repeat_not_due' // driving, already alerted; the loud repeat waits for driver_repeat_min
-  | 'alert_silent'
-  | 'alert_loud';
+  | 'alert_first'
+  | 'alert_repeat';
 
 export interface SampleNote {
   accuracyM: number | null;
@@ -227,8 +228,9 @@ export interface SampleNote {
 /**
  * The truck drives when precise fixes prove it got neededMeters (pause_speed_kmh on average over pause_sustain_min)
  * within pause_sustain_min (owner 12.12.: traffic lights must not reset it, walking or running must never count).
- * The first time: a quiet alert and the movement report (from the move's start, at its average speed); then a loud
- * alert whenever it drives again driver_repeat_min after the last alert.
+ * The first time: a loud alert (owner 12.12.: a quiet one went unnoticed, and the rule no longer alerts by mistake)
+ * and the movement report (from the move's start, at its average speed); then again whenever it drives
+ * driver_repeat_min after the last alert.
  */
 export function evaluateSample(target: TrackingTarget, state: TrackingState, sample: Sample): { state: TrackingState; actions: Action[]; note: SampleNote } {
   const base = syncState(target, state);
@@ -249,11 +251,11 @@ export function evaluateSample(target: TrackingTarget, state: TrackingState, sam
   const actions: Action[] = [];
   if (driving) {
     if (base.lastDriverAlertAt === null) {
-      actions.push({ type: 'alert_driver', loud: false });
+      actions.push({ type: 'alert_driver', first: true });
       next.lastDriverAlertAt = sample.at;
       next.movement = { detectedAt: move.fromAt, coords: sample.coords, speedKmh: Math.min(MAX_REPORT_SPEED_KMH, Math.round(kmhOf(move))) };
     } else if (sample.at - base.lastDriverAlertAt >= tracking.driver_repeat_min * MIN_MS) {
-      actions.push({ type: 'alert_driver', loud: true });
+      actions.push({ type: 'alert_driver', first: false });
       next.lastDriverAlertAt = sample.at;
     }
   }
@@ -261,7 +263,7 @@ export function evaluateSample(target: TrackingTarget, state: TrackingState, sam
 
   const alert = actions.find((a): a is Extract<Action, { type: 'alert_driver' }> => a.type === 'alert_driver');
   let reason: SampleReason;
-  if (alert) reason = alert.loud ? 'alert_loud' : 'alert_silent';
+  if (alert) reason = alert.first ? 'alert_first' : 'alert_repeat';
   else if (!isPrecise(accuracyM)) reason = 'too_coarse';
   else if (!driving) reason = 'not_far_enough';
   else reason = 'alerted_repeat_not_due';

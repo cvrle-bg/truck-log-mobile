@@ -7,7 +7,7 @@ import { log } from '@/log/logger';
 
 const MOVEMENT_ID = 'movement-alert';
 const FENCE_ID = 'fence-reminder';
-/** Android channels: the loud movement alert, and the quiet one for the first alert and the fence reminder. */
+/** Android channels: the loud movement alert, and the quiet one for the fence reminder. */
 const MOVEMENT_CHANNEL = 'movement';
 const QUIET_CHANNEL = 'tracking-quiet';
 
@@ -59,10 +59,10 @@ async function show(identifier: string, loud: boolean, title: string, body: stri
   }
 }
 
-/** „The truck is moving during the pause”: the first one quiet, the repeats loud. Never throws. */
-export async function movementAlert(loud: boolean): Promise<void> {
+/** „The truck is moving during the pause”: always loud, the first time too (owner 12.12.). Never throws. */
+export async function movementAlert(): Promise<void> {
   const t = await trackingT();
-  await show(MOVEMENT_ID, loud, t('The truck is moving during the pause'), t('End the pause if you are driving.'), t);
+  await show(MOVEMENT_ID, true, t('The truck is moving during the pause'), t('End the pause if you are driving.'), t);
 }
 
 /** „Still at the stop?”, once per standing status, quiet. Never throws. */

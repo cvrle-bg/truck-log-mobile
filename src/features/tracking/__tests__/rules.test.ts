@@ -172,12 +172,12 @@ describe('zones', () => {
 });
 
 describe('evaluateSample: driving is a distance within pause_sustain_min', () => {
-  it('50 km/h: quiet alert and one report once 1500 m beyond both errors are proven (at 2:00, not at 1:30)', () => {
+  it('50 km/h: a loud alert and one report once 1500 m beyond both errors are proven (at 2:00, not at 1:30)', () => {
     const t = target();
     const samples = driving(50, 0, 3);
     const { all, state } = run(t, initialState(t), samples);
     expect(firstAlert(all)).toBe(4);
-    expect(all[4]).toEqual([{ type: 'alert_driver', loud: false }, { type: 'report_movement' }]);
+    expect(all[4]).toEqual([{ type: 'alert_driver', first: true }, { type: 'report_movement' }]);
     // From the fix the move started at, at its average speed: (1667 − 20) m / 120 s = 49 km/h.
     expect(state.movement).toEqual({ detectedAt: 0, coords: samples[4].coords, speedKmh: 49 });
     expect(state.lastDriverAlertAt).toBe(2 * MIN);
@@ -189,21 +189,21 @@ describe('evaluateSample: driving is a distance within pause_sustain_min', () =>
     expect(state.movement?.speedKmh).toBeGreaterThanOrEqual(30);
   });
 
-  it('the loud repeat comes driver_repeat_min after the quiet alert, then again', () => {
+  it('every alert is loud, the first one too (owner 12.12.); the repeat comes driver_repeat_min after the last, then again', () => {
     const t = target();
     const { all } = run(t, initialState(t), driving(50, 0, 13, { stepS: 60 }));
-    const alerts = all.map((actions, m) => actions.filter((a) => a.type === 'alert_driver').map((a) => [m, a.type === 'alert_driver' && a.loud]));
-    expect(alerts.flat()).toEqual([[2, false], [7, true], [12, true]]);
+    const alerts = all.map((actions, m) => actions.filter((a) => a.type === 'alert_driver').map((a) => [m, a.type === 'alert_driver' && a.first]));
+    expect(alerts.flat()).toEqual([[2, true], [7, false], [12, false]]);
   });
 
-  it('stopped after the alert and driving again before driver_repeat_min: stays quiet; after it: loud', () => {
+  it('stopped after the alert and driving again before driver_repeat_min: no alert; after it: alerts again', () => {
     const t = target();
-    const first = run(t, initialState(t), driving(50, 0, 2)).state; // quiet at 2:00
+    const first = run(t, initialState(t), driving(50, 0, 2)).state; // first alert at 2:00
     const parked = run(t, first, Array.from({ length: 3 }, (_, i) => at(3 + i, 1667))).state;
     const early = run(t, parked, driving(50, 5, 6.5, { startM: 1667 }));
     expect(early.all.flat().filter((a) => a.type === 'alert_driver')).toEqual([]);
     const late = run(t, early.state, driving(50, 7, 9, { startM: 1667 + (50 / 3.6) * 90 }));
-    expect(late.all.flat().filter((a) => a.type === 'alert_driver')).toEqual([{ type: 'alert_driver', loud: true }]);
+    expect(late.all.flat().filter((a) => a.type === 'alert_driver')).toEqual([{ type: 'alert_driver', first: false }]);
   });
 
   it('keeps asking to report until the caller marks it sent, then stops; also once the truck stopped', () => {
@@ -218,7 +218,7 @@ describe('evaluateSample: driving is a distance within pause_sustain_min', () =>
   it('with movementSent already true the first alert has no report', () => {
     const t = target();
     const { all } = run(t, { ...initialState(t), movementSent: true }, driving(50, 0, 2));
-    expect(all[4]).toEqual([{ type: 'alert_driver', loud: false }]);
+    expect(all[4]).toEqual([{ type: 'alert_driver', first: true }]);
   });
 
   it('without a pause target nothing is judged', () => {
@@ -349,11 +349,11 @@ describe('evaluateSample: the note for the log', () => {
     });
   }
 
-  it('not far enough, then the quiet alert, then waiting for the loud repeat, then loud', () => {
+  it('not far enough, then the first alert, then waiting for the repeat, then the repeat', () => {
     const reasons = notes(target(), driving(50, 0, 7, { stepS: 60 })).map((n) => n.reason);
     expect(reasons).toEqual([
-      'not_far_enough', 'not_far_enough', 'alert_silent', 'alerted_repeat_not_due',
-      'alerted_repeat_not_due', 'alerted_repeat_not_due', 'alerted_repeat_not_due', 'alert_loud',
+      'not_far_enough', 'not_far_enough', 'alert_first', 'alerted_repeat_not_due',
+      'alerted_repeat_not_due', 'alerted_repeat_not_due', 'alerted_repeat_not_due', 'alert_repeat',
     ]);
   });
 

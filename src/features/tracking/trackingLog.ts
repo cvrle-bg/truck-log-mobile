@@ -15,14 +15,14 @@ export function metersFromPauseStart(target: TrackingTarget, sample: Sample | un
 
 /** The note that tells the most: an alert if there was one, else the longest move, else the last. */
 function keyNote(notes: SampleNote[]): SampleNote | undefined {
-  const alert = notes.find((n) => n.reason === 'alert_silent' || n.reason === 'alert_loud');
+  const alert = notes.find((n) => n.reason === 'alert_first' || n.reason === 'alert_repeat');
   if (alert) return alert;
   const moves = notes.filter((n) => n.movedM !== null);
   if (moves.length > 0) return moves.reduce((a, b) => ((b.movedM ?? 0) > (a.movedM ?? 0) ? b : a));
   return notes[notes.length - 1];
 }
 
-/** The delivery's verdict in one line, e.g. `moved 1610 m in 180 s (32 km/h); driving needs 1500 m within 3 min: alert_silent`. */
+/** The delivery's verdict in one line, e.g. `moved 1610 m in 180 s (32 km/h); driving needs 1500 m within 3 min: alert_first`. */
 export function batchMessage(target: TrackingTarget, notes: SampleNote[]): string {
   const note = keyNote(notes);
   if (!note) return 'locations judged: no locations';

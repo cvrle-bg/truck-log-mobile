@@ -208,14 +208,14 @@ describe('location task', () => {
     jest.spyOn(api, 'cabin').mockResolvedValue(CABIN_STILL_PAUSED);
   });
 
-  it('1650 m in 3 min: one quiet alert and one movement report from where the move started, at its average speed', async () => {
+  it('1650 m in 3 min: one loud alert and one movement report from where the move started, at its average speed', async () => {
     const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
 
     await drive(0, 3, 33);
 
     expect(notificationIds()).toEqual(['movement-alert']);
     const request = jest.mocked(Notifications.scheduleNotificationAsync).mock.calls[0][0];
-    expect(request.content).toMatchObject({ title: 'The truck is moving during the pause', body: 'End the pause if you are driving.', sound: false });
+    expect(request.content).toMatchObject({ title: 'The truck is moving during the pause', body: 'End the pause if you are driving.', sound: 'default', interruptionLevel: 'timeSensitive' });
     expect(request.trigger).toBeNull();
     expect(report).toHaveBeenCalledTimes(1);
     // (1650 − 40) m / 180 s = 32 km/h.
@@ -478,14 +478,14 @@ describe('location task', () => {
     expect((await loadState())?.movementSent).toBe(true);
   });
 
-  it('still moving 5 min after the first alert: a loud alert', async () => {
+  it('still moving 5 min after the first alert: alerted again, both loud', async () => {
     jest.spyOn(api, 'reportMovement').mockResolvedValue();
 
     await drive(0, 8, 33);
 
     const calls = jest.mocked(Notifications.scheduleNotificationAsync).mock.calls.map(([request]) => request);
     expect(calls.map((request) => request.identifier)).toEqual(['movement-alert', 'movement-alert']);
-    expect(calls[0].content).toMatchObject({ sound: false });
+    expect(calls[0].content).toMatchObject({ sound: 'default', interruptionLevel: 'timeSensitive' });
     expect(calls[1].content).toMatchObject({ sound: 'default', interruptionLevel: 'timeSensitive' });
   });
 
@@ -525,17 +525,17 @@ describe('location task', () => {
   describe('the log of every step (owner 11.12.)', () => {
     const judged = () => events.filter((e) => e.area === 'tracking.location' && e.message.startsWith('locations judged'));
 
-    it('each delivery says in one line how far the truck got and why it did or did not alert, up to the quiet alert', async () => {
+    it('each delivery says in one line how far the truck got and why it did or did not alert, up to the first alert', async () => {
       jest.spyOn(api, 'reportMovement').mockResolvedValue();
 
       await drive(0, 3, 33);
 
       expect(judged()[0].message).toBe('locations judged: no move measured yet; driving needs 1500 m within 3 min: not_far_enough');
       const last = judged()[judged().length - 1];
-      expect(last.message).toMatch(/^locations judged: moved 16\d\d m in 180 s \(32 km\/h\); driving needs 1500 m within 3 min: alert_silent$/);
+      expect(last.message).toMatch(/^locations judged: moved 16\d\d m in 180 s \(32 km\/h\); driving needs 1500 m within 3 min: alert_first$/);
       expect(last.attributes).toMatchObject({
         samples: 1,
-        reason: 'alert_silent',
+        reason: 'alert_first',
         over_s: 180,
         kmh: 32,
         needed_m: 1500,
@@ -546,7 +546,7 @@ describe('location task', () => {
       expect(events.find((e) => e.area === 'tracking.alert')).toMatchObject({
         severity: 'info',
         message: 'movement-alert handed to the system',
-        attributes: { loud: false, notifications: 'granted' },
+        attributes: { loud: true, notifications: 'granted' },
       });
       expect(events.find((e) => e.area === 'tracking.movement')).toMatchObject({ message: 'movement report handed to the outbox', attributes: { speed_kmh: 32 } });
       expect(events.find((e) => e.area === 'tracking.server_check' && e.message === 'server answered')).toMatchObject({ attributes: { pause_open: true } });
@@ -714,7 +714,7 @@ describe('location task: the server check', () => {
     expect(report).not.toHaveBeenCalled();
   });
 
-  it('the same pause got other details while the check waited (a status zone arrived): the quiet alert and the report still come, for the target stored now', async () => {
+  it('the same pause got other details while the check waited (a status zone arrived): the alert and the report still come, for the target stored now', async () => {
     const { check, answer } = heldCabin();
     const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
     await drive(0, 2.5, 33);
@@ -727,7 +727,7 @@ describe('location task: the server check', () => {
     await delivered;
 
     expect(notificationIds()).toEqual(['movement-alert']);
-    expect(jest.mocked(Notifications.scheduleNotificationAsync).mock.calls[0][0].content).toMatchObject({ sound: false });
+    expect(jest.mocked(Notifications.scheduleNotificationAsync).mock.calls[0][0].content).toMatchObject({ sound: 'default', interruptionLevel: 'timeSensitive' });
     expect(report).toHaveBeenCalledTimes(1);
     expect(await loadTarget()).toEqual(withFence);
     expect((await loadState())?.movementSent).toBe(true);

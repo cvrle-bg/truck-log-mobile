@@ -10,7 +10,7 @@ beforeEach(async () => {
 
 describe('tracking alerts on iOS', () => {
   it('create no channel and fire at once (trigger null)', async () => {
-    await movementAlert(true);
+    await movementAlert();
 
     expect(Notifications.setNotificationChannelAsync).not.toHaveBeenCalled();
     expect(jest.mocked(Notifications.scheduleNotificationAsync).mock.calls[0][0].trigger).toBeNull();
@@ -23,7 +23,7 @@ describe('tracking alerts on Android', () => {
   });
 
   it('a loud movement alert: the „movement” channel (high, with sound) and an immediate trigger on it', async () => {
-    await movementAlert(true);
+    await movementAlert();
 
     expect(Notifications.setNotificationChannelAsync).toHaveBeenCalledWith('movement', {
       name: 'Movement during a pause', importance: Notifications.AndroidImportance.HIGH, sound: 'default',
@@ -35,8 +35,7 @@ describe('tracking alerts on Android', () => {
     });
   });
 
-  it('a quiet movement alert and the fence reminder: the quiet channel (default, no sound)', async () => {
-    await movementAlert(false);
+  it('the fence reminder: the quiet channel (default, no sound)', async () => {
     await fenceReminder();
 
     expect(Notifications.setNotificationChannelAsync).toHaveBeenCalledWith('tracking-quiet', {
@@ -44,7 +43,6 @@ describe('tracking alerts on Android', () => {
     });
     const requests = jest.mocked(Notifications.scheduleNotificationAsync).mock.calls.map(([request]) => request);
     expect(requests.map((request) => [request.identifier, request.trigger, request.content.sound])).toEqual([
-      ['movement-alert', { channelId: 'tracking-quiet' }, false],
       ['fence-reminder', { channelId: 'tracking-quiet' }, false],
     ]);
   });
@@ -52,7 +50,7 @@ describe('tracking alerts on Android', () => {
   it('channel names follow the saved language, also with no screen open', async () => {
     await AsyncStorage.setItem('language-choice', 'sr');
 
-    await movementAlert(true);
+    await movementAlert();
 
     expect(Notifications.setNotificationChannelAsync).toHaveBeenCalledWith('movement', expect.objectContaining({ name: 'Kretanje tokom pauze' }));
     expect(jest.mocked(Notifications.scheduleNotificationAsync).mock.calls[0][0].content.title).toBe('Kamion se kreće tokom pauze');
