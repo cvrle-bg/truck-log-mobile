@@ -152,8 +152,9 @@ describe('root layout', () => {
     // No saved start point: the pause is watched with location updates at once.
     await waitFor(() => expect(Location.startLocationUpdatesAsync).toHaveBeenCalledWith('toura-location', expect.anything()), SLOW);
 
+    // Driving north at 50 km/h (about 417 m per 30 s): far beyond the 1500 m driving needs within 3 min.
     const locations = Array.from({ length: 9 }, (_, i) => ({
-      coords: { latitude: 44.78, longitude: 20.44, accuracy: 20, altitude: null, altitudeAccuracy: null, heading: null, speed: 50 / 3.6 },
+      coords: { latitude: 44.78 + (i * 417) / 111_195, longitude: 20.44, accuracy: 20, altitude: null, altitudeAccuracy: null, heading: null, speed: 50 / 3.6 },
       timestamp: now - (8 - i) * 30_000,
     }));
     // Not awaited here: before the first alert the task asks the server for the cabin, and the mock answers after its

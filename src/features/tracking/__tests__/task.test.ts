@@ -42,6 +42,13 @@ function body(data: unknown, error: { code: string; message: string } | null = n
 const zone = (eventType: number, identifier: string) =>
   executors.get(ZONE_TASK)!(body({ eventType, region: { identifier, latitude: LAT, longitude: 20.4489, radius: 300, state: eventType === 2 ? 2 : 1 } }));
 
+/**
+ * Where the truck is at `at`, driving north at `kmh` since T0. The tests drive at 33 km/h: with 20 m fixes the
+ * 1500 m driving needs (30 km/h over 3 min) is proven at 3:00 (1650 − 40 m), not at 2:30 (1375 − 40 m).
+ */
+const latAt = (at: number, kmh: number): number => LAT + ((kmh / 3.6) * ((at - T0) / 1000)) / 111_195;
+const coordsAt = (at: number, kmh: number): Coords => ({ lat: latAt(at, kmh), lng: 20.4489 });
+
 /** One location every 30 s at `kmh`, from `fromMin` to `toMin` (both included), each delivered on its own at its own time. */
 async function drive(fromMin: number, toMin: number, kmh: number): Promise<void> {
   for (let at = T0 + fromMin * MIN; at <= T0 + toMin * MIN; at += 30_000) {
@@ -56,7 +63,7 @@ async function deliverAt(at: number, kmh: number): Promise<void> {
 }
 
 function location(at: number, kmh: number) {
-  return { coords: { latitude: LAT, longitude: 20.4489, accuracy: 20, altitude: null, altitudeAccuracy: null, heading: null, speed: kmh / 3.6 }, timestamp: at };
+  return { coords: { latitude: latAt(at, kmh), longitude: 20.4489, accuracy: 20, altitude: null, altitudeAccuracy: null, heading: null, speed: kmh / 3.6 }, timestamp: at };
 }
 
 const notificationIds = () => jest.mocked(Notifications.scheduleNotificationAsync).mock.calls.map(([request]) => request.identifier);
@@ -179,7 +186,7 @@ describe('location task without a target', () => {
   it('stops the location updates that have nothing to watch', async () => {
     await Location.startLocationUpdatesAsync(LOCATION_TASK);
 
-    await deliverAt(T0, 50);
+    await deliverAt(T0, 33);
 
     expect(Location.stopLocationUpdatesAsync).toHaveBeenCalledWith(LOCATION_TASK);
     expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(false);
@@ -201,17 +208,18 @@ describe('location task', () => {
     jest.spyOn(api, 'cabin').mockResolvedValue(CABIN_STILL_PAUSED);
   });
 
-  it('3 min at 50 km/h: one quiet alert and one movement report from the first moving sample', async () => {
+  it('1650 m in 3 min: one quiet alert and one movement report from where the move started, at its average speed', async () => {
     const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
 
-    await drive(0, 3, 50);
+    await drive(0, 3, 33);
 
     expect(notificationIds()).toEqual(['movement-alert']);
     const request = jest.mocked(Notifications.scheduleNotificationAsync).mock.calls[0][0];
     expect(request.content).toMatchObject({ title: 'The truck is moving during the pause', body: 'End the pause if you are driving.', sound: false });
     expect(request.trigger).toBeNull();
     expect(report).toHaveBeenCalledTimes(1);
-    expect(report).toHaveBeenCalledWith('T1', 'P1', { detectedAt: new Date(T0).toISOString(), coords: BELGRADE, speedKmh: 50 });
+    // (1650 − 40) m / 180 s = 32 km/h.
+    expect(report).toHaveBeenCalledWith('T1', 'P1', { detectedAt: new Date(T0).toISOString(), coords: coordsAt(T0 + 3 * MIN, 33), speedKmh: 32 });
   });
 
   it('a parked truck with jumpy coarse fixes (300 m, 500 m apart, no speed): no alert, no report', async () => {
@@ -227,7 +235,7 @@ describe('location task', () => {
 
     expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
     expect(report).not.toHaveBeenCalled();
-    expect((await loadState())?.movingSince).toBeNull();
+    expect((await loadState())?.fixes).toEqual([]);
   });
 
   /** One fix delivered on its own at `at`, with no device speed. */
@@ -249,7 +257,7 @@ describe('location task', () => {
     expect(report).not.toHaveBeenCalled();
   });
 
-  it('coarse fixes (300–800 m, no speed) of a truck at 80 km/h for 6 min: one alert and one report', async () => {
+  it('only coarse fixes (300–800 m) prove nothing, even of a truck at 80 km/h: no alert, no report', async () => {
     const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
     const accuracies = [300, 500, 800, 400, 600, 700];
 
@@ -257,14 +265,11 @@ describe('location task', () => {
       await deliverFix(T0 + i * 30_000, LAT + ((80 / 3.6) * 30 * i) / 111_195, accuracies[i % accuracies.length]);
     }
 
-    expect(notificationIds()).toEqual(['movement-alert']);
-    expect(report).toHaveBeenCalledTimes(1);
-    const { speedKmh } = report.mock.calls[0][2];
-    expect(speedKmh).toBeGreaterThan(30);
-    expect(speedKmh).toBeLessThanOrEqual(80);
+    expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
   });
 
-  it('a device speed of 0 is no speed: precise fixes 500 m apart every 30 s still alert after 3 min', async () => {
+  it('the device speed is not used: precise fixes 500 m apart every 30 s alert even when it says 0', async () => {
     const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
 
     for (let i = 0; i <= 7; i += 1) {
@@ -324,14 +329,14 @@ describe('location task', () => {
   it('a report that fails for lack of signal is sent again with the next location, and never after a 204', async () => {
     const report = jest.spyOn(api, 'reportMovement').mockRejectedValueOnce(new ApiError('network')).mockResolvedValue();
 
-    await drive(0, 3, 50);
+    await drive(0, 3, 33);
     expect(report).toHaveBeenCalledTimes(1);
 
-    await drive(3.5, 3.5, 50);
+    await drive(3.5, 3.5, 33);
     expect(report).toHaveBeenCalledTimes(2);
     expect(report.mock.calls[1]).toEqual(report.mock.calls[0]);
 
-    await drive(4, 5, 50);
+    await drive(4, 5, 33);
     expect(report).toHaveBeenCalledTimes(2);
     expect((await loadState())?.movementSent).toBe(true);
   });
@@ -339,7 +344,7 @@ describe('location task', () => {
   it.each(['server.error', 'auth.throttled', 'unknown'] as const)('%s keeps the report for the next location', async (code) => {
     const report = jest.spyOn(api, 'reportMovement').mockRejectedValueOnce(new ApiError(code)).mockResolvedValue();
 
-    await drive(0, 3.5, 50);
+    await drive(0, 3.5, 33);
 
     expect(report).toHaveBeenCalledTimes(2);
   });
@@ -347,7 +352,7 @@ describe('location task', () => {
   it.each(['pause.no_movement_alerts', 'validation.invalid'] as const)('a refusal (%s) is not sent again', async (code) => {
     const report = jest.spyOn(api, 'reportMovement').mockRejectedValue(new ApiError(code));
 
-    await drive(0, 5, 50);
+    await drive(0, 5, 33);
 
     expect(report).toHaveBeenCalledTimes(1);
     expect((await loadState())?.movementSent).toBe(true);
@@ -359,7 +364,7 @@ describe('location task', () => {
       await Location.startLocationUpdatesAsync(LOCATION_TASK);
       const report = jest.spyOn(api, 'reportMovement').mockRejectedValue(new ApiError(code));
 
-      await drive(0, 5, 50);
+      await drive(0, 5, 33);
 
       expect(report).toHaveBeenCalledTimes(1);
       expect(Location.stopLocationUpdatesAsync).toHaveBeenCalledWith(LOCATION_TASK);
@@ -374,7 +379,7 @@ describe('location task', () => {
     await Location.startLocationUpdatesAsync(LOCATION_TASK);
     jest.spyOn(api, 'reportMovement').mockRejectedValue(new ApiError('pause.none_running'));
 
-    await drive(0, 3, 50);
+    await drive(0, 3, 33);
 
     expect(await loadTarget()).toEqual({ ...PAUSE_TARGET, pause: null, fence: { statusUlid: 'S1', center: BELGRADE } });
     expect(Location.stopLocationUpdatesAsync).toHaveBeenCalledWith(LOCATION_TASK);
@@ -386,7 +391,7 @@ describe('location task', () => {
     await Location.startLocationUpdatesAsync(LOCATION_TASK);
     const report = jest.spyOn(api, 'reportMovement').mockRejectedValue(new ApiError('auth.expired'));
 
-    await drive(0, 8, 50);
+    await drive(0, 8, 33);
 
     expect(report).toHaveBeenCalledTimes(1);
     expect(Location.stopLocationUpdatesAsync).toHaveBeenCalledWith(LOCATION_TASK);
@@ -403,7 +408,7 @@ describe('location task', () => {
     await Location.startLocationUpdatesAsync(LOCATION_TASK);
     jest.spyOn(api, 'reportMovement').mockRejectedValue(new ApiError('auth.expired'));
 
-    await drive(0, 3, 50);
+    await drive(0, 3, 33);
 
     expect(queryClient.getQueryData(['me'])).toBeNull();
     expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(false);
@@ -418,7 +423,7 @@ describe('location task', () => {
   it('a report that failed waits in the outbox; a flush (the app comes to the front) sends it while the truck stands, unchanged', async () => {
     const report = jest.spyOn(api, 'reportMovement').mockRejectedValueOnce(new ApiError('network')).mockResolvedValue();
 
-    await drive(0, 3, 50);
+    await drive(0, 3, 33);
     expect(report).toHaveBeenCalledTimes(1);
     expect(await outboxItems()).toHaveLength(1);
 
@@ -427,13 +432,13 @@ describe('location task', () => {
     await flushOutbox(api);
 
     expect(report).toHaveBeenCalledTimes(2);
-    expect(report.mock.calls[1]).toEqual(['T1', 'P1', { detectedAt: new Date(T0).toISOString(), coords: BELGRADE, speedKmh: 50 }]);
+    expect(report.mock.calls[1]).toEqual(['T1', 'P1', { detectedAt: new Date(T0).toISOString(), coords: coordsAt(T0 + 3 * MIN, 33), speedKmh: 32 }]);
     expect(await outboxItems()).toEqual([]);
   });
 
   it('a pending report is still sent after the pause target is gone (the server decides)', async () => {
     const report = jest.spyOn(api, 'reportMovement').mockRejectedValueOnce(new ApiError('network')).mockResolvedValue();
-    await drive(0, 3, 50);
+    await drive(0, 3, 33);
 
     await syncTracking(null);
     await flushOutbox(api);
@@ -456,19 +461,19 @@ describe('location task', () => {
   it('retries are at least 30 s apart, by the phone clock kept on the phone', async () => {
     const report = jest.spyOn(api, 'reportMovement').mockRejectedValueOnce(new ApiError('network')).mockRejectedValueOnce(new ApiError('network')).mockResolvedValue();
 
-    await drive(0, 3, 50);
+    await drive(0, 3, 33);
     expect(report).toHaveBeenCalledTimes(1);
 
-    await deliverAt(T0 + 3 * MIN + 10_000, 50);
-    await deliverAt(T0 + 3 * MIN + 20_000, 50);
+    await deliverAt(T0 + 3 * MIN + 10_000, 33);
+    await deliverAt(T0 + 3 * MIN + 20_000, 33);
     expect(report).toHaveBeenCalledTimes(1);
 
-    await deliverAt(T0 + 3 * MIN + 30_000, 50);
+    await deliverAt(T0 + 3 * MIN + 30_000, 33);
     expect(report).toHaveBeenCalledTimes(2);
 
-    await deliverAt(T0 + 3 * MIN + 45_000, 50);
+    await deliverAt(T0 + 3 * MIN + 45_000, 33);
     expect(report).toHaveBeenCalledTimes(2);
-    await deliverAt(T0 + 4 * MIN, 50);
+    await deliverAt(T0 + 4 * MIN, 33);
     expect(report).toHaveBeenCalledTimes(3);
     expect((await loadState())?.movementSent).toBe(true);
   });
@@ -476,7 +481,7 @@ describe('location task', () => {
   it('still moving 5 min after the first alert: a loud alert', async () => {
     jest.spyOn(api, 'reportMovement').mockResolvedValue();
 
-    await drive(0, 8, 50);
+    await drive(0, 8, 33);
 
     const calls = jest.mocked(Notifications.scheduleNotificationAsync).mock.calls.map(([request]) => request);
     expect(calls.map((request) => request.identifier)).toEqual(['movement-alert', 'movement-alert']);
@@ -498,7 +503,7 @@ describe('location task', () => {
     jest.mocked(Notifications.scheduleNotificationAsync).mockRejectedValueOnce(new Error('no notifications'));
     const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
 
-    await expect(drive(0, 3, 50)).resolves.toBeUndefined();
+    await expect(drive(0, 3, 33)).resolves.toBeUndefined();
 
     expect(events.filter((e) => e.area === 'tracking.alert')).toMatchObject([{ severity: 'error' }]);
     expect(report).toHaveBeenCalledTimes(1);
@@ -508,7 +513,7 @@ describe('location task', () => {
     jest.spyOn(api, 'reportMovement').mockRejectedValueOnce(new ApiError('network')).mockResolvedValue();
     await executors.get(LOCATION_TASK)!(body(null, { code: 'E_LOCATION', message: 'location unavailable' }));
 
-    await drive(0, 8, 50);
+    await drive(0, 8, 33);
     await zone(Location.GeofencingEventType.Exit, 'pause:P1');
 
     expect(events.length).toBeGreaterThan(0);
@@ -518,25 +523,24 @@ describe('location task', () => {
   });
 
   describe('the log of every step (owner 11.12.)', () => {
-    const judged = () => events.filter((e) => e.area === 'tracking.location' && e.message === 'locations judged');
+    const judged = () => events.filter((e) => e.area === 'tracking.location' && e.message.startsWith('locations judged'));
 
-    it('each delivery says what it proved and why it did or did not alert, up to the quiet alert', async () => {
+    it('each delivery says in one line how far the truck got and why it did or did not alert, up to the quiet alert', async () => {
       jest.spyOn(api, 'reportMovement').mockResolvedValue();
 
-      await drive(0, 3, 50);
+      await drive(0, 3, 33);
 
-      const reasons = judged().map((e) => e.attributes?.reason);
-      expect(reasons[0]).toBe('moving_not_long_enough');
-      expect(reasons[reasons.length - 1]).toBe('alert_silent');
-      expect(judged()[judged().length - 1].attributes).toMatchObject({
+      expect(judged()[0].message).toBe('locations judged: no move measured yet; driving needs 1500 m within 3 min: not_far_enough');
+      const last = judged()[judged().length - 1];
+      expect(last.message).toMatch(/^locations judged: moved 16\d\d m in 180 s \(32 km\/h\); driving needs 1500 m within 3 min: alert_silent$/);
+      expect(last.attributes).toMatchObject({
         samples: 1,
-        moving: 1,
-        max_kmh: 50,
-        moving_for_s: 180,
-        alerts_silent: 1,
-        speed_threshold_kmh: 30,
-        sustain_min: 3,
-        from_pause_start_m: 0,
+        reason: 'alert_silent',
+        over_s: 180,
+        kmh: 32,
+        needed_m: 1500,
+        window_min: 3,
+        from_pause_start_m: 1650,
         accuracy_best_m: 20,
       });
       expect(events.find((e) => e.area === 'tracking.alert')).toMatchObject({
@@ -544,11 +548,11 @@ describe('location task', () => {
         message: 'movement-alert handed to the system',
         attributes: { loud: false, notifications: 'granted' },
       });
-      expect(events.find((e) => e.area === 'tracking.movement')).toMatchObject({ message: 'movement report handed to the outbox', attributes: { speed_kmh: 50 } });
+      expect(events.find((e) => e.area === 'tracking.movement')).toMatchObject({ message: 'movement report handed to the outbox', attributes: { speed_kmh: 32 } });
       expect(events.find((e) => e.area === 'tracking.server_check' && e.message === 'server answered')).toMatchObject({ attributes: { pause_open: true } });
     });
 
-    it('a parked phone with cell jitter: every delivery says it proved nothing or standing, never an alert', async () => {
+    it('a parked phone with cell jitter: every delivery says its fixes are too coarse, never an alert', async () => {
       const farLat = LAT + 500 / 111_195;
       for (let i = 0; i <= 10; i += 1) {
         const at = T0 + i * 30_000;
@@ -558,8 +562,9 @@ describe('location task', () => {
       }
 
       const reasons = new Set(judged().map((e) => e.attributes?.reason));
-      expect([...reasons].every((r) => r === 'proves_nothing' || r === 'standing')).toBe(true);
-      expect(judged()[0].attributes).toMatchObject({ unknown: 1, accuracy_worst_m: 500 });
+      expect([...reasons]).toEqual(['too_coarse']);
+      expect(judged()[0].attributes).toMatchObject({ too_coarse: 1, accuracy_worst_m: 500 });
+      expect(judged()[0].message).toBe('locations judged: too coarse (500 m, needs 100 m or better); driving needs 1500 m within 3 min: too_coarse');
     });
 
     it('a zone event names the zone kind, never its id', async () => {
@@ -595,7 +600,7 @@ describe('location task: the server check', () => {
     const check = jest.spyOn(api, 'cabin').mockResolvedValue(cabin({ ulid: 'T1', open_pause: null, current_status_ulid: 'S1' }));
     const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
 
-    await drive(0, 3, 50);
+    await drive(0, 3, 33);
 
     expect(check).toHaveBeenCalledTimes(1);
     expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
@@ -610,7 +615,7 @@ describe('location task: the server check', () => {
     await saveTarget(withFence);
     jest.spyOn(api, 'cabin').mockResolvedValue(cabin({ ulid: 'T1', open_pause: null, current_status_ulid: 'S1' }));
 
-    await drive(0, 3, 50);
+    await drive(0, 3, 33);
 
     expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
     expect(await loadTarget()).toEqual({ ...withFence, pause: null });
@@ -624,7 +629,7 @@ describe('location task: the server check', () => {
       jest.spyOn(api, 'cabin').mockRejectedValue(error);
       const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
 
-      await drive(0, 3, 50);
+      await drive(0, 3, 33);
 
       expect(notificationIds()).toEqual(['movement-alert']);
       expect(report).toHaveBeenCalledTimes(1);
@@ -634,9 +639,9 @@ describe('location task: the server check', () => {
   it('no answer within 10 s: the alert comes anyway', async () => {
     jest.spyOn(api, 'cabin').mockImplementation(() => new Promise(() => undefined));
     jest.spyOn(api, 'reportMovement').mockResolvedValue();
-    await drive(0, 2.5, 50);
+    await drive(0, 2.5, 33);
 
-    const last = deliverAt(T0 + 3 * MIN, 50);
+    const last = deliverAt(T0 + 3 * MIN, 33);
     await jest.advanceTimersByTimeAsync(SERVER_CHECK_TIMEOUT_MS);
     await last;
 
@@ -647,7 +652,7 @@ describe('location task: the server check', () => {
     const check = jest.spyOn(api, 'cabin').mockResolvedValue(CABIN_STILL_PAUSED);
     jest.spyOn(api, 'reportMovement').mockResolvedValue();
 
-    await drive(0, 8, 50);
+    await drive(0, 8, 33);
 
     expect(notificationIds()).toEqual(['movement-alert', 'movement-alert']);
     expect(check).toHaveBeenCalledTimes(1);
@@ -656,7 +661,7 @@ describe('location task: the server check', () => {
   it('auth.expired: the session ends, no alert', async () => {
     jest.spyOn(api, 'cabin').mockRejectedValue(new ApiError('auth.expired'));
 
-    await drive(0, 3, 50);
+    await drive(0, 3, 33);
 
     expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
     expect(await loadTarget()).toBeNull();
@@ -667,11 +672,11 @@ describe('location task: the server check', () => {
     jest.spyOn(api, 'cabin').mockResolvedValue(CABIN_STILL_PAUSED);
     jest.spyOn(api, 'reportMovement').mockResolvedValue();
     const status = jest.spyOn(api, 'sendStatusLocation').mockRejectedValueOnce(new ApiError('network')).mockResolvedValue();
-    await drive(0, 2.5, 50);
+    await drive(0, 2.5, 33);
     jest.setSystemTime(T0 + 2.5 * MIN + 20_000);
     await sendNow(api, { kind: 'status_location', tripUlid: 'T1', statusUlid: 'S1', coords: BELGRADE });
 
-    await deliverAt(T0 + 3 * MIN, 50);
+    await deliverAt(T0 + 3 * MIN, 33);
 
     expect(status).toHaveBeenCalledTimes(2);
     expect(await outboxItems()).toEqual([]);
@@ -692,8 +697,8 @@ describe('location task: the server check', () => {
   it('the app moved to another pause while the check waited: the new pause is left alone (compare-and-set)', async () => {
     const { check, answer } = heldCabin();
     const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
-    await drive(0, 2.5, 50);
-    const delivered = deliverAt(T0 + 3 * MIN, 50);
+    await drive(0, 2.5, 33);
+    const delivered = deliverAt(T0 + 3 * MIN, 33);
     await until(() => check.mock.calls.length === 1);
 
     // The driver ended pause P1 and started P2 (no start point yet: updates run from the start).
@@ -712,8 +717,8 @@ describe('location task: the server check', () => {
   it('the same pause got other details while the check waited (a status zone arrived): the quiet alert and the report still come, for the target stored now', async () => {
     const { check, answer } = heldCabin();
     const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
-    await drive(0, 2.5, 50);
-    const delivered = deliverAt(T0 + 3 * MIN, 50);
+    await drive(0, 2.5, 33);
+    const delivered = deliverAt(T0 + 3 * MIN, 33);
     await until(() => check.mock.calls.length === 1);
 
     const withFence: TrackingTarget = { ...PAUSE_TARGET, fence: { statusUlid: 'S1', center: BELGRADE } };
@@ -731,8 +736,8 @@ describe('location task: the server check', () => {
   it('the session ended while the check waited: nothing is saved, alerted or queued afterwards', async () => {
     const { check, answer } = heldCabin();
     const report = jest.spyOn(api, 'reportMovement').mockRejectedValue(new ApiError('network'));
-    await drive(0, 2.5, 50);
-    const delivered = deliverAt(T0 + 3 * MIN, 50);
+    await drive(0, 2.5, 33);
+    const delivered = deliverAt(T0 + 3 * MIN, 33);
     await until(() => check.mock.calls.length === 1);
 
     await stopTracking();
@@ -752,7 +757,7 @@ describe('location task: the server check', () => {
     });
     const check = jest.spyOn(api, 'cabin').mockResolvedValue(CABIN_STILL_PAUSED);
 
-    await deliverAt(T0, 50);
+    await deliverAt(T0, 33);
 
     expect(await loadTarget()).toBeNull();
     expect(await loadState()).toBeNull();
@@ -769,7 +774,7 @@ describe('location task: the server check', () => {
       throw new ApiError('pause.none_running');
     });
 
-    await drive(0, 3, 50);
+    await drive(0, 3, 33);
 
     expect(await loadTarget()).toEqual(next);
     expect((await loadState())?.pauseKey).toBe('T1|P2');

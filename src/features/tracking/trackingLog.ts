@@ -1,9 +1,9 @@
 /**
  * What the background tracking logs about one delivery of locations (owner 11.12.: every step of the movement check
- * must be traceable). Never a coordinate: counts, speeds, times, accuracies, and the distance from where the pause
- * started rounded to 10 m (owner 11.12.).
+ * must be traceable; 12.12.: in one line that reads on its own). Never a coordinate: distances, times, accuracies, and
+ * the distance from where the pause started rounded to 10 m (owner 11.12.).
  */
-import { distanceMeters, type Sample, type SampleNote, type TrackingTarget } from './rules';
+import { distanceMeters, neededMeters, PRECISE_FIX_M, type Sample, type SampleNote, type TrackingTarget } from './rules';
 
 type Attributes = Record<string, string | number | boolean>;
 
@@ -13,33 +13,45 @@ export function metersFromPauseStart(target: TrackingTarget, sample: Sample | un
   return Math.round(distanceMeters(target.pause.center, sample.coords) / 10) * 10;
 }
 
-/** One attribute map for a whole delivery: how many samples proved what, the fastest, and the last sample's reason. */
+/** The note that tells the most: an alert if there was one, else the longest move, else the last. */
+function keyNote(notes: SampleNote[]): SampleNote | undefined {
+  const alert = notes.find((n) => n.reason === 'alert_silent' || n.reason === 'alert_loud');
+  if (alert) return alert;
+  const moves = notes.filter((n) => n.movedM !== null);
+  if (moves.length > 0) return moves.reduce((a, b) => ((b.movedM ?? 0) > (a.movedM ?? 0) ? b : a));
+  return notes[notes.length - 1];
+}
+
+/** The delivery's verdict in one line, e.g. `moved 1610 m in 180 s (32 km/h); driving needs 1500 m within 3 min: alert_silent`. */
+export function batchMessage(target: TrackingTarget, notes: SampleNote[]): string {
+  const note = keyNote(notes);
+  if (!note) return 'locations judged: no locations';
+  if (note.reason === 'no_pause') return 'locations judged: no pause watched';
+  const needs = `driving needs ${Math.round(neededMeters(target.tracking))} m within ${target.tracking.pause_sustain_min} min`;
+  if (note.reason === 'too_coarse') return `locations judged: too coarse (${note.accuracyM ?? 'no'} m, needs ${PRECISE_FIX_M} m or better); ${needs}: too_coarse`;
+  const moved = note.movedM === null ? 'no move measured yet' : `moved ${note.movedM} m in ${note.overS} s (${note.kmh} km/h)`;
+  return `locations judged: ${moved}; ${needs}: ${note.reason}`;
+}
+
+/** The numbers behind the line, to filter on. */
 export function batchAttributes(target: TrackingTarget, samples: Sample[], notes: SampleNote[]): Attributes {
+  const note = keyNote(notes);
   const out: Attributes = {
     samples: samples.length,
-    moving: notes.filter((n) => n.verdict === 'moving').length,
-    standing: notes.filter((n) => n.verdict === 'standing').length,
-    unknown: notes.filter((n) => n.verdict === 'unknown').length,
-    alerts_silent: notes.filter((n) => n.reason === 'alert_silent').length,
-    alerts_loud: notes.filter((n) => n.reason === 'alert_loud').length,
-    speed_threshold_kmh: target.tracking.pause_speed_kmh,
-    sustain_min: target.tracking.pause_sustain_min,
-    repeat_min: target.tracking.driver_repeat_min,
-    pause_has_start_point: target.pause?.center != null,
+    too_coarse: notes.filter((n) => n.reason === 'too_coarse').length,
+    needed_m: Math.round(neededMeters(target.tracking)),
+    window_min: target.tracking.pause_sustain_min,
   };
-  const speeds = notes.map((n) => n.kmh).filter((k): k is number => k !== null);
-  if (speeds.length > 0) out.max_kmh = Math.max(...speeds);
+  if (note) out.reason = note.reason;
+  if (note?.movedM != null) {
+    out.moved_m = note.movedM;
+    out.over_s = note.overS ?? 0;
+    out.kmh = note.kmh ?? 0;
+  }
   const accuracies = samples.map((s) => s.accuracyM).filter((a): a is number => a !== null);
   if (accuracies.length > 0) {
     out.accuracy_best_m = Math.round(Math.min(...accuracies));
     out.accuracy_worst_m = Math.round(Math.max(...accuracies));
-  }
-  if (accuracies.length < samples.length) out.no_accuracy = samples.length - accuracies.length;
-  const last = notes[notes.length - 1];
-  if (last) {
-    out.reason = last.reason;
-    if (last.movingForS !== null) out.moving_for_s = last.movingForS;
-    if (last.runNetKmh !== null) out.run_net_kmh = last.runNetKmh;
   }
   const meters = metersFromPauseStart(target, samples[samples.length - 1]);
   if (meters !== null) out.from_pause_start_m = meters;

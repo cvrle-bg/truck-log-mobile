@@ -33,7 +33,7 @@ import {
   type TrackingTarget,
 } from './rules';
 import { isTarget, loadState, loadTarget, replaceTargetIf, saveStateIfTarget } from './store';
-import { batchAttributes, targetAttributes } from './trackingLog';
+import { batchAttributes, batchMessage, targetAttributes } from './trackingLog';
 
 export { LOCATION_TASK, ZONE_TASK };
 
@@ -257,7 +257,7 @@ async function onLocations(data: LocationData): Promise<void> {
       if (action.type === 'alert_driver') alerts.push(action.loud);
     }
   }
-  log.info({ source: 'os', area: 'tracking.location', message: 'locations judged', attributes: batchAttributes(target, samples, notes) });
+  log.info({ source: 'os', area: 'tracking.location', message: batchMessage(target, notes), attributes: batchAttributes(target, samples, notes) });
   // Compare-and-set: the fixes are saved only for the target they were read for; a target the app changed meanwhile
   // (or a session that ended, whose store was cleared) is left alone.
   if (!(await saveStateIfTarget(target, state))) {
