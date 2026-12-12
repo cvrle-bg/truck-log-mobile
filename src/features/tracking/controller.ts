@@ -163,7 +163,9 @@ export async function startLocationUpdates(): Promise<boolean> {
     accuracy: Location.Accuracy.Balanced,
     distanceInterval: 50,
     timeInterval: 30_000,
-    deferredUpdatesInterval: 60_000,
+    // expo-location holds fixes until they span this long, then hands them over at once: 60 s held the alert back
+    // up to a minute (owner 12.12.); 10 s keeps the task from waking for every fix.
+    deferredUpdatesInterval: 10_000,
     activityType: Location.ActivityType.AutomotiveNavigation,
     pausesUpdatesAutomatically: false,
     showsBackgroundLocationIndicator: true,

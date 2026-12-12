@@ -120,7 +120,7 @@ describe('zone task', () => {
       accuracy: Location.Accuracy.Balanced,
       distanceInterval: 50,
       timeInterval: 30_000,
-      deferredUpdatesInterval: 60_000,
+      deferredUpdatesInterval: 10_000,
       activityType: Location.ActivityType.AutomotiveNavigation,
       pausesUpdatesAutomatically: false,
       showsBackgroundLocationIndicator: true,
