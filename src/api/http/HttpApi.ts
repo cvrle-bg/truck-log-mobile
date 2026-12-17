@@ -40,8 +40,20 @@ export const TOKEN_REFRESH_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
 const LOGIN_PATH = '/login';
 const TWO_FACTOR_PATH = '/login/two-factor';
 const REFRESH_PATH = '/token/refresh';
+const LOGOUT_PATH = '/logout';
 /** A 401 on these is a refused sign-in, never an ended session. */
 const SIGN_IN_PATHS: readonly string[] = [LOGIN_PATH, TWO_FACTOR_PATH];
+/**
+ * Refresh failures that leave open whether the server swapped the token (no answer, a timeout, a gateway page, an answer
+ * without a token): the next call repeats the refresh first. An answer with a code (429, 422, …) swapped nothing.
+ */
+const UNCLEAR_REFRESH: readonly ErrorCode[] = ['network', 'unknown'];
+/**
+ * Refresh failures that say nothing about the token (no answer, a busy or blocked server): after a 401 for the stored
+ * token, the call fails as `network` and the session stays. Any other code is the server refusing the refresh outright,
+ * so that 401 stands.
+ */
+const PASSING_REFRESH: readonly ErrorCode[] = [...UNCLEAR_REFRESH, 'auth.throttled', 'server.error', 'access.denied'];
 
 /** One path segment: an id from a route param can never add `/`, `..` or `?` to the URL. */
 const segment = (value: string): string => encodeURIComponent(value);
@@ -128,12 +140,23 @@ export class HttpApi implements Api {
   private refreshing: Promise<void> | null = null;
   /** The last token swap a refresh made: a late 401 for `from` is re-sent only while `to` is still the stored token. */
   private lastRefresh: { from: string; to: string } | null = null;
+  /**
+   * The token whose refresh got no answer (TM-010): the server may have swapped it already, and keeps it for a repeated
+   * refresh only (TL-004). Memory only: after a restart the first 401 for it refreshes instead (see `send`).
+   */
+  private unfinishedRefresh: string | null = null;
+  /**
+   * Grows when a session ends or starts: a refresh that answers later writes nothing about the session it began in.
+   * The stored token alone cannot tell: a secure store that fails to clear keeps the signed-out token.
+   */
+  private session = 0;
 
   constructor(private readonly options: HttpApiOptions) {}
 
   private async request<T>(method: Method, route: string, opts: RequestOptions): Promise<T> {
     const queryString = new URLSearchParams(opts.query).toString();
     const path = buildPath(route, opts.params) + (queryString === '' ? '' : `?${queryString}`);
+    await this.finishRefresh(path, opts.area);
     const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
     const { header, traceId } = newTraceparent();
     const call: CallInfo = { method, route, area: opts.area, traceId, file: opts.file === true };
@@ -199,6 +222,7 @@ export class HttpApi implements Api {
       payload = JSON.stringify(body);
     }
 
+    const unfinishedAtSend = this.unfinishedRefresh;
     const started = Date.now();
     let response: Response;
     try {
@@ -223,13 +247,23 @@ export class HttpApi implements Api {
     // already have dropped the sent token); the refresh's own 401 never waits for itself. Only the swap a refresh made
     // counts: a token stored for any other reason (another login) is never used for a request sent with an older one.
     if (status === 401 && !resent && !SIGN_IN_PATHS.includes(path) && contentType.includes('application/json')) {
-      if (path !== REFRESH_PATH) {
+      const refresh = path === REFRESH_PATH;
+      if (!refresh) {
         await this.settleRefresh();
       }
-      const current = await this.options.tokens.get();
-      const swap = this.lastRefresh;
-      if (token !== null && swap !== null && swap.from === token && swap.to === current) {
+      let current = await this.options.tokens.get();
+      if (!refresh && token !== null && current === token) {
+        await this.refreshAfter401(call, token, unfinishedAtSend, httpFields(call, started, { status }));
+        current = await this.options.tokens.get();
+      }
+      if (this.swappedBy(token, current)) {
         return this.send<T>(call, path, traceparent, body, signal, true);
+      }
+      if (current !== null && current !== token) {
+        // A token no refresh of ours stored (another driver signed in): this answer says nothing about that session,
+        // which must not end, and the request is never re-sent with another driver's token. An empty store (the session
+        // ended meanwhile) still ends as an ended session below.
+        throw this.warnedError(call.area, 'unknown', '401 for a token no longer stored: the stored session stays', httpFields(call, started, { status }));
       }
     }
 
@@ -380,12 +414,105 @@ export class HttpApi implements Api {
     } catch (e) {
       log.error({ source: 'os', area: 'auth.token_clear', message: 'token store could not be cleared', cause: e });
     }
+    this.forgetRefreshes();
     log.setUser(null);
+  }
+
+  /** What refreshes left in memory belongs to the session that ends (or the one a sign-in replaces). */
+  private forgetRefreshes(): void {
+    this.session += 1;
+    this.unfinishedRefresh = null;
+    this.lastRefresh = null;
+  }
+
+  /** An error for the caller, logged here once (a refresh behind it logged its own failure). */
+  private warnedError(area: string, code: 'network' | 'unknown', message: string, http?: HttpFields): ApiError {
+    const error = new ApiError(code);
+    log.warn({ source: 'api', area, message, ...(http !== undefined ? { http } : {}), cause: error });
+    return error;
+  }
+
+  /**
+   * A 401 for the stored token: it may be one whose refresh answer was lost before the app restarted, which the server
+   * still takes for a refresh (TL-004). One refresh first; the caller re-sends the call only with the token it stored.
+   * Throws when the call must not go again: no answer or a busy server (`network`, the session stays) or an ended
+   * session (`auth.expired`). A refresh the server refused outright returns, and the 401 stands.
+   */
+  private async refreshAfter401(call: CallInfo, token: string, unfinishedAtSend: string | null, http: HttpFields): Promise<void> {
+    if (this.unfinishedRefresh === token && unfinishedAtSend !== token) {
+      // A refresh of this token went unanswered while this request was in flight: the next call repeats it; this one
+      // does not try again at once on the same bad link (the server allows few repeats, TL-004).
+      throw this.warnedError(call.area, 'network', '401 while the refresh went unanswered: the next call repeats it');
+    }
+    log.info({ source: 'api', area: call.area, message: '401 for the stored token: refresh first', http });
+    try {
+      await this.forceRefresh(token);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'auth.expired') {
+        throw e;
+      }
+      if (!(e instanceof ApiError) || PASSING_REFRESH.includes(e.code)) {
+        throw this.warnedError(call.area, 'network', '401 for the stored token, and the refresh failed: the session stays');
+      }
+      // The server refused the refresh outright: the 401 stands.
+    }
+  }
+
+  /** `current` is the token our own last refresh swapped `sent` for: a request sent with `sent` may go again with it. */
+  private swappedBy(sent: string | null, current: string | null): boolean {
+    const swap = this.lastRefresh;
+    return sent !== null && swap !== null && swap.from === sent && swap.to === current;
   }
 
   /** Lets a refresh in flight store (or drop) its token first, so its late answer never lands after a sign-in or sign-out. */
   private async settleRefresh(): Promise<void> {
     await this.refreshing?.catch(() => undefined);
+  }
+
+  /**
+   * Before a call (TM-010): a refresh whose answer never came is repeated first, with the old token, since the server
+   * takes that token for nothing else. While it fails, the call fails with its error and is never sent with the old
+   * token; a 401 to it ends the session. The call never fails with the refresh's own verdict on a request it did not
+   * make (an outbox drops a point the server refused with 422): no answer stays `network`, an ended session
+   * `auth.expired`, anything else is `unknown`. Sign-in calls and the refresh itself go as they are, and so does the
+   * logout: it must reach the server even while the refresh keeps failing (a token the server never swapped is still
+   * fully valid), and a 401 for it refreshes in `send`.
+   */
+  private async finishRefresh(path: string, area: string): Promise<void> {
+    const unfinished = this.unfinishedRefresh;
+    if (unfinished === null || path === REFRESH_PATH || path === LOGOUT_PATH || SIGN_IN_PATHS.includes(path)) {
+      return;
+    }
+    try {
+      await this.forceRefresh(unfinished);
+    } catch (e) {
+      if (e instanceof ApiError && (e.code === 'network' || e.code === 'auth.expired')) {
+        throw e;
+      }
+      throw this.warnedError(area, 'unknown', 'the refresh before this call failed');
+    }
+  }
+
+  /**
+   * A refresh of `expected` whatever its age. A refresh already in flight is awaited first (its error is this one's):
+   * it may have swapped the token already, or been an ordinary one that found the token not due yet, after which the
+   * forced refresh still runs. Nothing when `expected` is no longer the stored token.
+   */
+  private async forceRefresh(expected: string): Promise<void> {
+    while ((await this.options.tokens.get()) === expected) {
+      if (this.refreshing === null) {
+        return this.startRefresh(expected);
+      }
+      await this.refreshing;
+    }
+  }
+
+  /** The one refresh in flight (`refreshing`), so two callers never refresh at once; see `refreshToken` for `forced`. */
+  private startRefresh(forced: string | null = null): Promise<void> {
+    this.refreshing = this.refreshToken(forced).finally(() => {
+      this.refreshing = null;
+    });
+    return this.refreshing;
   }
 
   async login(email: string, password: string): Promise<LoginResult> {
@@ -415,6 +542,7 @@ export class HttpApi implements Api {
   }
 
   async loginTwoFactor(challenge: string, answer: TwoFactorAnswer): Promise<Driver> {
+    await this.settleRefresh();
     const device_name = await this.deviceName();
     const result = await this.request<{ token: string; driver: Driver }>('POST', TWO_FACTOR_PATH, {
       area: 'auth.two_factor', body: { challenge, ...answer, device_name },
@@ -427,6 +555,7 @@ export class HttpApi implements Api {
   }
 
   private async startSession(result: { token: string; driver: Driver }, area: string): Promise<Driver> {
+    this.forgetRefreshes();
     await this.options.tokens.set(result.token);
     log.setUser(result.driver.ulid);
     log.info({ source: 'app', area, message: 'logged in' });
@@ -434,15 +563,13 @@ export class HttpApi implements Api {
   }
 
   refreshTokenIfDue(): Promise<void> {
-    this.refreshing ??= this.refreshToken().finally(() => {
-      this.refreshing = null;
-    });
-    return this.refreshing;
+    return this.refreshing ?? this.startRefresh();
   }
 
-  private async refreshToken(): Promise<void> {
+  /** `forced`: refresh this token whatever its age, and nothing if another token is stored by then. */
+  private async refreshToken(forced: string | null = null): Promise<void> {
     try {
-      await this.refreshTokenNow();
+      await this.refreshTokenNow(forced);
     } catch (e) {
       // a request failure is already logged; a secure-store failure before or after it is not
       if (!isLogged(e)) {
@@ -452,26 +579,44 @@ export class HttpApi implements Api {
     }
   }
 
-  private async refreshTokenNow(): Promise<void> {
+  private async refreshTokenNow(forced: string | null): Promise<void> {
+    const session = this.session;
     const sent = await this.options.tokens.get();
-    if (!sent) {
+    if (!sent || (forced !== null && sent !== forced)) {
       return;
     }
-    const issuedAt = await this.options.tokens.issuedAt();
-    if (issuedAt !== null && Date.now() - issuedAt < TOKEN_REFRESH_AFTER_MS) {
-      return;
+    if (forced === null) {
+      const issuedAt = await this.options.tokens.issuedAt();
+      if (issuedAt !== null && Date.now() - issuedAt < TOKEN_REFRESH_AFTER_MS) {
+        return;
+      }
     }
-    const result = await this.request<{ token: string }>('POST', REFRESH_PATH, { area: 'auth.refresh' });
-    if (typeof result?.token !== 'string') {
-      // An answer without a token (already logged as a bad body): the old token stays.
-      throw new ApiError('unknown');
+    let result: { token: string };
+    try {
+      result = await this.request<{ token: string }>('POST', REFRESH_PATH, { area: 'auth.refresh' });
+      if (typeof result?.token !== 'string') {
+        // An answer without a token (already logged as a bad body): the old token stays, and counts as unfinished.
+        throw new ApiError('unknown');
+      }
+    } catch (e) {
+      // No answer, or one that tells nothing about the swap: the server may have swapped the token, so the next call
+      // repeats the refresh first. An answer with a code is a verdict (401: the session ended; 429, 422: no swap).
+      // Not after the session ended meanwhile: its token is no one's to repeat.
+      if (e instanceof ApiError && UNCLEAR_REFRESH.includes(e.code) && this.session === session) {
+        this.unfinishedRefresh = sent;
+      }
+      throw e;
     }
     if ((await this.options.tokens.get()) !== sent) {
       // The token was cleared or replaced meanwhile (a logout, another login): the answer is not for this session.
       log.info({ source: 'app', area: 'auth.refresh', message: 'refresh answer dropped' });
       return;
     }
+    // The server swapped the token: until the new one is stored, the swap counts as unfinished (a failing secure store
+    // leaves the old token, which the server takes for a refresh only).
+    this.unfinishedRefresh = sent;
     await this.options.tokens.set(result.token);
+    this.unfinishedRefresh = null;
     this.lastRefresh = { from: sent, to: result.token };
     log.info({ source: 'app', area: 'auth.refresh', message: 'token refreshed' });
   }
@@ -479,7 +624,7 @@ export class HttpApi implements Api {
   async logout(): Promise<void> {
     await this.settleRefresh();
     try {
-      await this.request<void>('POST', '/logout', { area: 'auth.logout' });
+      await this.request<void>('POST', LOGOUT_PATH, { area: 'auth.logout' });
     } catch (e) {
       // the token is dropped locally regardless; a request failure is already logged, a failure before it (secure store) is not
       if (!isLogged(e)) {

@@ -38,6 +38,12 @@ function setup(responder: (url: string, init: RequestInit) => Response | Promise
 }
 
 const headers = (c: Call) => c.init.headers as Record<string, string>;
+/** The Authorization header a fake server got. */
+const bearer = (init: RequestInit) => (init.headers as Record<string, string>).Authorization;
+/** Path and Bearer of each call, in order. */
+const sent = (calls: Call[]) => calls.map((c) => [c.url.replace('https://x.test/api/v1', ''), headers(c).Authorization]);
+/** The API's JSON 401. */
+const unauthenticated = () => json(401, { message: 'Unauthenticated.' });
 
 /** A promise the test settles by hand (a server answer held back). */
 function deferred<T>() {
@@ -48,6 +54,11 @@ function deferred<T>() {
 
 /** Lets every pending promise step run. */
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** Ticks until `condition` holds (at most 20 times). */
+async function until(condition: () => boolean): Promise<void> {
+  for (let i = 0; i < 20 && !condition(); i += 1) await tick();
+}
 
 describe('HttpApi token refresh', () => {
   const DAY = 24 * 60 * 60 * 1000;
@@ -204,22 +215,38 @@ describe('HttpApi token refresh', () => {
     queryClient.clear();
   });
 
-  it('a late 401 is not re-sent with a token that no refresh stored (e.g. another login)', async () => {
+  /** `call` is sent with `old`; another driver signs in (`other` stored, no refresh); then the 401 for `old` comes. */
+  async function lateAnswerAfterLogin(call: (api: HttpApi) => Promise<unknown> = (api) => api.cabin()) {
     const first = deferred<Response>();
     const { api, calls, tokens } = setup((url) => (url.endsWith('/cabin') && calls.length === 1 ? first.promise : json(200, { active: null })), 'old');
-    const late = api.cabin();
+    const late = call(api);
     late.catch(() => undefined);
     await tick();
     tokens.value = 'other';
-    first.resolve(json(401, { message: 'Unauthenticated.' }));
-    await expect(late).rejects.toMatchObject({ code: 'auth.expired' });
+    first.resolve(unauthenticated());
+    return { calls, tokens, late };
+  }
+
+  it('a late 401 is not re-sent with a token that no refresh stored (e.g. another login), and does not end that session', async () => {
+    const { calls, tokens, late } = await lateAnswerAfterLogin();
+    await expect(late).rejects.toMatchObject({ code: 'unknown' });
     expect(calls.filter((c) => c.url.endsWith('/cabin'))).toHaveLength(1);
     expect(tokens.value).toBe('other');
   });
 
-  it('a late 401 is not re-sent when the token a refresh stored was replaced since', async () => {
+  it('the driver signed in since is not signed out by the query cache', async () => {
+    const queryClient = createQueryClient({ queries: { retry: false } });
+    queryClient.setQueryData(['me'], { ulid: 'd2' });
+    const { tokens, late } = await lateAnswerAfterLogin((api) => queryClient.fetchQuery({ queryKey: ['cabin'], queryFn: () => api.cabin() }));
+    await expect(late).rejects.toMatchObject({ code: 'unknown' });
+    expect(queryClient.getQueryData(['me'])).toEqual({ ulid: 'd2' });
+    expect(tokens.value).toBe('other');
+    queryClient.clear();
+  });
+
+  it('a late 401 is not re-sent when the token a refresh stored was replaced since, and does not end that session', async () => {
     const { calls, tokens, late } = await lateAnswerAfterRelogin();
-    await expect(late).rejects.toMatchObject({ code: 'auth.expired' });
+    await expect(late).rejects.toMatchObject({ code: 'unknown' });
     expect(calls.filter((c) => c.url.endsWith('/cabin'))).toHaveLength(1);
     expect(tokens.value).toBe('tok2');
   });
@@ -315,6 +342,357 @@ describe('HttpApi token refresh', () => {
     const errors = events.filter((e) => e.severity === 'error');
     expect(errors).toHaveLength(1);
     expect(errors[0]).toMatchObject({ source: 'os', area: 'auth.refresh' });
+  });
+
+  /** TM-010. The server keeps the old token for a repeated refresh only (TL-004): every other call with it gets 401. */
+  describe('a refresh answer that never came', () => {
+    /**
+     * The first refresh (sent with `old`) gets no answer although the server swapped the token; every later refresh
+     * answers `later()`. The server takes `old` for a refresh only: any other call with it gets 401.
+     */
+    function lostAnswer(later: () => Response = refreshed) {
+      let refreshes = 0;
+      const { api, calls, tokens } = setup((url, init) => {
+        if (url.endsWith('/token/refresh')) {
+          refreshes += 1;
+          if (refreshes === 1) throw new TypeError('Network request failed');
+          return later();
+        }
+        if (url.endsWith('/login')) return json(200, { token: 'tok2', driver: { ulid: 'd2', name: 'Jovan' } });
+        if (bearer(init) === 'Bearer old') return unauthenticated();
+        return url.endsWith('/logout') ? new Response(null, { status: 204 }) : json(200, { active: null });
+      }, 'old');
+      return { api, calls, tokens };
+    }
+
+    it('the next call first repeats the refresh with the old token, then goes with the new one', async () => {
+      const { api, calls, tokens } = lostAnswer();
+      await expect(api.refreshTokenIfDue()).rejects.toMatchObject({ code: 'network' });
+      expect(tokens.value).toBe('old');
+      await expect(api.cabin()).resolves.toEqual({ active: null });
+      expect(sent(calls)).toEqual([['/token/refresh', 'Bearer old'], ['/token/refresh', 'Bearer old'], ['/cabin', 'Bearer new']]);
+      expect(tokens.value).toBe('new');
+    });
+
+    it('a 401 to the repeated refresh ends the session, and the call is never sent', async () => {
+      const { api, calls, tokens } = lostAnswer(unauthenticated);
+      await expect(api.refreshTokenIfDue()).rejects.toMatchObject({ code: 'network' });
+      await expect(api.cabin()).rejects.toMatchObject({ code: 'auth.expired' });
+      expect(tokens.value).toBeNull();
+      expect(calls.filter((c) => c.url.endsWith('/cabin'))).toHaveLength(0);
+    });
+
+    it('still no signal: the call fails as network without being sent with the old token, and the next call tries again', async () => {
+      let repeats = 0;
+      const { api, calls, tokens } = lostAnswer(() => {
+        repeats += 1;
+        if (repeats === 1) throw new TypeError('Network request failed');
+        return refreshed();
+      });
+      await expect(api.refreshTokenIfDue()).rejects.toMatchObject({ code: 'network' });
+      await expect(api.cabin()).rejects.toMatchObject({ code: 'network' });
+      expect(calls.filter((c) => c.url.endsWith('/cabin'))).toHaveLength(0);
+      expect(tokens.value).toBe('old');
+      await expect(api.cabin()).resolves.toEqual({ active: null });
+      expect(sent(calls).filter(([path]) => path === '/cabin')).toEqual([['/cabin', 'Bearer new']]);
+      expect(tokens.value).toBe('new');
+    });
+
+    it('calls at once wait for one repeated refresh', async () => {
+      const { api, calls } = lostAnswer();
+      await expect(api.refreshTokenIfDue()).rejects.toMatchObject({ code: 'network' });
+      await Promise.all([api.cabin(), api.cabin()]);
+      expect(calls.filter((c) => c.url.endsWith('/token/refresh'))).toHaveLength(2);
+      expect(sent(calls).filter(([path]) => path === '/cabin')).toEqual([['/cabin', 'Bearer new'], ['/cabin', 'Bearer new']]);
+    });
+
+    it('an answer without a token counts as lost too', async () => {
+      let refreshes = 0;
+      const { api, calls, tokens } = setup((url) => {
+        if (url.endsWith('/token/refresh')) {
+          refreshes += 1;
+          return refreshes === 1 ? json(200, {}) : refreshed();
+        }
+        return json(200, { active: null });
+      }, 'old');
+      await expect(api.refreshTokenIfDue()).rejects.toMatchObject({ code: 'unknown' });
+      await api.cabin();
+      expect(sent(calls)).toEqual([['/token/refresh', 'Bearer old'], ['/token/refresh', 'Bearer old'], ['/cabin', 'Bearer new']]);
+      expect(tokens.value).toBe('new');
+    });
+
+    it('logout goes at once; its 401 for the old token refreshes, and the new token is revoked', async () => {
+      const { api, calls, tokens } = lostAnswer();
+      await expect(api.refreshTokenIfDue()).rejects.toMatchObject({ code: 'network' });
+      await api.logout();
+      expect(sent(calls)).toEqual([
+        ['/token/refresh', 'Bearer old'], ['/logout', 'Bearer old'], ['/token/refresh', 'Bearer old'], ['/logout', 'Bearer new'],
+      ]);
+      expect(tokens.value).toBeNull();
+    });
+
+    it('logout still reaches the server when the refresh keeps failing, so a token it never swapped is revoked', async () => {
+      const { api, calls, tokens } = setup((url) => {
+        if (url.endsWith('/token/refresh')) throw new TypeError('Network request failed');
+        return new Response(null, { status: 204 });
+      }, 'old');
+      await expect(api.refreshTokenIfDue()).rejects.toMatchObject({ code: 'network' });
+      await api.logout();
+      expect(sent(calls)).toEqual([['/token/refresh', 'Bearer old'], ['/logout', 'Bearer old']]);
+      expect(tokens.value).toBeNull();
+    });
+
+    it('a login meanwhile revokes the new token first, then signs the other driver in', async () => {
+      const { api, calls, tokens } = lostAnswer();
+      await expect(api.refreshTokenIfDue()).rejects.toMatchObject({ code: 'network' });
+      await api.login('jovan@example.com', 'secret');
+      expect(sent(calls)).toEqual([
+        ['/token/refresh', 'Bearer old'], ['/logout', 'Bearer old'], ['/token/refresh', 'Bearer old'], ['/logout', 'Bearer new'],
+        ['/login', undefined],
+      ]);
+      expect(tokens.value).toBe('tok2');
+    });
+
+    it.each([
+      ['429', json(429, { code: 'auth.throttled', params: { seconds: 30 } })],
+      ['422', json(422, { code: 'validation.invalid', params: {} })],
+    ])('a refresh the server answered (%s) is no lost answer: the next call goes with the token at once', async (_status, answer) => {
+      const { api, calls } = setup((url) => (url.endsWith('/token/refresh') ? answer.clone() : json(200, { active: null })), 'old');
+      await expect(api.refreshTokenIfDue()).rejects.toBeInstanceOf(ApiError);
+      await api.cabin();
+      expect(sent(calls)).toEqual([['/token/refresh', 'Bearer old'], ['/cabin', 'Bearer old']]);
+    });
+
+    it.each([
+      ['403', json(403, { code: 'forbidden', params: {} })],
+      ['422', json(422, { code: 'validation.invalid', params: {} })],
+    ])('a repeated refresh refused with a code (%s) fails the call as unknown, so the outbox keeps its point', async (_status, answer) => {
+      const { api, calls } = lostAnswer(() => answer.clone());
+      await expect(api.refreshTokenIfDue()).rejects.toMatchObject({ code: 'network' });
+      await expect(api.cabin()).rejects.toMatchObject({ code: 'unknown' });
+      expect(sent(calls)).toEqual([['/token/refresh', 'Bearer old'], ['/token/refresh', 'Bearer old']]);
+    });
+
+    it('a sign-out forgets the unfinished refresh, and a refresh failing after it writes nothing back', async () => {
+      const memory = (api: HttpApi) => (api as unknown as { unfinishedRefresh: string | null }).unfinishedRefresh;
+      const { api } = lostAnswer();
+      await expect(api.refreshTokenIfDue()).rejects.toMatchObject({ code: 'network' });
+      expect(memory(api)).toBe('old');
+      await api.logout();
+      expect(memory(api)).toBeNull();
+
+      const gate = deferred<void>();
+      const logoutAnswer = deferred<Response>();
+      const late = setup(async (url) => {
+        if (url.endsWith('/logout')) return logoutAnswer.promise;
+        await gate.promise;
+        throw new TypeError('Network request failed');
+      }, 'old');
+      const out = late.api.logout();
+      await until(() => late.calls.length > 0);
+      const refresh = late.api.refreshTokenIfDue();
+      refresh.catch(() => undefined);
+      await until(() => late.calls.length >= 2);
+      logoutAnswer.resolve(new Response(null, { status: 204 }));
+      await out;
+      gate.resolve();
+      await expect(refresh).rejects.toMatchObject({ code: 'network' });
+      expect(memory(late.api)).toBeNull();
+    });
+
+    it('a new token that could not be stored counts as a lost answer', async () => {
+      let refreshes = 0;
+      const { api, calls, tokens } = setup((url, init) => {
+        if (url.endsWith('/token/refresh')) {
+          refreshes += 1;
+          return json(200, { token: refreshes === 1 ? 'lost' : 'new' });
+        }
+        return bearer(init) === 'Bearer new' ? json(200, { active: null }) : unauthenticated();
+      }, 'old');
+      const set = tokens.set;
+      let failed = false;
+      tokens.set = async (t: string) => {
+        if (!failed) {
+          failed = true;
+          throw new Error('keychain locked');
+        }
+        await set(t);
+      };
+      await expect(api.refreshTokenIfDue()).rejects.toThrow('keychain locked');
+      expect(tokens.value).toBe('old');
+      await expect(api.cabin()).resolves.toEqual({ active: null });
+      expect(sent(calls)).toEqual([['/token/refresh', 'Bearer old'], ['/token/refresh', 'Bearer old'], ['/cabin', 'Bearer new']]);
+    });
+  });
+
+  describe('a 401 for the token stored now (the app restarted after a lost refresh answer)', () => {
+    /** The server takes `old` only for a refresh; `new` for everything. */
+    function oldOnlyForRefresh(refresh: () => Response = refreshed) {
+      return setup((url, init) => {
+        if (url.endsWith('/token/refresh')) return refresh();
+        return bearer(init) === 'Bearer new' ? json(200, { active: null }) : unauthenticated();
+      }, 'old');
+    }
+
+    it('first refreshes with it, then re-sends the call once with the new token; nobody is signed out', async () => {
+      const queryClient = createQueryClient({ queries: { retry: false } });
+      queryClient.setQueryData(['me'], { ulid: 'd1' });
+      const { api, calls, tokens } = oldOnlyForRefresh();
+      await expect(queryClient.fetchQuery({ queryKey: ['cabin'], queryFn: () => api.cabin() })).resolves.toEqual({ active: null });
+      expect(sent(calls)).toEqual([['/cabin', 'Bearer old'], ['/token/refresh', 'Bearer old'], ['/cabin', 'Bearer new']]);
+      expect(tokens.value).toBe('new');
+      expect(queryClient.getQueryData(['me'])).toEqual({ ulid: 'd1' });
+      queryClient.clear();
+    });
+
+    it('a refused refresh ends the session, as before', async () => {
+      const { api, calls, tokens } = oldOnlyForRefresh(unauthenticated);
+      await expect(api.cabin()).rejects.toMatchObject({ code: 'auth.expired' });
+      expect(sent(calls)).toEqual([['/cabin', 'Bearer old'], ['/token/refresh', 'Bearer old']]);
+      expect(tokens.value).toBeNull();
+    });
+
+    it('a refresh with no answer fails the call as network, keeps the token, and the next call refreshes first', async () => {
+      let refreshes = 0;
+      const { api, calls, tokens } = oldOnlyForRefresh(() => {
+        refreshes += 1;
+        if (refreshes === 1) throw new TypeError('Network request failed');
+        return refreshed();
+      });
+      await expect(api.cabin()).rejects.toMatchObject({ code: 'network' });
+      expect(tokens.value).toBe('old');
+      await expect(api.cabin()).resolves.toEqual({ active: null });
+      expect(sent(calls)).toEqual([
+        ['/cabin', 'Bearer old'], ['/token/refresh', 'Bearer old'],
+        ['/token/refresh', 'Bearer old'], ['/cabin', 'Bearer new'],
+      ]);
+    });
+
+    it('a refresh answer without a token fails the call as network and keeps the token', async () => {
+      const { api, calls, tokens } = oldOnlyForRefresh(() => json(200, {}));
+      await expect(api.cabin()).rejects.toMatchObject({ code: 'network' });
+      expect(sent(calls)).toEqual([['/cabin', 'Bearer old'], ['/token/refresh', 'Bearer old']]);
+      expect(tokens.value).toBe('old');
+    });
+
+    it('a re-sent call that gets 401 again ends the session', async () => {
+      const { api, calls, tokens } = setup((url) => (url.endsWith('/token/refresh') ? refreshed() : unauthenticated()), 'old');
+      await expect(api.cabin()).rejects.toMatchObject({ code: 'auth.expired' });
+      expect(sent(calls)).toEqual([['/cabin', 'Bearer old'], ['/token/refresh', 'Bearer old'], ['/cabin', 'Bearer new']]);
+      expect(tokens.value).toBeNull();
+    });
+
+    it('another driver signs in while that refresh runs: the call is not re-sent with their token, and their session stays', async () => {
+      const refresh = deferred<Response>();
+      const { api, calls, tokens } = setup((url, init) => {
+        if (url.endsWith('/token/refresh')) return refresh.promise;
+        return bearer(init) === 'Bearer old' ? unauthenticated() : json(200, { active: null });
+      }, 'old');
+      const call = api.cabin();
+      call.catch(() => undefined);
+      await until(() => calls.some((c) => c.url.endsWith('/token/refresh')));
+      tokens.value = 'other';
+      refresh.resolve(refreshed());
+      await expect(call).rejects.toMatchObject({ code: 'unknown' });
+      expect(calls.filter((c) => c.url.endsWith('/cabin'))).toHaveLength(1);
+      expect(tokens.value).toBe('other');
+    });
+
+    it('a session that really ended: every call in flight gets auth.expired, none an unknown error', async () => {
+      const { api, tokens } = setup(() => unauthenticated(), 'old');
+      const results = await Promise.allSettled([api.cabin(), api.cabin()]);
+      expect(results.map((r) => (r.status === 'rejected' ? (r.reason as ApiError).code : r.status))).toEqual(['auth.expired', 'auth.expired']);
+      expect(tokens.value).toBeNull();
+    });
+
+    it.each([
+      ['403', json(403, { code: 'forbidden', params: {} })],
+      ['422', json(422, { code: 'validation.invalid', params: {} })],
+    ])('a refresh the server refuses outright (%s): that 401 stands and the session ends', async (_status, answer) => {
+      const { api, tokens } = oldOnlyForRefresh(() => answer.clone());
+      await expect(api.cabin()).rejects.toMatchObject({ code: 'auth.expired' });
+      expect(tokens.value).toBeNull();
+    });
+
+    it.each([
+      ['429', json(429, { code: 'auth.throttled', params: { seconds: 30 } })],
+      ['500', json(500, { code: 'server.error', params: {} })],
+    ])('a busy server (%s) fails the call as network and the session stays', async (_status, answer) => {
+      const { api, calls, tokens } = oldOnlyForRefresh(() => answer.clone());
+      await expect(api.cabin()).rejects.toMatchObject({ code: 'network' });
+      expect(sent(calls)).toEqual([['/cabin', 'Bearer old'], ['/token/refresh', 'Bearer old']]);
+      expect(tokens.value).toBe('old');
+    });
+
+    it('a 401 while an ordinary refresh goes unanswered: the call fails as network, with no second refresh on that link', async () => {
+      const gate = deferred<void>();
+      const { api, calls, tokens } = setup(async (url) => {
+        if (!url.endsWith('/token/refresh')) return unauthenticated();
+        await gate.promise;
+        throw new TypeError('Network request failed');
+      }, 'old');
+      const refresh = api.refreshTokenIfDue();
+      refresh.catch(() => undefined);
+      await until(() => calls.length > 0);
+      const call = api.cabin();
+      call.catch(() => undefined);
+      await until(() => calls.length >= 2);
+      await tick();
+      gate.resolve();
+      await expect(call).rejects.toMatchObject({ code: 'network' });
+      await expect(refresh).rejects.toMatchObject({ code: 'network' });
+      expect(sent(calls)).toEqual([['/token/refresh', 'Bearer old'], ['/cabin', 'Bearer old']]);
+      expect(tokens.value).toBe('old');
+    });
+
+    it('an ordinary refresh that found the token young does not stop the forced one', async () => {
+      const gate = deferred<void>();
+      const { api, calls, tokens } = oldOnlyForRefresh();
+      tokens.issued = Date.now();
+      tokens.issuedAt = async () => {
+        await gate.promise;
+        return tokens.issued;
+      };
+      const ordinary = api.refreshTokenIfDue();
+      const call = api.cabin();
+      await until(() => calls.length > 0);
+      await tick();
+      gate.resolve();
+      await ordinary;
+      await expect(call).resolves.toEqual({ active: null });
+      expect(sent(calls)).toEqual([['/cabin', 'Bearer old'], ['/token/refresh', 'Bearer old'], ['/cabin', 'Bearer new']]);
+    });
+  });
+
+  describe('a refresh racing a sign-in', () => {
+    it('loginTwoFactor waits for a refresh in flight before it signs in', async () => {
+      const refresh = deferred<Response>();
+      const { api, calls, tokens } = setup((url) => {
+        if (url.endsWith('/token/refresh')) return refresh.promise;
+        return json(200, { token: 'tok-2fa', driver: { ulid: 'd2', name: 'Jovan' } });
+      }, 'old');
+      const ordinary = api.refreshTokenIfDue();
+      ordinary.catch(() => undefined);
+      await until(() => calls.length > 0);
+      const signIn = api.loginTwoFactor('c40', { code: '123456' });
+      for (let i = 0; i < 5; i += 1) await tick();
+      expect(calls.map((c) => new URL(c.url).pathname)).toEqual(['/api/v1/token/refresh']);
+      refresh.resolve(unauthenticated());
+      await expect(signIn).resolves.toMatchObject({ ulid: 'd2' });
+      expect(tokens.value).toBe('tok-2fa');
+    });
+
+    it("a refresh's late 401 after another token was stored does not end that session", async () => {
+      const refresh = deferred<Response>();
+      const { api, calls, tokens } = setup(() => refresh.promise, 'old');
+      const ordinary = api.refreshTokenIfDue();
+      ordinary.catch(() => undefined);
+      await until(() => calls.length > 0);
+      tokens.value = 'other';
+      refresh.resolve(unauthenticated());
+      await expect(ordinary).rejects.toMatchObject({ code: 'unknown' });
+      expect(tokens.value).toBe('other');
+    });
   });
 });
 
