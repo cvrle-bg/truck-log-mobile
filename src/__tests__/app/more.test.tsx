@@ -350,7 +350,7 @@ describe('Requests', () => {
       const [title, message] = alert.mock.calls[0];
       expect(title).toBe('Leave company');
       expect(message).toContain('Leave Petrović Transport d.o.o.? You will be unassigned from your vehicle.');
-      expect(message).toContain('You have a trip on the road (TR-2026-0142). Tell the company before you leave: the trip stays with you until they hand it to another driver.');
+      expect(message).toContain('You have a trip on the road (6046059 · TR-2026-0142). Tell the company before you leave: the trip stays with you until they hand it to another driver.');
     });
 
     it('no trip on the road: the alert has no trip warning', async () => {

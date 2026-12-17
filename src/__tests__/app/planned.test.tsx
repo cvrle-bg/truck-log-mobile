@@ -29,7 +29,7 @@ describe('planned trips list', () => {
     expect(screen.getByText('TR-2026-0151 · BG 1234-AB')).toBeOnTheScreen();
     expect(screen.getByText('Subotica → Budimpešta')).toBeOnTheScreen();
     expect(screen.getByText('Niš → Sofija')).toBeOnTheScreen();
-    expect(screen.getByText('TR-2026-0157 · BG 9876-CD')).toBeOnTheScreen();
+    expect(screen.getByText('5931087 · TR-2026-0157 · BG 9876-CD')).toBeOnTheScreen();
     expect(screen.getAllByText('Accepted')).toHaveLength(2);
     expect(screen.getAllByText('Awaiting your answer')).toHaveLength(1);
     expect(within(screen.getByTestId('back-to-drive')).getByText('Beograd → München')).toBeOnTheScreen();
@@ -115,6 +115,22 @@ describe('planned trip detail', () => {
     expect(screen.getByText('Horgoš – Röszke')).toBeOnTheScreen();
     expect(screen.getByText('Temperatura u prikolici 15–25 °C.')).toBeOnTheScreen();
     expect(screen.getByTestId('planned-plates')).toHaveTextContent('Vehicle: BG 1234-AB · Trailer: BG 567-PR');
+  });
+
+  it('a trip with an order number shows it in bold above our number, and in the title', async () => {
+    await renderPlannedRoutes('on_the_road', `/planned/${NIS}`);
+
+    expect(await screen.findByText('5931087')).toBeOnTheScreen();
+    expect(screen.getByText('TR-2026-0157')).toBeOnTheScreen();
+    expect(headerTitles()).toContain('5931087');
+  });
+
+  it('a trip without an order number shows our number alone, also in the title', async () => {
+    await renderPlannedRoutes('no_trip', `/planned/${NOVI_SAD}`);
+
+    expect(await screen.findByText('TR-2026-0151')).toBeOnTheScreen();
+    expect(screen.queryByTestId('trip-client-reference')).not.toBeOnTheScreen();
+    expect(headerTitles()).toContain('TR-2026-0151');
   });
 
   it('a trip without a truck shows the details with Vozilo: Nema', async () => {
@@ -320,6 +336,12 @@ describe('decline sheet', () => {
     expect(getPathname()).toBe('/planned/reject');
     expect(screen.getByText('Decline this trip?')).toBeOnTheScreen();
     expect(await screen.findByText('TR-2026-0151 · Novi Sad → Beč')).toBeOnTheScreen();
+  });
+
+  it('names a trip with an order number by that number first', async () => {
+    await renderPlannedRoutes('on_the_road', `/planned/reject?trip=${NIS}`);
+
+    expect(await screen.findByText('5931087 · TR-2026-0157 · Niš → Sofija')).toBeOnTheScreen();
   });
 
   it('keeps Send disabled under 3 characters and enables it at 3', async () => {

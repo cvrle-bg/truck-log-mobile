@@ -92,7 +92,7 @@ describe('complete trip screen', () => {
     expect(await screen.findByText('IMG_0042.jpg')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Complete' })).toBeEnabled();
     await fireEvent.press(screen.getByRole('button', { name: 'Complete' }));
-    expect(Alert.alert).toHaveBeenCalledWith('Complete trip', 'Mark TR-2026-0142 (Beograd → München) as completed?', expect.any(Array));
+    expect(Alert.alert).toHaveBeenCalledWith('Complete trip', 'Mark 6046059 · TR-2026-0142 (Beograd → München) as completed?', expect.any(Array));
     pressAlertButton('Complete');
 
     await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));

@@ -4,6 +4,7 @@ import { ActivityIndicator, StyleSheet, Text } from 'react-native';
 import { errorText } from '@/api/errors';
 import { usePlanned } from '@/api/queries';
 import { BackToDrive } from '@/features/planned/BackToDrive';
+import { referenceLabel } from '@/features/trip/tripReference';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
 import { ListRow } from '@/ui/ListRow';
@@ -11,7 +12,7 @@ import { ListSection } from '@/ui/ListSection';
 import { Screen } from '@/ui/Screen';
 import { useColors } from '@/ui/theme';
 
-/** Trips assigned to the driver that have not started: name, reference · plate, accepted or waiting for an answer. */
+/** Trips assigned to the driver that have not started: name, order number · reference · plate, accepted or waiting for an answer. */
 export default function PlannedScreen() {
   const t = useT();
   const colors = useColors();
@@ -48,7 +49,7 @@ export default function PlannedScreen() {
               key={trip.ulid}
               testID={`planned-${trip.ulid}`}
               title={trip.name}
-              subtitle={`${trip.reference} · ${trip.vehicle?.registration_plate ?? t('None')}`}
+              subtitle={`${referenceLabel(trip)} · ${trip.vehicle?.registration_plate ?? t('None')}`}
               value={trip.accepted_at ? t('Accepted') : t('Awaiting your answer')}
               icon={trip.accepted_at ? 'check' : undefined}
               onPress={() => router.push({ pathname: '/planned/[ulid]', params: { ulid: trip.ulid } })}

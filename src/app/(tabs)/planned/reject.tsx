@@ -6,6 +6,7 @@ import { errorText } from '@/api/errors';
 import { isUlid } from '@/api/ids';
 import { queryKeys, useApiMutation, useTrip } from '@/api/queries';
 import { haptic } from '@/device/haptics';
+import { referenceLabel } from '@/features/trip/tripReference';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
 import { CloseButton } from '@/ui/CloseButton';
@@ -57,7 +58,7 @@ export default function RejectTripSheet() {
         </Text>
         <CloseButton testID="close-reject" onPress={() => router.back()} />
       </View>
-      {trip ? <Text style={[styles.subtitle, { color: colors.secondaryText }]}>{`${trip.reference} · ${trip.name}`}</Text> : null}
+      {trip ? <Text style={[styles.subtitle, { color: colors.secondaryText }]}>{`${referenceLabel(trip)} · ${trip.name}`}</Text> : null}
       <Text style={[styles.hint, { color: colors.secondaryText }]}>{t('The owner will be told and the trip goes back to them. This cannot be undone.')}</Text>
       <TextInput
         testID="reject-reason"

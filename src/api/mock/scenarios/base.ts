@@ -108,14 +108,14 @@ function stop(key: string, n: number, type: TripStop['type'], s: Omit<TripStop, 
 }
 
 interface TripInput {
-  key: string; n: number; name: string; reference: string; vehicle: Vehicle; trailer: Vehicle | null;
+  key: string; n: number; name: string; reference: string; clientReference?: string; vehicle: Vehicle; trailer: Vehicle | null;
   stops: TripStop[]; cargo: Cargo; accepted: boolean; startBlock: Trip['start_block']; now: Date;
 }
 
 function plannedTrip(i: TripInput): Trip {
   const statuses = buildStatuses(i.key, [], i.now);
   return {
-    ulid: uid(i.key, i.n), name: i.name, reference: i.reference, vehicle: i.vehicle, trailer: i.trailer,
+    ulid: uid(i.key, i.n), name: i.name, reference: i.reference, client_reference: i.clientReference ?? null, vehicle: i.vehicle, trailer: i.trailer,
     is_active: false, completed_at: null, accepted_at: i.accepted ? hoursAgo(i.now, 5) : null,
     statuses, stops: i.stops, cargo: i.cargo, cmr: null, open_pause: null,
     next_status_ulid: null, current_status_ulid: null, cmr_required_to_complete: false, can_complete: false, start_block: i.startBlock,
@@ -146,7 +146,7 @@ export function suboticaBudimpesta(now: Date, startBlock: Trip['start_block']): 
 
 function nisSofija(now: Date): Trip {
   return plannedTrip({
-    key: 'NISS', n: 1, name: 'Niš → Sofija', reference: 'TR-2026-0157', vehicle: OTHER_TRUCK, trailer: null, accepted: true,
+    key: 'NISS', n: 1, name: 'Niš → Sofija', reference: 'TR-2026-0157', clientReference: '5931087', vehicle: OTHER_TRUCK, trailer: null, accepted: true,
     startBlock: { code: 'trip.not_behind_truck', params: { plate: 'BG 9876-CD' } }, now,
     stops: [
       stop('NISS', 1, 'pickup', { company: 'Gumins d.o.o.', country: 'Srbija', city: 'Niš', address: 'Bulevar Nikole Tesle 70', appointment_at: tomorrowAt(new Date(now.getTime() + DAY), 'Europe/Belgrade', 8), timezone: 'Europe/Belgrade', coords: { lat: 43.3209, lng: 21.8958 } }),
@@ -161,7 +161,7 @@ export function activeTrip(now: Date, reachedMinutesAgo: number[], places: (stri
   const statuses = buildStatuses('BGMU', reachedMinutesAgo.map((m, i) => ({ minutesAgo: m, place: places[i] ?? null })), now);
   const reachedCount = reachedMinutesAgo.length;
   return {
-    ulid: uid('BGMU', 1), name: 'Beograd → München', reference: 'TR-2026-0142', vehicle: TRUCK, trailer: TRAILER,
+    ulid: uid('BGMU', 1), name: 'Beograd → München', reference: 'TR-2026-0142', client_reference: '6046059', vehicle: TRUCK, trailer: TRAILER,
     is_active: true, completed_at: null, accepted_at: daysAgo(now, 2), statuses,
     stops: [
       stop('BGMU', 1, 'pickup', { company: 'Auto Delovi Srbija d.o.o.', country: 'Srbija', city: 'Beograd', address: 'Autoput za Zagreb 22', appointment_at: hoursAgo(now, 11), timezone: 'Europe/Belgrade', coords: { lat: 44.8125, lng: 20.4012 } }),

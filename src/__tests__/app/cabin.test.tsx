@@ -33,11 +33,27 @@ async function renderCabin(scenario: Parameters<typeof renderTripRoutes>[0] = 'o
 }
 
 describe('cabin: on the road', () => {
+  it('a trip without an order number shows our number alone, also from a server that does not send the field', async () => {
+    await renderCabin('on_the_road', async (api) => {
+      const cabin = api.cabin.bind(api);
+      jest.spyOn(api, 'cabin').mockImplementation(async () => {
+        const data = await cabin();
+        if (!data.active) return data;
+        const { client_reference: _, ...active } = data.active;
+        return { ...data, active };
+      });
+    });
+
+    expect(screen.getByText('TR-2026-0142')).toBeOnTheScreen();
+    expect(screen.queryByTestId('trip-client-reference')).not.toBeOnTheScreen();
+  });
+
   it('shows the trip, plates, ticked statuses with time and place, the next one as a button and the rest dimmed', async () => {
     await renderCabin();
 
     expect(headerTitles()).toContain('Toura');
     expect(screen.getByText('Beograd → München')).toBeOnTheScreen();
+    expect(screen.getByTestId('trip-client-reference')).toHaveTextContent('6046059');
     expect(screen.getByText('TR-2026-0142')).toBeOnTheScreen();
     expect(screen.getByText('Vehicle: BG 1234-AB · Trailer: BG 567-PR')).toBeOnTheScreen();
     expect(screen.getAllByTestId(/^status-reached-/)).toHaveLength(3);
