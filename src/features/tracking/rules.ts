@@ -5,9 +5,27 @@ export interface TrackingTarget {
   tripUlid: Ulid;
   /** Only a pause whose kind has alerts_on_movement; center = where it started. */
   pause: { ulid: Ulid; startedAt: Iso; center: Coords | null } | null;
-  /** Only a standing status with a recorded point. */
+  /**
+   * Only a standing status (loading, at the border, …) with a recorded point; center = where it was marked. The name
+   * `fence` stays from the old status circle: phones keep this target stored between task runs.
+   */
   fence: { statusUlid: Ulid; center: Coords } | null;
   tracking: Tracking;
+}
+
+/**
+ * What the movement rule watches, by kind (owner 18.12.: a pause and a status must never mix). The pause when one is
+ * watched; the standing status only when no pause is (a running pause holds the trip, and one drive gets one alert).
+ * Both share only the measuring and the repeat; the alert text, the report and what ends the watch differ by kind.
+ */
+export type Watch =
+  | { kind: 'pause'; ulid: Ulid; center: Coords | null }
+  | { kind: 'status'; ulid: Ulid; center: Coords };
+
+export function watchOf(target: TrackingTarget): Watch | null {
+  if (target.pause) return { kind: 'pause', ulid: target.pause.ulid, center: target.pause.center };
+  if (target.fence) return { kind: 'status', ulid: target.fence.statusUlid, center: target.fence.center };
+  return null;
 }
 
 /** `accuracyM`: the fix's radius of uncertainty in meters; null = the system gave none. */
@@ -16,34 +34,36 @@ export interface Sample { at: number; coords: Coords; speedMps: number | null; a
 /** A recent precise fix kept to measure the distance against. It holds a position: never logged. */
 export interface Fix { at: number; lat: number; lng: number; accuracyM: number | null }
 
+/** The state of one watch: a change of what is watched (watchKey) resets all of it. */
 export interface TrackingState {
-  /** `${tripUlid}|${pause?.ulid ?? ''}`; a change resets the pause fields below. */
-  pauseKey: string;
-  /** `${tripUlid}|${fence?.statusUlid ?? ''}`; a change resets only `fenceReminded`. */
-  fenceKey: string;
-  /** The phone left the pause's zone: location updates run from then on. */
-  pauseLeftZone: boolean;
+  /** `watchKeyOf(target)`: the trip and the pause or the status; a change resets the fields below. */
+  watchKey: string;
+  /** The phone left the watch's zone: location updates run from then on. */
+  leftZone: boolean;
   /** Recent precise fixes (at most MAX_FIXES, none older than pause_sustain_min), oldest first. */
   fixes: Fix[];
   lastDriverAlertAt: number | null;
-  /** The report to send. */
+  /** The report to send; only a pause has one (a status's event waits for the server, TL-019). */
   movement: { detectedAt: number; coords: Coords; speedKmh: number } | null;
   /** Set by the caller once the report was handed to the outbox (which sends and retries it); the rules never set it. */
   movementSent: boolean;
-  fenceReminded: boolean;
-  /** When the location task last asked the server whether the pause still runs (ms); the rules never set it. */
+  /** When the location task last asked the server whether the watch still holds (ms); the rules never set it. */
   serverCheckAt: number | null;
 }
 
 export interface Region { identifier: string; latitude: number; longitude: number; radius: number; notifyOnEnter: false; notifyOnExit: true }
 
-/** `first`: the pause's first alert (the server is asked before it whether the pause still runs). */
-export type Action = { type: 'alert_driver'; first: boolean } | { type: 'report_movement' } | { type: 'fence_reminder' } | { type: 'start_location' };
+/** `first`: the watch's first alert (the server is asked before it whether it still holds); `watch`: whose alert it is. */
+export type Action = { type: 'alert_driver'; first: boolean; watch: Watch['kind'] } | { type: 'report_movement' } | { type: 'start_location' };
 
 export const STANDING_STATUSES: StatusKindCode[] = ['awaiting_loading', 'loading', 'at_border', 'awaiting_unloading', 'unloading'];
 
-/** The pause zone's radius: large enough for the system to see a crossing reliably, small enough to notice a truck that drives off. */
-export const PAUSE_ZONE_M = 300;
+/**
+ * The zone around where the pause started or the status was marked: large enough for the system to see a crossing
+ * reliably, small enough to notice a truck that drives off. Leaving it only starts the location updates; the distance
+ * rule decides. (The status's own `static_fence_m` circle is gone, owner 14.12.: a yard or a queue must not alert.)
+ */
+export const ZONE_M = 300;
 
 const MIN_MS = 60_000;
 /** Only a fix at least this precise counts: a coarse Wi-Fi or cell fix jumps hundreds of meters while the truck stands. */
@@ -56,45 +76,61 @@ export const MAX_PLAUSIBLE_KMH = 160;
 export const MAX_REPORT_SPEED_KMH = 1000;
 const EARTH_RADIUS_M = 6_371_000;
 
-/** The trip and pause a target watches: the same key means the same pause (its centre or the status may differ). */
-export const pauseKeyOf = (t: TrackingTarget): string => `${t.tripUlid}|${t.pause?.ulid ?? ''}`;
-const fenceKeyOf = (t: TrackingTarget): string => `${t.tripUlid}|${t.fence?.statusUlid ?? ''}`;
+/**
+ * What a target watches, as a key: the same key means the same watch (its centre may differ). A pause keeps the key
+ * older app versions stored (`trip|pause`), so an update during a pause keeps its state; a status's key is marked.
+ */
+export function watchKeyOf(target: TrackingTarget): string {
+  const watch = watchOf(target);
+  if (!watch) return `${target.tripUlid}|`;
+  return watch.kind === 'pause' ? `${target.tripUlid}|${watch.ulid}` : `${target.tripUlid}|status:${watch.ulid}`;
+}
+
+const zoneIdOf = (watch: Watch): string => `${watch.kind}:${watch.ulid}`;
 
 const EMPTY_STATE: TrackingState = {
-  pauseKey: '',
-  fenceKey: '',
-  pauseLeftZone: false,
+  watchKey: '',
+  leftZone: false,
   fixes: [],
   lastDriverAlertAt: null,
   movement: null,
   movementSent: false,
-  fenceReminded: false,
   serverCheckAt: null,
 };
 
-/** The state with the parts whose key changed reset: a new pause resets the pause fields, a new fence only `fenceReminded`. */
+/** A state as older app versions stored it: pause fields, and a status reminder that is gone. */
+type LegacyState = Partial<TrackingState> & { pauseKey?: string; pauseLeftZone?: boolean; fenceKey?: string; fenceReminded?: boolean };
+
+/** A state stored by an app version before TM-009 (it has no watchKey). */
+export function isLegacyState(state: TrackingState): boolean {
+  return typeof (state as LegacyState).watchKey !== 'string';
+}
+
+/** A stored state read as this version's, whichever version stored it (a pause's key and zone flag carry over). */
+function fromStored(state: TrackingState): TrackingState {
+  if (!isLegacyState(state)) return state;
+  const { pauseKey, pauseLeftZone, fenceKey: _fenceKey, fenceReminded: _fenceReminded, ...rest } = state as LegacyState;
+  return { ...EMPTY_STATE, ...rest, watchKey: pauseKey ?? '', leftZone: pauseLeftZone ?? false };
+}
+
+/** The state for what `target` watches: kept while it watches the same thing, otherwise reset (owner 18.12.: nothing carries over between a pause and a status). */
 export function syncState(target: TrackingTarget, state: TrackingState): TrackingState {
-  const pauseKey = pauseKeyOf(target);
-  const fenceKey = fenceKeyOf(target);
-  let next = state;
-  if (state.pauseKey !== pauseKey) {
-    next = {
-      ...next,
-      pauseKey,
-      pauseLeftZone: false,
-      fixes: [],
-      lastDriverAlertAt: null,
-      movement: null,
-      movementSent: false,
-      serverCheckAt: null,
-    };
-  }
-  if (state.fenceKey !== fenceKey) next = { ...next, fenceKey, fenceReminded: false };
-  return next;
+  const current = fromStored(state);
+  const watchKey = watchKeyOf(target);
+  return current.watchKey === watchKey ? current : { ...EMPTY_STATE, watchKey };
 }
 
 export function initialState(target: TrackingTarget): TrackingState {
   return syncState(target, EMPTY_STATE);
+}
+
+/**
+ * Whether the trip's standing status may be watched: a pause is one thing, the time in a status another (owner
+ * 20.12.), so only when no pause is open, or the open one is the pause watched (the status waits beside it to take over
+ * once it ends). A pause without movement alerts (towed) is never watched, so its status is not either.
+ */
+export function statusWatchable(openPause: { ulid: Ulid } | null | undefined, watchedPause: { ulid: Ulid } | null): boolean {
+  return openPause == null || openPause.ulid === watchedPause?.ulid;
 }
 
 /**
@@ -108,43 +144,36 @@ export function targetAfterCabin(target: TrackingTarget, cabin: Cabin): Tracking
     return null;
   }
   const pause = target.pause && trip.open_pause?.ulid === target.pause.ulid ? target.pause : null;
-  const fence = target.fence && trip.current_status_ulid === target.fence.statusUlid ? target.fence : null;
+  const fence = statusWatchable(trip.open_pause, pause) && target.fence && trip.current_status_ulid === target.fence.statusUlid ? target.fence : null;
   if (!pause && !fence) {
     return null;
   }
   return pause === target.pause && fence === target.fence ? target : { ...target, pause, fence };
 }
 
-/** `pause:<ulid>` (PAUSE_ZONE_M around pause.center, when there is one) and `status:<ulid>` (static_fence_m around fence.center). */
+/** One zone, ZONE_M around the watch's centre: `pause:<ulid>` or `status:<ulid>`; none for a pause without a centre. */
 export function regionsFor(target: TrackingTarget): Region[] {
-  const regions: Region[] = [];
-  if (target.pause?.center) {
-    const { lat, lng } = target.pause.center;
-    regions.push({ identifier: `pause:${target.pause.ulid}`, latitude: lat, longitude: lng, radius: PAUSE_ZONE_M, notifyOnEnter: false, notifyOnExit: true });
-  }
-  if (target.fence) {
-    const { lat, lng } = target.fence.center;
-    regions.push({ identifier: `status:${target.fence.statusUlid}`, latitude: lat, longitude: lng, radius: target.tracking.static_fence_m, notifyOnEnter: false, notifyOnExit: true });
-  }
-  return regions;
+  const watch = watchOf(target);
+  if (!watch?.center) return [];
+  const { lat, lng } = watch.center;
+  return [{ identifier: zoneIdOf(watch), latitude: lat, longitude: lng, radius: ZONE_M, notifyOnEnter: false, notifyOnExit: true }];
 }
 
-/** The system saw the phone leave a zone. */
+/** The system saw the phone leave a zone: the watch's own zone starts the location updates; any other zone is stale. */
 export function onZoneExit(target: TrackingTarget, state: TrackingState, identifier: string): { state: TrackingState; actions: Action[] } {
   const current = syncState(target, state);
-  if (target.fence && identifier === `status:${target.fence.statusUlid}` && !current.fenceReminded) {
-    return { state: { ...current, fenceReminded: true }, actions: [{ type: 'fence_reminder' }] };
-  }
-  if (target.pause && identifier === `pause:${target.pause.ulid}`) {
-    return { state: { ...current, pauseLeftZone: true }, actions: [{ type: 'start_location' }] };
+  const watch = watchOf(target);
+  if (watch && identifier === zoneIdOf(watch)) {
+    return { state: { ...current, leftZone: true }, actions: [{ type: 'start_location' }] };
   }
   return { state: current, actions: [] };
 }
 
-/** Location updates run only for a pause target whose zone was left, or that has no center to draw a zone around. */
+/** Location updates run only once the watch's zone was left, or for a pause that has no centre to draw a zone around. */
 export function needsLocationUpdates(target: TrackingTarget, state: TrackingState): boolean {
-  if (!target.pause) return false;
-  return state.pauseLeftZone || target.pause.center === null;
+  const watch = watchOf(target);
+  if (!watch) return false;
+  return syncState(target, state).leftZone || watch.center === null;
 }
 
 export function distanceMeters(a: Coords, b: Coords): number {
@@ -207,7 +236,7 @@ function keepFix(fixes: Fix[], sample: Sample, windowMs: number): Fix[] {
  * Holds no position: distances, times and the fix's accuracy only.
  */
 export type SampleReason =
-  | 'no_pause' // only a standing status is watched: samples are not judged
+  | 'nothing_watched' // no pause and no standing status: samples are not judged
   | 'too_coarse' // the fix is worse than PRECISE_FIX_M (or has no accuracy): it proves nothing
   | 'not_far_enough' // precise, but not neededMeters within pause_sustain_min (yet)
   | 'alerted_repeat_not_due' // driving, already alerted; the loud repeat waits for driver_repeat_min
@@ -228,15 +257,17 @@ export interface SampleNote {
 /**
  * The truck drives when precise fixes prove it got neededMeters (pause_speed_kmh on average over pause_sustain_min)
  * within pause_sustain_min (owner 12.12.: traffic lights must not reset it, walking or running must never count).
+ * The same rule for a pause and a standing status (owner 14.12.: a yard or a queue at the border must not alert).
  * The first time: a loud alert (owner 12.12.: a quiet one went unnoticed, and the rule no longer alerts by mistake)
- * and the movement report (from the move's start, at its average speed); then again whenever it drives
- * driver_repeat_min after the last alert.
+ * and, for a pause only, the movement report (from the move's start, at its average speed); then the alert again
+ * whenever it drives driver_repeat_min after the last one.
  */
 export function evaluateSample(target: TrackingTarget, state: TrackingState, sample: Sample): { state: TrackingState; actions: Action[]; note: SampleNote } {
   const base = syncState(target, state);
   const empty = { accuracyM: sample.accuracyM, movedM: null, overS: null, kmh: null };
-  if (!target.pause) {
-    return { state: base, actions: [], note: { ...empty, reason: 'no_pause' } };
+  const watch = watchOf(target);
+  if (!watch) {
+    return { state: base, actions: [], note: { ...empty, reason: 'nothing_watched' } };
   }
 
   const { tracking } = target;
@@ -251,15 +282,17 @@ export function evaluateSample(target: TrackingTarget, state: TrackingState, sam
   const actions: Action[] = [];
   if (driving) {
     if (base.lastDriverAlertAt === null) {
-      actions.push({ type: 'alert_driver', first: true });
+      actions.push({ type: 'alert_driver', first: true, watch: watch.kind });
       next.lastDriverAlertAt = sample.at;
-      next.movement = { detectedAt: move.fromAt, coords: sample.coords, speedKmh: Math.min(MAX_REPORT_SPEED_KMH, Math.round(kmhOf(move))) };
+      if (watch.kind === 'pause') {
+        next.movement = { detectedAt: move.fromAt, coords: sample.coords, speedKmh: Math.min(MAX_REPORT_SPEED_KMH, Math.round(kmhOf(move))) };
+      }
     } else if (sample.at - base.lastDriverAlertAt >= tracking.driver_repeat_min * MIN_MS) {
-      actions.push({ type: 'alert_driver', first: false });
+      actions.push({ type: 'alert_driver', first: false, watch: watch.kind });
       next.lastDriverAlertAt = sample.at;
     }
   }
-  if (next.movement && !next.movementSent) actions.push({ type: 'report_movement' });
+  if (watch.kind === 'pause' && next.movement && !next.movementSent) actions.push({ type: 'report_movement' });
 
   const alert = actions.find((a): a is Extract<Action, { type: 'alert_driver' }> => a.type === 'alert_driver');
   let reason: SampleReason;

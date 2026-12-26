@@ -5,13 +5,18 @@ import { log } from '@/log/logger';
 const PAUSE_REMINDER_ID = 'pause-reminder';
 const PAUSE_REMINDER_CHANNEL = 'pause-reminder';
 
+/** The loud movement alerts (shown by tracking/alerts.ts): the truck drives during a pause, or at a standing status. */
+export const MOVEMENT_ALERT_ID = 'movement-alert';
+export const STATUS_MOVEMENT_ALERT_ID = 'status-movement-alert';
+const MOVEMENT_ALERT_IDS = [MOVEMENT_ALERT_ID, STATUS_MOVEMENT_ALERT_ID];
+
 /**
- * A notification that fires while the app is open still shows as a banner, silently — except the loud movement alert
- * (the truck drives during a pause), which keeps its sound.
+ * A notification that fires while the app is open still shows as a banner, silently — except a loud movement alert,
+ * which keeps its sound.
  */
 export async function notificationBehavior(notification: Notifications.Notification): Promise<Notifications.NotificationBehavior> {
   const { identifier, content } = notification.request;
-  const loudMovement = identifier === 'movement-alert' && content.sound != null;
+  const loudMovement = MOVEMENT_ALERT_IDS.includes(identifier) && content.sound != null;
   return { shouldShowBanner: true, shouldShowList: true, shouldPlaySound: loudMovement, shouldSetBadge: false };
 }
 

@@ -10,19 +10,15 @@ import { log } from '@/log/logger';
 import { flushFixAccuracy } from './accuracyLog';
 import { notificationPermissionAttributes, trackingT } from './alerts';
 import { clearOutbox } from './outbox';
-import { STANDING_STATUSES, initialState, needsLocationUpdates, regionsFor, syncState, type Region, type TrackingState, type TrackingTarget } from './rules';
+import { STANDING_STATUSES, initialState, isLegacyState, needsLocationUpdates, regionsFor, statusWatchable, syncState, watchOf, type Region, type TrackingState, type TrackingTarget } from './rules';
 import { clearTrackingStore, forgetTarget, loadState, loadTarget, saveState, saveTarget, type SavedFencePoint, type SavedPausePoint } from './store';
 import { targetAttributes } from './trackingLog';
 
-/** The system's zones (geofencing) around the pause start and the standing status. */
+/** The system's zone (geofencing) around the pause start or the standing status. */
 export const ZONE_TASK = 'toura-zones';
-/** Location updates, only after the truck left the pause zone (or for a pause with no start point). */
+/** Location updates, only after the truck left that zone (or for a pause with no start point; on Android from the start). */
 export const LOCATION_TASK = 'toura-location';
 
-/**
- * What to watch now, from the cabin: the open pause when its kind has movement alerts (centered on its saved start
- * point, or none), and the current status when it is a standing one with its saved point. `null` = nothing.
- */
 /** The active trip's current status when it is a standing one (loading, at the border, …); otherwise `null`. */
 export function standingStatusUlid(cabin: Cabin): Ulid | null {
   const trip = cabin.active;
@@ -30,6 +26,11 @@ export function standingStatusUlid(cabin: Cabin): Ulid | null {
   return status?.kind_code != null && STANDING_STATUSES.includes(status.kind_code) ? status.ulid : null;
 }
 
+/**
+ * What to watch now, from the cabin: the open pause when its kind has movement alerts (centered on its saved start
+ * point, or none), and the current status when it is a standing one with its saved point, unless another pause is
+ * open (`statusWatchable`). `null` = nothing.
+ */
 export function targetFromCabin(
   cabin: Cabin,
   kinds: PauseKind[] | undefined,
@@ -45,7 +46,7 @@ export function targetFromCabin(
   const pause = open && alerts
     ? { ulid: open.ulid, startedAt: open.started_at, center: pausePoint?.pauseUlid === open.ulid ? pausePoint.coords : null }
     : null;
-  const standing = standingStatusUlid(cabin);
+  const standing = statusWatchable(open, pause) ? standingStatusUlid(cabin) : null;
   const fence = standing !== null && fencePoint?.statusUlid === standing ? { statusUlid: standing, center: fencePoint.coords } : null;
   if (!pause && !fence) {
     return null;
@@ -170,7 +171,7 @@ export async function startLocationUpdates(): Promise<boolean> {
     pausesUpdatesAutomatically: false,
     showsBackgroundLocationIndicator: true,
     foregroundService: {
-      notificationTitle: tr('Toura watches the truck during the pause'),
+      notificationTitle: tr('Toura watches whether the truck moves'),
       notificationBody: tr('You are warned only if the truck starts to drive.'),
       killServiceOnDestroy: false,
     },
@@ -180,11 +181,12 @@ export async function startLocationUpdates(): Promise<boolean> {
 }
 
 /**
- * Whether location updates should run now. iOS: zones first (the rules). Android: from the pause start (owner 06.12.),
- * because Android forbids starting the location service from the background, so the zone task could not start it.
+ * Whether location updates should run now. iOS: zones first (the rules). Android: from the start of what is watched,
+ * a pause (owner 06.12.) or a standing status (TM-009), because Android forbids starting the location service from
+ * the background, so the zone task could not start it.
  */
-function wantsLocationUpdates(target: TrackingTarget, state: TrackingState): boolean {
-  return needsLocationUpdates(target, state) || (Platform.OS === 'android' && target.pause !== null);
+export function wantsLocationUpdates(target: TrackingTarget, state: TrackingState): boolean {
+  return needsLocationUpdates(target, state) || (Platform.OS === 'android' && watchOf(target) !== null);
 }
 
 /** Its own key, not the tracking store: signing out must not bring the offer back. */
@@ -199,19 +201,24 @@ function rememberBatteryAnswer(): void {
 }
 
 /**
- * Android only, once ever: Android may stop the location service during a long pause to save battery, so Toura's
+ * Android only, once ever: Android may stop the location service during a long pause or wait to save battery, so Toura's
  * settings are offered (Battery → Unrestricted). Remembered when the driver answers, so an app killed with the offer
  * open shows it again next run. Shown and left: tracking never waits for the answer. Never throws.
  */
 async function offerBatterySettingsOnce(): Promise<void> {
   try {
-    if (batteryOfferShown || (await AsyncStorage.getItem(BATTERY_OFFER_KEY)) !== null) {
+    if (batteryOfferShown) {
+      return;
+    }
+    if ((await AsyncStorage.getItem(BATTERY_OFFER_KEY)) !== null) {
+      // Answered in an earlier run: the key is not read again in this one (a standing status syncs often on Android).
+      batteryOfferShown = true;
       return;
     }
     batteryOfferShown = true;
     Alert.alert(
       t('So tracking does not stop'),
-      t("Android may stop tracking during a pause to save battery. In Toura's settings, choose Battery → Unrestricted."),
+      t("Android may stop tracking to save battery. In Toura's settings, choose Battery → Unrestricted."),
       [
         { text: t('Not now'), style: 'cancel', onPress: rememberBatteryAnswer },
         {
@@ -273,7 +280,7 @@ async function logSync(target: TrackingTarget, state: TrackingState, zones: Zone
     message: 'tracking synced',
     attributes: {
       ...targetAttributes(target),
-      pause_left_zone: state.pauseLeftZone,
+      left_zone: state.leftZone,
       zones,
       location_updates: updates,
       location_always: background?.granted === true,
@@ -292,7 +299,7 @@ async function syncNow(target: TrackingTarget | null): Promise<void> {
     }
     const previous = await loadTarget();
     const stored = await loadState();
-    // A new pause resets the pause part, a new status only the fence part (a status change keeps a running pause's state).
+    // A new watch (another pause, or a status in place of a pause and back) starts fresh; a status change during a pause keeps it.
     const state = stored ? syncState(target, stored) : initialState(target);
     if (JSON.stringify(previous) !== JSON.stringify(target)) {
       await saveTarget(target);
@@ -306,10 +313,13 @@ async function syncNow(target: TrackingTarget | null): Promise<void> {
     }
     const regions = regionsFor(target);
     const zonesRun = await Location.hasStartedGeofencingAsync(ZONE_TASK);
+    // A state stored by an app version before TM-009 (no watchKey): the zones running were drawn by that version (a
+    // status circle of static_fence_m), not the ones `regionsFor(previous)` gives now. Drawn again once.
+    const olderVersion = stored !== null && isLegacyState(stored);
     let zones: ZonesDone = 'none';
     if (regions.length > 0) {
       zones = 'kept';
-      if (!zonesRun || !sameRegions(previous ? regionsFor(previous) : [], regions)) {
+      if (!zonesRun || olderVersion || !sameRegions(previous ? regionsFor(previous) : [], regions)) {
         await Location.startGeofencingAsync(ZONE_TASK, regions);
         zones = 'started';
       }
@@ -321,7 +331,7 @@ async function syncNow(target: TrackingTarget | null): Promise<void> {
     if (wantsLocationUpdates(target, state)) {
       const running = await startLocationUpdates();
       updates = running ? 'running' : 'waits_for_app';
-      if (running && Platform.OS === 'android' && target.pause !== null) {
+      if (running && Platform.OS === 'android') {
         // Only the flag is awaited; the driver's answer never holds up tracking or the next sync.
         await offerBatterySettingsOnce();
       }

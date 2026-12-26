@@ -111,14 +111,14 @@ describe('notificationBehavior (a notification while the app is open)', () => {
     ({ date: 0, request: { identifier, content: { title: 't', subtitle: null, body: 'b', data: {}, sound }, trigger: null } }) as unknown as Notifications.Notification;
   const silent = { shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false };
 
-  it('plays the sound of a loud movement alert', async () => {
+  it('plays the sound of a loud movement alert, during a pause and at a standing status', async () => {
     await expect(notificationBehavior(notification('movement-alert', 'default'))).resolves.toEqual({ ...silent, shouldPlaySound: true });
+    await expect(notificationBehavior(notification('status-movement-alert', 'default'))).resolves.toEqual({ ...silent, shouldPlaySound: true });
   });
 
   it('stays silent for a quiet movement alert and for everything else', async () => {
     await expect(notificationBehavior(notification('movement-alert', null))).resolves.toEqual(silent);
     await expect(notificationBehavior(notification('pause-reminder', 'default'))).resolves.toEqual(silent);
-    await expect(notificationBehavior(notification('fence-reminder', 'default'))).resolves.toEqual(silent);
   });
 });
 

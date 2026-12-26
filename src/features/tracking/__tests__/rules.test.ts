@@ -2,7 +2,7 @@ import type { Cabin, Coords, Tracking } from '../../../api/types';
 import {
   MAX_FIXES,
   MAX_PLAUSIBLE_KMH,
-  PAUSE_ZONE_M,
+  ZONE_M,
   PRECISE_FIX_M,
   STANDING_STATUSES,
   distanceMeters,
@@ -14,6 +14,8 @@ import {
   syncState,
   regionsFor,
   targetAfterCabin,
+  watchKeyOf,
+  watchOf,
   type Action,
   type Sample,
   type TrackingState,
@@ -72,9 +74,9 @@ function run(t: TrackingTarget, state: TrackingState, samples: Sample[]) {
 const firstAlert = (all: Action[][]): number => all.findIndex((actions) => actions.some((a) => a.type === 'alert_driver'));
 
 describe('constants', () => {
-  it('has the standing statuses, the pause zone radius and the precision a fix needs', () => {
+  it('has the standing statuses, the zone radius and the precision a fix needs', () => {
     expect(STANDING_STATUSES).toEqual(['awaiting_loading', 'loading', 'at_border', 'awaiting_unloading', 'unloading']);
-    expect(PAUSE_ZONE_M).toBe(300);
+    expect(ZONE_M).toBe(300);
     expect(PRECISE_FIX_M).toBe(100);
   });
 
@@ -90,18 +92,39 @@ describe('distanceMeters', () => {
   });
 });
 
+/** A standing status marked at `center`, watched with no pause. */
+const statusOnly = (center: Coords = BELGRADE, statusUlid = 'S1') => target({ pause: null, fence: { statusUlid, center } });
+
+describe('what is watched: the pause, else the standing status (owner 18.12.: never mixed)', () => {
+  it('the pause when one is watched, also while a standing status is current', () => {
+    expect(watchOf(target({ fence: { statusUlid: 'S1', center: NOVI_SAD } }))).toEqual({ kind: 'pause', ulid: 'P1', center: BELGRADE });
+  });
+
+  it('the standing status when no pause is', () => {
+    expect(watchOf(statusOnly(NOVI_SAD))).toEqual({ kind: 'status', ulid: 'S1', center: NOVI_SAD });
+  });
+
+  it('nothing without either', () => {
+    expect(watchOf(target({ pause: null }))).toBeNull();
+  });
+
+  it('a pause keeps the key older versions stored; a status key is marked, so the same ulid never matches a pause', () => {
+    expect(watchKeyOf(target())).toBe('T1|P1');
+    expect(watchKeyOf(statusOnly(BELGRADE, 'P1'))).toBe('T1|status:P1');
+    expect(watchKeyOf(target({ pause: null }))).toBe('T1|');
+  });
+});
+
 describe('initialState and the target key', () => {
-  it('starts empty, keyed by trip, pause and fence', () => {
+  it('starts empty, keyed by what is watched', () => {
     const s = initialState(target({ fence: { statusUlid: 'S1', center: BELGRADE } }));
     expect(s).toEqual({
-      pauseKey: 'T1|P1',
-      fenceKey: 'T1|S1',
-      pauseLeftZone: false,
+      watchKey: 'T1|P1',
+      leftZone: false,
       fixes: [],
       lastDriverAlertAt: null,
       movement: null,
       movementSent: false,
-      fenceReminded: false,
       serverCheckAt: null,
     });
   });
@@ -112,35 +135,41 @@ describe('initialState and the target key', () => {
     expect(moved.fixes.length).toBeGreaterThan(0);
     const t2 = target({ pause: { ulid: 'P2', startedAt: '2026-12-05T11:00:00Z', center: BELGRADE } });
     const r = evaluateSample(t2, moved, at(1.5, 1300));
-    expect(r.state.pauseKey).toBe('T1|P2');
-    expect(r.state.fenceKey).toBe('T1|');
+    expect(r.state.watchKey).toBe('T1|P2');
     expect(r.state.fixes).toHaveLength(1);
     expect(r.actions).toEqual([]);
   });
 });
 
 describe('regionsFor', () => {
-  it('draws a pause zone and a status zone', () => {
+  it('draws the pause zone only while a pause is watched, not the status zone too', () => {
     const t = target({ fence: { statusUlid: 'S1', center: NOVI_SAD } });
     expect(regionsFor(t)).toEqual([
       { identifier: 'pause:P1', latitude: BELGRADE.lat, longitude: BELGRADE.lng, radius: 300, notifyOnEnter: false, notifyOnExit: true },
-      { identifier: 'status:S1', latitude: NOVI_SAD.lat, longitude: NOVI_SAD.lng, radius: 500, notifyOnEnter: false, notifyOnExit: true },
     ]);
   });
 
-  it('draws no pause zone without a center', () => {
-    const t = target({ pause: { ulid: 'P1', startedAt: '2026-12-05T10:00:00Z', center: null } });
+  it(`draws a status zone of ${ZONE_M} m (no longer static_fence_m) when only the status is watched`, () => {
+    expect(regionsFor(statusOnly(NOVI_SAD))).toEqual([
+      { identifier: 'status:S1', latitude: NOVI_SAD.lat, longitude: NOVI_SAD.lng, radius: 300, notifyOnEnter: false, notifyOnExit: true },
+    ]);
+  });
+
+  it('draws no pause zone without a center, and no status zone in its place', () => {
+    const t = target({ pause: { ulid: 'P1', startedAt: '2026-12-05T10:00:00Z', center: null }, fence: { statusUlid: 'S1', center: NOVI_SAD } });
     expect(regionsFor(t)).toEqual([]);
   });
 });
 
 describe('zones', () => {
-  it('a status exit gives one reminder, the second gives nothing', () => {
-    const t = target({ pause: null, fence: { statusUlid: 'S1', center: BELGRADE } });
-    const first = onZoneExit(t, initialState(t), 'status:S1');
-    expect(first.actions).toEqual([{ type: 'fence_reminder' }]);
-    expect(first.state.fenceReminded).toBe(true);
-    expect(onZoneExit(t, first.state, 'status:S1').actions).toEqual([]);
+  it('a status exit starts location updates, as a pause exit does (no quiet reminder any more)', () => {
+    const t = statusOnly();
+    const s0 = initialState(t);
+    expect(needsLocationUpdates(t, s0)).toBe(false);
+    const r = onZoneExit(t, s0, 'status:S1');
+    expect(r.actions).toEqual([{ type: 'start_location' }]);
+    expect(r.state.leftZone).toBe(true);
+    expect(needsLocationUpdates(t, r.state)).toBe(true);
   });
 
   it('a pause exit starts location updates', () => {
@@ -149,25 +178,28 @@ describe('zones', () => {
     expect(needsLocationUpdates(t, s0)).toBe(false);
     const r = onZoneExit(t, s0, 'pause:P1');
     expect(r.actions).toEqual([{ type: 'start_location' }]);
-    expect(r.state.pauseLeftZone).toBe(true);
+    expect(r.state.leftZone).toBe(true);
     expect(needsLocationUpdates(t, r.state)).toBe(true);
   });
 
-  it('a stale zone of another target does nothing', () => {
+  it('a stale zone of another target does nothing; neither does the status zone while a pause is watched', () => {
     const t = target({ fence: { statusUlid: 'S1', center: BELGRADE } });
     const s0 = initialState(t);
     expect(onZoneExit(t, s0, 'pause:OLD')).toEqual({ state: s0, actions: [] });
     expect(onZoneExit(t, s0, 'status:OLD')).toEqual({ state: s0, actions: [] });
+    expect(onZoneExit(t, s0, 'status:S1')).toEqual({ state: s0, actions: [] });
+  });
+
+  it('a status zone never counts for a pause of the same ulid, nor the other way round', () => {
+    const pause = target();
+    expect(onZoneExit(pause, initialState(pause), 'status:P1').actions).toEqual([]);
+    const status = statusOnly(BELGRADE, 'P1');
+    expect(onZoneExit(status, initialState(status), 'pause:P1').actions).toEqual([]);
   });
 
   it('a pause without a center needs location updates from the start', () => {
     const t = target({ pause: { ulid: 'P1', startedAt: '2026-12-05T10:00:00Z', center: null } });
     expect(needsLocationUpdates(t, initialState(t))).toBe(true);
-  });
-
-  it('a fence-only target does not need location updates', () => {
-    const t = target({ pause: null, fence: { statusUlid: 'S1', center: BELGRADE } });
-    expect(needsLocationUpdates(t, initialState(t))).toBe(false);
   });
 });
 
@@ -177,7 +209,7 @@ describe('evaluateSample: driving is a distance within pause_sustain_min', () =>
     const samples = driving(50, 0, 3);
     const { all, state } = run(t, initialState(t), samples);
     expect(firstAlert(all)).toBe(4);
-    expect(all[4]).toEqual([{ type: 'alert_driver', first: true }, { type: 'report_movement' }]);
+    expect(all[4]).toEqual([{ type: 'alert_driver', first: true, watch: 'pause' }, { type: 'report_movement' }]);
     // From the fix the move started at, at its average speed: (1667 − 20) m / 120 s = 49 km/h.
     expect(state.movement).toEqual({ detectedAt: 0, coords: samples[4].coords, speedKmh: 49 });
     expect(state.lastDriverAlertAt).toBe(2 * MIN);
@@ -203,7 +235,7 @@ describe('evaluateSample: driving is a distance within pause_sustain_min', () =>
     const early = run(t, parked, driving(50, 5, 6.5, { startM: 1667 }));
     expect(early.all.flat().filter((a) => a.type === 'alert_driver')).toEqual([]);
     const late = run(t, early.state, driving(50, 7, 9, { startM: 1667 + (50 / 3.6) * 90 }));
-    expect(late.all.flat().filter((a) => a.type === 'alert_driver')).toEqual([{ type: 'alert_driver', first: false }]);
+    expect(late.all.flat().filter((a) => a.type === 'alert_driver')).toEqual([{ type: 'alert_driver', first: false, watch: 'pause' }]);
   });
 
   it('keeps asking to report until the caller marks it sent, then stops; also once the truck stopped', () => {
@@ -218,23 +250,64 @@ describe('evaluateSample: driving is a distance within pause_sustain_min', () =>
   it('with movementSent already true the first alert has no report', () => {
     const t = target();
     const { all } = run(t, { ...initialState(t), movementSent: true }, driving(50, 0, 2));
-    expect(all[4]).toEqual([{ type: 'alert_driver', first: true }]);
+    expect(all[4]).toEqual([{ type: 'alert_driver', first: true, watch: 'pause' }]);
   });
 
-  it('without a pause target nothing is judged', () => {
-    const t = target({ pause: null, fence: { statusUlid: 'S1', center: BELGRADE } });
+  it('with nothing watched nothing is judged', () => {
+    const t = target({ pause: null });
     expect(run(t, initialState(t), driving(90, 0, 10)).all.flat()).toEqual([]);
-  });
-
-  it('samples never trigger the fence', () => {
-    const t = target({ fence: { statusUlid: 'S1', center: BELGRADE } });
-    expect(evaluateSample(t, initialState(t), at(0, 100_000)).actions).toEqual([]);
   });
 
   it('the device speed alone proves nothing: a precise fix saying 100 km/h on the spot never alerts', () => {
     const t = target();
     const { all } = run(t, initialState(t), Array.from({ length: 20 }, (_, i) => at(i / 2, 0, PRECISE_M, 100)));
     expect(all.flat()).toEqual([]);
+  });
+});
+
+describe('evaluateSample: a standing status (TM-009, the same rule as a pause)', () => {
+  it('driving 1500 m within 3 min during „Loading”: the status alert, at the same moment a pause would alert, and no report', () => {
+    const t = statusOnly();
+    const { all, state } = run(t, initialState(t), driving(50, 0, 3));
+    expect(firstAlert(all)).toBe(4);
+    expect(all[4]).toEqual([{ type: 'alert_driver', first: true, watch: 'status' }]);
+    expect(all.flat().some((a) => a.type === 'report_movement')).toBe(false);
+    expect(state.movement).toBeNull();
+  });
+
+  it('repeats every driver_repeat_min while it drives, like a pause', () => {
+    const t = statusOnly();
+    const { all } = run(t, initialState(t), driving(50, 0, 13, { stepS: 60 }));
+    const alerts = all.flatMap((actions, m) => actions.filter((a) => a.type === 'alert_driver').map((a) => [m, a]));
+    expect(alerts).toEqual([
+      [2, { type: 'alert_driver', first: true, watch: 'status' }],
+      [7, { type: 'alert_driver', first: false, watch: 'status' }],
+      [12, { type: 'alert_driver', first: false, watch: 'status' }],
+    ]);
+  });
+
+  it('a queue at the border (2 min at 8 km/h, then standing, again and again) never alerts at 15 km/h', () => {
+    const t = target({ pause: null, fence: { statusUlid: 'S1', center: BELGRADE }, tracking: TRACKING_15 });
+    const samples: Sample[] = [];
+    let meters = 0;
+    for (let s = 0; s <= 60 * 60; s += 30) {
+      if (s % 300 < 120 && s > 0) meters += (8 / 3.6) * 30;
+      samples.push(at(s / 60, meters));
+    }
+    expect(run(t, initialState(t), samples).all.flat()).toEqual([]);
+  });
+
+  it('moving around a yard (a few hundred meters back and forth at 20 km/h) never alerts', () => {
+    const t = target({ pause: null, fence: { statusUlid: 'S1', center: BELGRADE }, tracking: TRACKING_15 });
+    const samples = Array.from({ length: 121 }, (_, i) => at(i / 4, [0, 150, 300, 150][i % 4]));
+    expect(run(t, initialState(t), samples).all.flat()).toEqual([]);
+  });
+
+  it('a pause running during a standing status: only the pause alerts and reports, once per drive', () => {
+    const t = target({ fence: { statusUlid: 'S1', center: BELGRADE } });
+    const { all } = run(t, initialState(t), driving(50, 0, 3));
+    expect(all.flat().filter((a) => a.type === 'alert_driver')).toEqual([{ type: 'alert_driver', first: true, watch: 'pause' }]);
+    expect(all.flat().filter((a) => a.type === 'report_movement').length).toBeGreaterThan(0);
   });
 });
 
@@ -364,10 +437,11 @@ describe('evaluateSample: the note for the log', () => {
     expect(second).toEqual({ accuracyM: PRECISE_M, movedM: 980, overS: 60, kmh: 59, reason: 'not_far_enough' });
   });
 
-  it('a coarse fix is too coarse; only a status zone watched: not judged', () => {
+  it('a coarse fix is too coarse; nothing watched: not judged; a status is judged as a pause is', () => {
     expect(notes(target(), [at(0, 0, 800)])[0]).toMatchObject({ reason: 'too_coarse', accuracyM: 800, movedM: null });
     expect(notes(target(), [at(0, 0, null)])[0]).toMatchObject({ reason: 'too_coarse', accuracyM: null });
-    expect(notes(target({ pause: null, fence: { statusUlid: 'S1', center: BELGRADE } }), [at(0, 0)])[0]).toMatchObject({ reason: 'no_pause' });
+    expect(notes(target({ pause: null }), [at(0, 0)])[0]).toMatchObject({ reason: 'nothing_watched' });
+    expect(notes(statusOnly(), [at(0, 0)])[0]).toMatchObject({ reason: 'not_far_enough' });
   });
 });
 
@@ -389,6 +463,10 @@ describe('targetAfterCabin: what the server still confirms', () => {
     expect(targetAfterCabin(target(), cabin({ ulid: 'T1', open_pause: { ulid: 'P2' }, current_status_ulid: null }))).toBeNull();
   });
 
+  it('another pause runs now (towed, say) while the status stands: the status is not watched either', () => {
+    expect(targetAfterCabin(withFence(), cabin({ ulid: 'T1', open_pause: { ulid: 'P2' }, current_status_ulid: 'S1' }))).toBeNull();
+  });
+
   it('the status moved on: only the pause stays', () => {
     expect(targetAfterCabin(withFence(), cabin({ ulid: 'T1', open_pause: { ulid: 'P1' }, current_status_ulid: 'S2' }))).toEqual({ ...withFence(), fence: null });
   });
@@ -399,26 +477,52 @@ describe('targetAfterCabin: what the server still confirms', () => {
   });
 });
 
-describe('syncState: two keys', () => {
+describe('syncState: nothing carries over between a pause and a status', () => {
   const fenceA = { statusUlid: 'S1', center: BELGRADE };
   const fenceB = { statusUlid: 'S2', center: BELGRADE };
+  const FRESH = { leftZone: false, fixes: [], lastDriverAlertAt: null, movement: null, movementSent: false, serverCheckAt: null };
 
-  it('a fence change during a pause keeps the pause state and resets fenceReminded', () => {
+  it('a status change during a pause keeps the pause state', () => {
     const t1 = target({ fence: fenceA });
-    const s1 = { ...run(t1, initialState(t1), driving(50, 0, 2)).state, pauseLeftZone: true, movementSent: true, fenceReminded: true };
+    const s1 = { ...run(t1, initialState(t1), driving(50, 0, 2)).state, leftZone: true, movementSent: true };
     const s2 = syncState(target({ fence: fenceB }), s1);
-    expect(s2.fenceKey).toBe('T1|S2');
-    expect(s2.fenceReminded).toBe(false);
-    expect(s2.pauseLeftZone).toBe(true);
-    expect(s2.movementSent).toBe(true);
-    expect(s2.lastDriverAlertAt).toBe(2 * MIN);
-    expect(s2.movement).not.toBeNull();
+    expect(s2).toBe(s1);
   });
 
-  it('a new pause resets the pause fields and keeps fenceReminded for the same fence', () => {
+  it('a new pause starts fresh', () => {
     const t1 = target({ fence: fenceA });
-    const s1 = { ...run(t1, initialState(t1), driving(50, 0, 2)).state, pauseLeftZone: true, movementSent: true, fenceReminded: true };
+    const s1 = { ...run(t1, initialState(t1), driving(50, 0, 2)).state, leftZone: true, movementSent: true };
     const t2 = target({ fence: fenceA, pause: { ulid: 'P2', startedAt: '2026-12-05T11:00:00Z', center: BELGRADE } });
-    expect(syncState(t2, s1)).toMatchObject({ pauseKey: 'T1|P2', pauseLeftZone: false, fixes: [], lastDriverAlertAt: null, movement: null, movementSent: false, fenceReminded: true });
+    expect(syncState(t2, s1)).toEqual({ watchKey: 'T1|P2', ...FRESH });
+  });
+
+  it('the pause ends while the status stands: the status watch starts fresh (the pause alert does not hold back its first alert)', () => {
+    const t1 = target({ fence: fenceA });
+    const alerted = { ...run(t1, initialState(t1), driving(50, 0, 2)).state, leftZone: true, movementSent: true, serverCheckAt: 1 };
+    expect(syncState(statusOnly(), alerted)).toEqual({ watchKey: 'T1|status:S1', ...FRESH });
+  });
+
+  it('a pause starts during a standing status that alerted: the pause starts fresh, its first alert and report come', () => {
+    const t1 = statusOnly();
+    const alerted = run(t1, initialState(t1), driving(50, 0, 2)).state;
+    expect(alerted.lastDriverAlertAt).not.toBeNull();
+    const t2 = target({ fence: fenceA });
+    const { all } = run(t2, alerted, driving(50, 10, 13));
+    expect(all.flat()).toEqual(expect.arrayContaining([{ type: 'alert_driver', first: true, watch: 'pause' }, { type: 'report_movement' }]));
+  });
+
+  it('reads a state an older version stored: a pause keeps its fixes, alert and report; the old reminder is dropped', () => {
+    const t = target();
+    const fix = { at: 0, lat: BELGRADE.lat, lng: BELGRADE.lng, accuracyM: 10 };
+    const old = {
+      pauseKey: 'T1|P1', fenceKey: 'T1|', pauseLeftZone: true, fixes: [fix], lastDriverAlertAt: 5, movement: null,
+      movementSent: true, fenceReminded: true, serverCheckAt: 7,
+    } as unknown as TrackingState;
+    expect(syncState(t, old)).toEqual({ watchKey: 'T1|P1', leftZone: true, fixes: [fix], lastDriverAlertAt: 5, movement: null, movementSent: true, serverCheckAt: 7 });
+  });
+
+  it('an older version’s state for a status (it never measured one) starts fresh', () => {
+    const old = { pauseKey: 'T1|', fenceKey: 'T1|S1', pauseLeftZone: false, fixes: [], lastDriverAlertAt: null, movement: null, movementSent: false, fenceReminded: true, serverCheckAt: null } as unknown as TrackingState;
+    expect(syncState(statusOnly(), old)).toEqual({ watchKey: 'T1|status:S1', ...FRESH });
   });
 });

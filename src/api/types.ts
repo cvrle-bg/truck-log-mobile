@@ -25,7 +25,8 @@ export interface Trip {
   next_status_ulid: Ulid | null; current_status_ulid: Ulid | null; // computed by the server
   cmr_required_to_complete: boolean; can_complete: boolean; start_block: ApiErrorBody | null; // computed by the server
 }
-export interface Tracking { pause_speed_kmh: number; pause_sustain_min: number; driver_repeat_min: number; owner_after_min: number; static_fence_m: number }
+/** `static_fence_m`: the server still sends it for older app versions; this one no longer uses it (TM-009), so it may go. */
+export interface Tracking { pause_speed_kmh: number; pause_sustain_min: number; driver_repeat_min: number; owner_after_min: number; static_fence_m?: number }
 /** The server's pdf.js pins. The app ships its own pdf.js and ignores them; the server may send them or not. */
 export interface Pdfjs { module_url: string; worker_url: string; module_sha384: string; worker_sha384: string }
 export interface Cabin {
