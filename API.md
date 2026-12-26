@@ -118,7 +118,8 @@ Cabin         { active: Trip | null, planned_total, awaiting_answer, dispatcher_
                 pdfjs?: Pdfjs, tracking: Tracking }
 Pdfjs         { module_url, worker_url, module_sha384, worker_sha384 }   // strings; ignored by the app (it ships its own pdf.js)
 Tracking      { pause_speed_kmh, pause_sustain_min, driver_repeat_min, owner_after_min, static_fence_m }   // ints
-Trip          { ulid, name, reference, vehicle: Vehicle | null, trailer: Vehicle | null, is_active, completed_at, accepted_at,
+Trip          { ulid, name, reference, client_reference?: string | null,   // the forwarder's order number, always a string; null without an order (own transport). The app shows it first when present and reads a missing field (servers before TL-009) or a non-string as none
+                vehicle: Vehicle | null, trailer: Vehicle | null, is_active, completed_at, accepted_at,
                 statuses: TripStatus[], stops: TripStop[], cargo: Cargo, cmr: DocumentFile | null, open_pause: TripPause | null,
                 next_status_ulid: Ulid | null, current_status_ulid: Ulid | null,       // computed by the server
                 cmr_required_to_complete, can_complete, start_block: { code, params } | null }   // computed by the server

@@ -41,12 +41,15 @@ function translate(into: Locale, key: string, params: TranslationParams = {}): s
     return '';
   }
   const dictionary = dictionaries[into];
-  let text = Object.hasOwn(dictionary, key) ? dictionary[key] : key;
+  const text = Object.hasOwn(dictionary, key) ? dictionary[key] : key;
   const names = Object.keys(params).sort((a, b) => b.length - a.length);
-  for (const name of names) {
-    text = text.split(`:${name}`).join(String(params[name]));
+  if (names.length === 0) {
+    return text;
   }
-  return text;
+  // One pass, the longest name first: a value put in (an order number from the server, say) is never read again, so
+  // a `:route` inside it stays as it is.
+  const placeholder = new RegExp(`:(${names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'g');
+  return text.replace(placeholder, (_match, name: string) => String(params[name]));
 }
 
 function makeTranslator(into: Locale): T {

@@ -20,6 +20,8 @@ export interface Cargo { goods_description: string | null; package_count: number
 export interface ApiErrorBody { code: ErrorCode; params: Record<string, string> }
 export interface Trip {
   ulid: Ulid; name: string; reference: string; vehicle: Vehicle | null; trailer: Vehicle | null;
+  /** The forwarder's order number; null without an order. Optional: a server before TL-009 does not send it. */
+  client_reference?: string | null;
   is_active: boolean; completed_at: Iso | null; accepted_at: Iso | null;
   statuses: TripStatus[]; stops: TripStop[]; cargo: Cargo; cmr: DocumentFile | null; open_pause: TripPause | null;
   next_status_ulid: Ulid | null; current_status_ulid: Ulid | null; // computed by the server

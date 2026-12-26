@@ -8,6 +8,7 @@ import type { LocalFile, Trip } from '@/api/types';
 import { haptic } from '@/device/haptics';
 import { cancelPauseReminder } from '@/device/notifications';
 import { pickCmr } from '@/features/trip/CmrPicker';
+import { referenceLabel } from '@/features/trip/tripReference';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
 import { ListRow } from '@/ui/ListRow';
@@ -68,7 +69,7 @@ function CompleteForm({ trip }: { trip: Trip }) {
 
   function confirm(): void {
     haptic('select');
-    Alert.alert(t('Complete trip'), t('Mark :reference (:route) as completed?', { reference: trip.reference, route: trip.name }), [
+    Alert.alert(t('Complete trip'), t('Mark :reference (:route) as completed?', { reference: referenceLabel(trip), route: trip.name }), [
       { text: t('Cancel'), style: 'cancel' },
       { text: t('Complete'), onPress: () => complete.mutate(cmr) },
     ]);

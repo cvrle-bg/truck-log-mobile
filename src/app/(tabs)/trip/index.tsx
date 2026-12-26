@@ -14,6 +14,7 @@ import { EuCrossingButton } from '@/features/trip/EuCrossingButton';
 import { STANDING_STATUSES } from '@/features/tracking/rules';
 import { reportStatusPosition } from '@/features/trip/reportStatusPosition';
 import { StatusTimeline } from '@/features/trip/StatusTimeline';
+import { TripReferences } from '@/features/trip/TripReferences';
 import { vehicleLine } from '@/features/trip/vehicleLine';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
@@ -107,7 +108,7 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
     <>
       <View style={styles.heading}>
         <Text style={[styles.name, { color: colors.text }]}>{trip.name}</Text>
-        <Text style={[styles.reference, { color: colors.secondaryText }]}>{trip.reference}</Text>
+        <TripReferences trip={trip} />
         <Text style={[styles.plates, { color: colors.secondaryText }]}>
           {vehicleLine(trip, t)}
         </Text>
@@ -179,7 +180,6 @@ function CallDispatcher({ phone }: { phone: string | null }) {
 const styles = StyleSheet.create({
   heading: { marginHorizontal: 16, gap: 2 },
   name: { fontSize: 26, fontWeight: '700' },
-  reference: { fontSize: 15, fontVariant: ['tabular-nums'] },
   plates: { fontSize: 15 },
   finish: { gap: 8 },
   hint: { marginHorizontal: 32, fontSize: 13, textAlign: 'center' },

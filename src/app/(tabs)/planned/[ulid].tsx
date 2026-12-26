@@ -11,6 +11,8 @@ import { BackToDrive } from '@/features/planned/BackToDrive';
 import { startBlockText } from '@/features/planned/startBlockText';
 import { CargoSections } from '@/features/trip/CargoSections';
 import { StopsSection } from '@/features/trip/StopsSection';
+import { clientReference } from '@/features/trip/tripReference';
+import { TripReferences } from '@/features/trip/TripReferences';
 import { vehicleLine } from '@/features/trip/vehicleLine';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
@@ -100,12 +102,12 @@ function PlannedTrip({ trip }: { trip: Trip }) {
   }
 
   return (
-    <Screen title={trip.reference}>
+    <Screen title={clientReference(trip) ?? trip.reference}>
       <BackToDrive />
 
       <View style={styles.heading}>
         <Text style={[styles.name, { color: colors.text }]}>{trip.name}</Text>
-        <Text style={[styles.reference, { color: colors.secondaryText }]}>{trip.reference}</Text>
+        <TripReferences trip={trip} />
         <Text testID="planned-plates" style={[styles.plates, { color: colors.secondaryText }]}>
           {vehicleLine(trip, t)}
         </Text>
@@ -145,7 +147,6 @@ function PlannedTrip({ trip }: { trip: Trip }) {
 const styles = StyleSheet.create({
   heading: { marginHorizontal: 16, gap: 2 },
   name: { fontSize: 26, fontWeight: '700' },
-  reference: { fontSize: 15, fontVariant: ['tabular-nums'] },
   plates: { fontSize: 15 },
   actions: { gap: 8 },
   accepted: { marginHorizontal: 16, fontSize: 17, fontWeight: '600' },

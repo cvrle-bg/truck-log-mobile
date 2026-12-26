@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { queryKeys, useApiMutation, useCabin, useCompany, useRequests } from '@/api/queries';
 import type { CompanyRequest, Ulid } from '@/api/types';
 import { EmptyMessage, QueryError, QueryLoading } from '@/features/more/QueryMessage';
+import { referenceLabel } from '@/features/trip/tripReference';
 import { dayAndTime } from '@/format/time';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
@@ -49,7 +50,7 @@ export default function RequestsScreen() {
   function askLeave(): void {
     const message = t('Leave :company? You will be unassigned from your vehicle.', { company: company?.name ?? '' });
     const onTheRoad = cabin?.active
-      ? t('You have a trip on the road (:reference). Tell the company before you leave: the trip stays with you until they hand it to another driver.', { reference: cabin.active.reference })
+      ? t('You have a trip on the road (:reference). Tell the company before you leave: the trip stays with you until they hand it to another driver.', { reference: referenceLabel(cabin.active) })
       : null;
     confirm({
       title: t('Leave company'),
