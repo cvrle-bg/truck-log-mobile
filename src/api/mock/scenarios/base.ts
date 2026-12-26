@@ -65,8 +65,6 @@ export function tomorrowAt(now: Date, timeZone: string, hour: number): string {
   return new Date(guess - zoneOffsetMs(guess, timeZone)).toISOString();
 }
 
-const dateOnly = (iso: string): string => iso.slice(0, 10);
-
 const HOME_ZONE = 'Europe/Belgrade';
 
 /** The calendar day of an instant on the home clock, `YYYY-MM-DD` (the server counts EU days there). */
@@ -227,7 +225,7 @@ export function crossings(now: Date, stays: [entered: number, exited: number][] 
 export function schengen(now: Date): Schengen {
   return {
     days_used: 78, days_remaining: 12, limit_days: 90, level: 'watch', in_eu: false,
-    window_start: dateOnly(daysAgo(now, 179)), window_end: dateOnly(now.toISOString()),
+    window_start: homeDay(new Date(daysAgo(now, 179))), window_end: homeDay(now),
     stays: stays(now), crossings: crossings(now), add_options: ['stay', 'enter'],
   };
 }
