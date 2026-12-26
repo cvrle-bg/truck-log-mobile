@@ -1,5 +1,5 @@
-import { activeTrip, buildBase, buildNotifications, COMPANY, crossings, daysAgo, minutesAgo, noviSadBec, notificationId, OTHER_COMPANIES, requests, suboticaBudimpesta, uid, type ScenarioData } from './base';
-import type { AppNotification, EuCrossing } from '../../types';
+import { activeTrip, buildBase, buildNotifications, COMPANY, crossings, daysAgo, homeDay, homeTime, minutesAgo, noviSadBec, notificationId, OTHER_COMPANIES, requests, stays, suboticaBudimpesta, uid, type ScenarioData } from './base';
+import type { AppNotification, EuCrossing, EuStay } from '../../types';
 
 export type { ScenarioData } from './base';
 
@@ -33,10 +33,17 @@ function schengenTight(now: Date): ScenarioData {
   data.active = trip;
   data.places = { ...data.places, [trip.statuses[4].ulid]: 'München', [trip.statuses[5].ulid]: 'München' };
   const entry: EuCrossing = { ulid: uid('EUCR', 7), direction: 'enter', occurred_at: minutesAgo(now, 5), occurred_timezone: 'Europe/Belgrade', can_undo: true };
+  const enteredAt = new Date(minutesAgo(now, 5));
+  const open: EuStay = {
+    ulid: uid('EUST', 7), entered_on: homeDay(enteredAt), exited_on: null, entered_time: homeTime(enteredAt), exited_time: null,
+    open: true, days: 1, past_window: false, can_change_entry: false, can_change_exit: false, can_remove: false,
+  };
   data.schengen = {
     ...data.schengen, days_used: 87, days_remaining: 3, level: 'tight', in_eu: true,
+    stays: [open, ...stays(now, [[150, 121], [100, 71], [35, 10]])],
     crossings: [...crossings(now, [[150, 121], [100, 71], [35, 10]]), entry], add_options: ['stay', 'exit'],
   };
+  data.stayAdded = { [open.ulid]: enteredAt.toISOString() };
   data.cabin = { ...data.cabin, in_eu: true, can_enter_eu: false };
   return data;
 }

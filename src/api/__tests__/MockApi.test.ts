@@ -553,3 +553,106 @@ describe('MockApi CMR file', () => {
     await expect(api.cmrFile(ulid)).rejects.toMatchObject({ code: 'not_found' });
   });
 });
+
+describe('MockApi stays (it plays the server, TL-015)', () => {
+  /** A clock the test moves; today is 26.11.2026 in Belgrade (13:00 there). */
+  function clocked(scenario: ScenarioId = 'on_the_road') {
+    const clock = { now: NOW };
+    const api = new MockApi({ scenario, now: () => clock.now, latencyMs: 0 });
+    return { api, clock, later: (minutes: number) => (clock.now = new Date(clock.now.getTime() + minutes * 60000)) };
+  }
+
+  it('lists the base stays newest first with the server counted days, nothing changeable', async () => {
+    const { stays } = await make().schengen();
+    expect(stays.map((s) => [s.entered_on, s.exited_on, s.days])).toEqual([
+      ['2026-10-10', '2026-11-16', 38],
+      ['2026-08-18', '2026-09-06', 20],
+      ['2026-06-29', '2026-07-18', 20],
+    ]);
+    expect(stays.every((s) => !s.open && !s.can_change_entry && !s.can_change_exit && !s.can_remove && s.entered_time === null)).toBe(true);
+  });
+
+  it('schengen_tight: the open stay the border button just started comes first, with its clock time', async () => {
+    const { stays } = await make('schengen_tight').schengen();
+    expect(stays[0]).toMatchObject({ entered_on: '2026-11-26', exited_on: null, entered_time: '12:55', open: true, days: 1 });
+  });
+
+  it('adds a stay the driver may change for 15 minutes; after that only a missing last exit', async () => {
+    const { api, later } = clocked();
+    await api.addStay({ entered_on: '2026-11-20', exited_on: null });
+    const [added] = (await api.schengen()).stays;
+    expect(added).toMatchObject({ entered_on: '2026-11-20', exited_on: null, open: true, days: 7, can_change_entry: true, can_change_exit: true, can_remove: true });
+    later(16);
+    expect((await api.schengen()).stays[0]).toMatchObject({ can_change_entry: false, can_change_exit: true, can_remove: false });
+  });
+
+  it('changes and removes its own fresh stay', async () => {
+    const { api } = clocked();
+    await api.addStay({ entered_on: '2026-11-18', exited_on: '2026-11-19' });
+    const [added] = (await api.schengen()).stays;
+    await api.changeStay(added.ulid, { entered_on: '2026-11-18', exited_on: '2026-11-20' });
+    expect((await api.schengen()).stays[0]).toMatchObject({ exited_on: '2026-11-20', days: 3 });
+    await api.removeStay(added.ulid);
+    expect((await api.schengen()).stays).toHaveLength(3);
+  });
+
+  it('allows the boundary day: a stay may end the day the next one starts', async () => {
+    const { api } = clocked();
+    await expect(api.addStay({ entered_on: '2026-10-01', exited_on: '2026-10-10' })).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ['a future day', { entered_on: '2026-11-27', exited_on: null }, 'crossing.in_future', {}],
+    ['an exit before the entry', { entered_on: '2026-11-22', exited_on: '2026-11-21' }, 'crossing.exit_before_entry', {}],
+    ['an overlap', { entered_on: '2026-11-01', exited_on: '2026-11-20' }, 'crossing.stay_overlaps', { entered: '2026-10-10', exited: '2026-11-16' }],
+    ['an open entry before a later stay', { entered_on: '2026-09-20', exited_on: null }, 'crossing.after_also_entry', {}],
+  ] as const)('refuses %s', async (_name, input, code, params) => {
+    await expect(clocked().api.addStay(input)).rejects.toMatchObject({ code, params });
+  });
+
+  it('an overlap with the open stay names it with an empty exit', async () => {
+    const { api } = clocked();
+    await api.addStay({ entered_on: '2026-11-20', exited_on: null });
+    await expect(api.addStay({ entered_on: '2026-11-18', exited_on: '2026-11-22' })).rejects.toMatchObject({
+      code: 'crossing.stay_overlaps', params: { entered: '2026-11-20', exited: '' },
+    });
+  });
+
+  it("the open stay's entry day is a boundary day too", async () => {
+    await expect(clocked('schengen_tight').api.addStay({ entered_on: '2026-11-20', exited_on: '2026-11-26' })).resolves.toBeUndefined();
+  });
+
+  it('a new stay never takes the id of an old one', async () => {
+    const { api } = clocked();
+    await api.addStay({ entered_on: '2026-11-18', exited_on: '2026-11-19' });
+    const ulids = (await api.schengen()).stays.map((s) => s.ulid);
+    expect(new Set(ulids).size).toBe(ulids.length);
+  });
+
+  it('refuses a change after 15 minutes and an unknown stay', async () => {
+    const { api } = clocked();
+    const [old] = (await api.schengen()).stays;
+    await expect(api.changeStay(old.ulid, { entered_on: '2026-10-11', exited_on: '2026-11-16' })).rejects.toMatchObject({ code: 'crossing.undo_expired' });
+    await expect(api.removeStay(old.ulid)).rejects.toMatchObject({ code: 'crossing.undo_expired' });
+    await expect(api.changeStay('01KNOSUCHSTAY0000000000000', { entered_on: '2026-11-20', exited_on: null })).rejects.toMatchObject({ code: 'not_found' });
+    await expect(api.removeStay('01KNOSUCHSTAY0000000000000')).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('the border button opens a stay and closes it, with clock times, and the cabin follows', async () => {
+    const { api, later } = clocked();
+    await api.recordBorderCrossing('enter');
+    expect((await api.schengen()).stays[0]).toMatchObject({ entered_on: '2026-11-26', entered_time: '13:00', exited_on: null, open: true });
+    expect((await api.cabin()).in_eu).toBe(true);
+    later(90);
+    await api.recordBorderCrossing('exit');
+    expect((await api.schengen()).stays[0]).toMatchObject({ exited_on: '2026-11-26', exited_time: '14:30', open: false, days: 1 });
+    expect((await api.cabin()).in_eu).toBe(false);
+  });
+
+  it('a stay added with "still in the EU" puts the driver in the EU', async () => {
+    const { api } = clocked();
+    await api.addStay({ entered_on: '2026-11-25', exited_on: null });
+    expect((await api.schengen()).in_eu).toBe(true);
+    expect((await api.cabin()).in_eu).toBe(true);
+  });
+});

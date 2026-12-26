@@ -1,5 +1,5 @@
 import type {
-  AppNotification, Cargo, Company, CompanyRequest, Driver, EuCrossing, MyVehicles, PauseKind,
+  AppNotification, Cargo, Company, CompanyRequest, Day, Driver, EuCrossing, EuStay, MyVehicles, PauseKind,
   Pdfjs, Schengen, Tracking, Trip, TripStatus, TripStop, Ulid, Uuid, Vehicle,
 } from '../../types';
 
@@ -12,6 +12,8 @@ export interface ScenarioData {
   places: Record<Ulid, string | null>;
   /** Entry and exit of a stay added together: undoing either removes both (the server's removal plan). */
   stays: [entry: Ulid, exit: Ulid][];
+  /** When the driver added or last changed a stay (`schengen.stays`, TL-015): the 15 minutes they may undo it. */
+  stayAdded: Record<Ulid, string>;
   pauseKinds: PauseKind[];
   schengen: Schengen;
   company: Company | null;
@@ -64,6 +66,38 @@ export function tomorrowAt(now: Date, timeZone: string, hour: number): string {
 }
 
 const dateOnly = (iso: string): string => iso.slice(0, 10);
+
+const HOME_ZONE = 'Europe/Belgrade';
+
+/** The calendar day of an instant on the home clock, `YYYY-MM-DD` (the server counts EU days there). */
+export function homeDay(at: Date): Day {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: HOME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+}
+
+/** The border button's clock time `H:i` on the home clock (the mock's phones are all in Belgrade). */
+export function homeTime(at: Date): string {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: HOME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at);
+}
+
+/** Days from `from` to `to`, both counted (in and out on one day = 1), as the server counts a stay. */
+export function stayDays(from: Day, to: Day): number {
+  const utc = (day: Day) => Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10)));
+  return Math.round((utc(to) - utc(from)) / DAY) + 1;
+}
+
+/** Old stays typed in long ago, newest first: one `[enteredDaysAgo, exitedDaysAgo]` pair each, nothing changeable. */
+export function stays(now: Date, pairs: [entered: number, exited: number][] = [[150, 131], [100, 81], [47, 10]]): EuStay[] {
+  return pairs
+    .map(([entered, exited], i): EuStay => {
+      const entered_on = homeDay(new Date(daysAgo(now, entered)));
+      const exited_on = homeDay(new Date(daysAgo(now, exited)));
+      return {
+        ulid: uid('EUST', i + 1), entered_on, exited_on, entered_time: null, exited_time: null, open: false,
+        days: stayDays(entered_on, exited_on), past_window: false, can_change_entry: false, can_change_exit: false, can_remove: false,
+      };
+    })
+    .reverse();
+}
 
 export const COMPANY: Company = {
   ulid: uid('COMP', 1), name: 'Petrović Transport d.o.o.', phone: '+381 11 123 4567',
@@ -194,7 +228,7 @@ export function schengen(now: Date): Schengen {
   return {
     days_used: 78, days_remaining: 12, limit_days: 90, level: 'watch', in_eu: false,
     window_start: dateOnly(daysAgo(now, 179)), window_end: dateOnly(now.toISOString()),
-    stays: [], crossings: crossings(now), add_options: ['stay', 'enter'],
+    stays: stays(now), crossings: crossings(now), add_options: ['stay', 'enter'],
   };
 }
 
@@ -241,7 +275,7 @@ export function buildBase(now: Date): ScenarioData {
   return {
     driver: { ...DRIVER },
     cabin: { dispatcher_phone: COMPANY.phone, in_eu: false, can_enter_eu: true },
-    active, planned, places, stays: [],
+    active, planned, places, stays: [], stayAdded: {},
     pauseKinds: PAUSE_KINDS.map((k) => ({ ...k })),
     schengen: schengen(now),
     company: { ...COMPANY },
