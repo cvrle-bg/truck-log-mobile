@@ -94,19 +94,18 @@ describe('tracking tasks', () => {
 });
 
 describe('zone task', () => {
-  it('leaving the status zone gives one fence reminder; a second exit none; entering nothing', async () => {
+  it('leaving the status zone starts the location updates once, with no alert (the distance rule decides); entering does nothing', async () => {
     await saveTarget(FENCE_TARGET);
 
     await zone(Location.GeofencingEventType.Enter, 'status:S1');
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+
+    await zone(Location.GeofencingEventType.Exit, 'status:S1');
+    await zone(Location.GeofencingEventType.Exit, 'status:S1');
+
+    expect(Location.startLocationUpdatesAsync).toHaveBeenCalledTimes(1);
     expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
-
-    await zone(Location.GeofencingEventType.Exit, 'status:S1');
-    await zone(Location.GeofencingEventType.Exit, 'status:S1');
-
-    expect(notificationIds()).toEqual(['fence-reminder']);
-    const request = jest.mocked(Notifications.scheduleNotificationAsync).mock.calls[0][0];
-    expect(request.content).toMatchObject({ title: 'Still at the stop?', body: 'You have moved away. Mark the next status if it is done.' });
-    expect(request.trigger).toBeNull();
+    expect((await loadState())?.leftZone).toBe(true);
   });
 
   it('leaving the pause zone starts the location updates once', async () => {
@@ -124,9 +123,9 @@ describe('zone task', () => {
       activityType: Location.ActivityType.AutomotiveNavigation,
       pausesUpdatesAutomatically: false,
       showsBackgroundLocationIndicator: true,
-      foregroundService: { notificationTitle: 'Toura watches the truck during the pause', notificationBody: 'You are warned only if the truck starts to drive.', killServiceOnDestroy: false },
+      foregroundService: { notificationTitle: 'Toura watches whether the truck moves', notificationBody: 'You are warned only if the truck starts to drive.', killServiceOnDestroy: false },
     }));
-    expect((await loadState())?.pauseLeftZone).toBe(true);
+    expect((await loadState())?.leftZone).toBe(true);
   });
 
   it('without a target: no alert, no updates, and the zones that have nothing to watch are stopped', async () => {
@@ -160,7 +159,7 @@ describe('zone task on Android (location updates run from the pause start, start
     await expect(zone(Location.GeofencingEventType.Exit, 'pause:P1')).resolves.toBeUndefined();
 
     expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
-    expect((await loadState())?.pauseLeftZone).toBe(true);
+    expect((await loadState())?.leftZone).toBe(true);
     expect(events.filter((e) => e.severity === 'error')).toEqual([]);
   });
 
@@ -173,12 +172,13 @@ describe('zone task on Android (location updates run from the pause start, start
     expect(events.filter((e) => e.area === 'tracking.location')).toMatchObject([{ severity: 'info', source: 'os' }]);
   });
 
-  it('the fence reminder still works', async () => {
+  it('leaving the status zone: no service start from the background either, and no alert', async () => {
     await saveTarget(FENCE_TARGET);
 
     await zone(Location.GeofencingEventType.Exit, 'status:S1');
 
-    expect(notificationIds()).toEqual(['fence-reminder']);
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+    expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
   });
 });
 
@@ -203,7 +203,7 @@ const CABIN_STILL_PAUSED = cabin({ ulid: 'T1', open_pause: { ulid: 'P1' }, curre
 describe('location task', () => {
   beforeEach(async () => {
     await saveTarget(PAUSE_TARGET);
-    await saveState({ ...initialState(PAUSE_TARGET), pauseLeftZone: true });
+    await saveState({ ...initialState(PAUSE_TARGET), leftZone: true });
     // The server still has the pause running, unless a test says otherwise.
     jest.spyOn(api, 'cabin').mockResolvedValue(CABIN_STILL_PAUSED);
   });
@@ -591,7 +591,7 @@ describe('location task', () => {
 describe('location task: the server check', () => {
   beforeEach(async () => {
     await saveTarget(PAUSE_TARGET);
-    await saveState({ ...initialState(PAUSE_TARGET), pauseLeftZone: true });
+    await saveState({ ...initialState(PAUSE_TARGET), leftZone: true });
     await Location.startGeofencingAsync(ZONE_TASK, []);
     await Location.startLocationUpdatesAsync(LOCATION_TASK);
   });
@@ -648,14 +648,26 @@ describe('location task: the server check', () => {
     expect(notificationIds()).toEqual(['movement-alert']);
   });
 
-  it('the pause is still running: the alert comes; checked once, not before the loud repeats', async () => {
+  it('the pause is still running: the alert comes; checked again before each loud repeat', async () => {
     const check = jest.spyOn(api, 'cabin').mockResolvedValue(CABIN_STILL_PAUSED);
     jest.spyOn(api, 'reportMovement').mockResolvedValue();
 
     await drive(0, 8, 33);
 
     expect(notificationIds()).toEqual(['movement-alert', 'movement-alert']);
-    expect(check).toHaveBeenCalledTimes(1);
+    expect(check).toHaveBeenCalledTimes(2);
+  });
+
+  it('the pause ended on the web after the first alert: no repeat, tracking stopped', async () => {
+    const check = jest.spyOn(api, 'cabin').mockResolvedValueOnce(CABIN_STILL_PAUSED)
+      .mockResolvedValue(cabin({ ulid: 'T1', open_pause: null, current_status_ulid: 'S1' }));
+    jest.spyOn(api, 'reportMovement').mockResolvedValue();
+
+    await drive(0, 8, 33);
+
+    expect(notificationIds()).toEqual(['movement-alert']);
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(false);
   });
 
   it('auth.expired: the session ends, no alert', async () => {
@@ -708,7 +720,7 @@ describe('location task: the server check', () => {
     await delivered;
 
     expect(await loadTarget()).toEqual(next);
-    expect((await loadState())?.pauseKey).toBe('T1|P2');
+    expect((await loadState())?.watchKey).toBe('T1|P2');
     expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(true);
     expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
     expect(report).not.toHaveBeenCalled();
@@ -777,7 +789,7 @@ describe('location task: the server check', () => {
     await drive(0, 3, 33);
 
     expect(await loadTarget()).toEqual(next);
-    expect((await loadState())?.pauseKey).toBe('T1|P2');
+    expect((await loadState())?.watchKey).toBe('T1|P2');
     expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(true);
     expect(events.filter((e) => e.message === 'what is watched changed meanwhile: left alone')).toHaveLength(1);
   });
@@ -813,5 +825,76 @@ describe('location task: the server check', () => {
       expect(await Location.hasStartedGeofencingAsync(ZONE_TASK)).toBe(false);
       expect(await loadTarget()).toBeNull();
     });
+  });
+});
+
+describe('location task: a standing status (TM-009)', () => {
+  const STILL_LOADING = cabin({ ulid: 'T1', open_pause: null, current_status_ulid: 'S1' });
+
+  beforeEach(async () => {
+    await saveTarget(FENCE_TARGET);
+    await saveState({ ...initialState(FENCE_TARGET), leftZone: true });
+    await Location.startGeofencingAsync(ZONE_TASK, []);
+    await Location.startLocationUpdatesAsync(LOCATION_TASK);
+  });
+
+  it('1650 m in 3 min during „Loading”: one loud status alert, after the server check, and nothing reported', async () => {
+    const check = jest.spyOn(api, 'cabin').mockResolvedValue(STILL_LOADING);
+    const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
+
+    await drive(0, 3, 33);
+
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(notificationIds()).toEqual(['status-movement-alert']);
+    const request = jest.mocked(Notifications.scheduleNotificationAsync).mock.calls[0][0];
+    expect(request.content).toMatchObject({ title: 'The truck is moving, but the status has not changed', body: 'Mark the next status if you are driving.', sound: 'default', interruptionLevel: 'timeSensitive' });
+    expect(report).not.toHaveBeenCalled();
+    expect(await outboxItems()).toEqual([]);
+  });
+
+  it('the status was moved on before the first alert: no alert, tracking stops', async () => {
+    jest.spyOn(api, 'cabin').mockResolvedValue(cabin({ ulid: 'T1', open_pause: null, current_status_ulid: 'S2' }));
+
+    await drive(0, 3, 33);
+
+    expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+    expect(await loadTarget()).toBeNull();
+    expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(false);
+  });
+
+  it('the log names what is watched and measures from where the status was marked', async () => {
+    jest.spyOn(api, 'cabin').mockResolvedValue(STILL_LOADING);
+
+    await drive(0, 3, 33);
+
+    const judged = events.filter((e) => e.area === 'tracking.location' && e.message.startsWith('locations judged'));
+    expect(judged.at(-1)?.attributes).toMatchObject({ watch: 'status', reason: 'alert_first', from_status_point_m: 1650 });
+    expect(judged.at(-1)?.attributes).not.toHaveProperty('from_pause_start_m');
+  });
+
+  it('a slow queue (not far enough) logs no batch for a status; a pause still logs each one', async () => {
+    jest.spyOn(api, 'cabin').mockResolvedValue(STILL_LOADING);
+    const judged = () => events.filter((e) => e.area === 'tracking.location' && e.message.startsWith('locations judged'));
+
+    await drive(0, 3, 5);
+    expect(judged()).toEqual([]);
+
+    await saveTarget(PAUSE_TARGET);
+    await saveState({ ...initialState(PAUSE_TARGET), leftZone: true });
+    await drive(4, 5, 5);
+    expect(judged().length).toBeGreaterThan(0);
+  });
+
+  it('a pause running during the status: the pause alert only, and its report', async () => {
+    const both = { ...PAUSE_TARGET, fence: { statusUlid: 'S1', center: BELGRADE } };
+    await saveTarget(both);
+    await saveState({ ...initialState(both), leftZone: true });
+    jest.spyOn(api, 'cabin').mockResolvedValue(CABIN_STILL_PAUSED);
+    const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
+
+    await drive(0, 3, 33);
+
+    expect(notificationIds()).toEqual(['movement-alert']);
+    expect(report).toHaveBeenCalledTimes(1);
   });
 });

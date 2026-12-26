@@ -66,7 +66,7 @@ describe('useTracking', () => {
     await renderHook(() => useTracking(), { wrapper: providersWrapper(api, createTestQueryClient()) });
     await waitFor(() => expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(1));
     // The zone task saw the exit, but could not start the location updates in the background.
-    await saveState({ ...(await loadState())!, pauseLeftZone: true });
+    await saveState({ ...(await loadState())!, leftZone: true });
 
     await act(() => listeners.forEach((listener) => listener('background')));
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));

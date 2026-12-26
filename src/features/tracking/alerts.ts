@@ -1,15 +1,18 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
+import { MOVEMENT_ALERT_ID, STATUS_MOVEMENT_ALERT_ID } from '@/device/notifications';
 import { loadLanguageChoice, rememberedLanguageChoice, resolveLocale } from '@/i18n/languagePreference';
 import { translatorFor, type T } from '@/i18n/t';
 import { log } from '@/log/logger';
 
-const MOVEMENT_ID = 'movement-alert';
-const FENCE_ID = 'fence-reminder';
-/** Android channels: the loud movement alert, and the quiet one for the fence reminder. */
+import type { Watch } from './rules';
+
+/** The Android channel of both alerts (each its own notification id, so one never replaces the other): loud. */
 const MOVEMENT_CHANNEL = 'movement';
-const QUIET_CHANNEL = 'tracking-quiet';
+/** The quiet channel of the old status reminder (gone with TM-009): removed from phones that still list it, once a run. */
+const OLD_QUIET_CHANNEL = 'tracking-quiet';
+let oldQuietChannelRemoved = false;
 
 /**
  * The translator for texts made while the app may be closed: a background task starts no screen, so the language the
@@ -37,36 +40,38 @@ export async function notificationPermissionAttributes(): Promise<Record<string,
   }
 }
 
-async function show(identifier: string, loud: boolean, title: string, body: string, t: T): Promise<void> {
+/** A loud alert (owner 12.12.: the first one too, a quiet one went unnoticed). Never throws. */
+async function show(identifier: string, title: string, body: string, t: T): Promise<void> {
   try {
     if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync(
-        loud ? MOVEMENT_CHANNEL : QUIET_CHANNEL,
-        loud
-          ? { name: t('Movement during a pause'), importance: Notifications.AndroidImportance.HIGH, sound: 'default' }
-          : { name: t('Tracking reminders'), importance: Notifications.AndroidImportance.DEFAULT, sound: null, enableVibrate: false },
-      );
+      if (!oldQuietChannelRemoved) {
+        // A channel that is not there is no failure: the call does nothing.
+        await Notifications.deleteNotificationChannelAsync(OLD_QUIET_CHANNEL);
+        oldQuietChannelRemoved = true;
+      }
+      await Notifications.setNotificationChannelAsync(MOVEMENT_CHANNEL, { name: t('Truck movement'), importance: Notifications.AndroidImportance.HIGH, sound: 'default' });
     }
     await Notifications.scheduleNotificationAsync({
       identifier,
-      content: loud ? { title, body, sound: 'default', interruptionLevel: 'timeSensitive' } : { title, body, sound: false },
+      content: { title, body, sound: 'default', interruptionLevel: 'timeSensitive' },
       // Immediate: `null` on iOS; on Android the immediate trigger that names the channel.
-      trigger: Platform.OS === 'android' ? { channelId: loud ? MOVEMENT_CHANNEL : QUIET_CHANNEL } : null,
+      trigger: Platform.OS === 'android' ? { channelId: MOVEMENT_CHANNEL } : null,
     });
-    log.info({ source: 'os', area: 'tracking.alert', message: `${identifier} handed to the system`, attributes: { loud, ...(await notificationPermissionAttributes()) } });
+    log.info({ source: 'os', area: 'tracking.alert', message: `${identifier} handed to the system`, attributes: { loud: true, ...(await notificationPermissionAttributes()) } });
   } catch (e) {
     log.error({ source: 'os', area: 'tracking.alert', message: `${identifier} could not be shown`, cause: e });
   }
 }
 
-/** „The truck is moving during the pause”: always loud, the first time too (owner 12.12.). Never throws. */
-export async function movementAlert(): Promise<void> {
+/**
+ * The alert for what is watched: „The truck is moving during the pause” (end the pause), or „The truck is moving, but
+ * the status has not changed” (mark the next status), each its own notification. Never throws.
+ */
+export async function movementAlert(watch: Watch['kind']): Promise<void> {
   const t = await trackingT();
-  await show(MOVEMENT_ID, true, t('The truck is moving during the pause'), t('End the pause if you are driving.'), t);
-}
-
-/** „Still at the stop?”, once per standing status, quiet. Never throws. */
-export async function fenceReminder(): Promise<void> {
-  const t = await trackingT();
-  await show(FENCE_ID, false, t('Still at the stop?'), t('You have moved away. Mark the next status if it is done.'), t);
+  if (watch === 'pause') {
+    await show(MOVEMENT_ALERT_ID, t('The truck is moving during the pause'), t('End the pause if you are driving.'), t);
+  } else {
+    await show(STATUS_MOVEMENT_ALERT_ID, t('The truck is moving, but the status has not changed'), t('Mark the next status if you are driving.'), t);
+  }
 }

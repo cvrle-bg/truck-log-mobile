@@ -13,8 +13,8 @@ import type { LogEvent } from '@/log/types';
 import { createTestQueryClient } from '@/test/renderWithProviders';
 
 import { LOCATION_TASK, ZONE_TASK, resetTrackingPermissionMemory, stopTracking, syncTracking, targetFromCabin, watchAttributes } from '../controller';
-import { PAUSE_ZONE_M, type TrackingTarget } from '../rules';
-import { loadFencePoint, loadPausePoint, loadState, loadTarget, saveFencePoint, savePausePoint, saveState } from '../store';
+import { ZONE_M, watchOf, type TrackingState, type TrackingTarget } from '../rules';
+import { loadFencePoint, loadPausePoint, loadState, loadTarget, saveFencePoint, savePausePoint, saveState, saveTarget } from '../store';
 
 const TRACKING: Tracking = { pause_speed_kmh: 30, pause_sustain_min: 3, driver_repeat_min: 5, owner_after_min: 10, static_fence_m: 500 };
 const HERE: Coords = { lat: 44.7866, lng: 20.4489 };
@@ -100,6 +100,22 @@ describe('targetFromCabin', () => {
     expect(targetFromCabin(cabin, KINDS, { statusUlid: 'OTHER', coords: HERE }, null)).toBeNull();
   });
 
+  it('a towed pause during a loading status: nothing is watched (a pause is one thing, the status another)', async () => {
+    const cabin = await cabinWith('loading', 'towed');
+    const statusUlid = cabin.active!.current_status_ulid!;
+
+    expect(targetFromCabin(cabin, KINDS, { statusUlid, coords: HERE }, { pauseUlid: 'P1', coords: HERE })).toBeNull();
+  });
+
+  it('a break during a loading status: the pause is watched, the status kept beside it only to take over later', async () => {
+    const cabin = await cabinWith('loading', 'break');
+    const statusUlid = cabin.active!.current_status_ulid!;
+    const target = targetFromCabin(cabin, KINDS, { statusUlid, coords: HERE }, { pauseUlid: 'P1', coords: HERE });
+
+    expect(target?.fence).toEqual({ statusUlid, center: HERE });
+    expect(watchOf(target!)?.kind).toBe('pause');
+  });
+
   it('in transit: nothing to watch', async () => {
     const cabin = await cabinWith('in_transit', null);
 
@@ -141,7 +157,7 @@ describe('syncTracking: the log', () => {
     expect(line).toMatchObject({
       severity: 'info',
       attributes: {
-        watch_pause: true, pause_has_start_point: true, watch_status: false, pause_left_zone: false,
+        watch: 'pause', pause_has_start_point: true, standing_status: false, left_zone: false,
         zones: 'started', location_updates: 'not_needed', location_always: true, notifications: 'granted',
       },
     });
@@ -187,7 +203,7 @@ describe('syncTracking', () => {
     await syncTracking(pauseTarget(HERE));
 
     expect(Location.startGeofencingAsync).toHaveBeenCalledWith(ZONE_TASK, [
-      { identifier: 'pause:P1', latitude: HERE.lat, longitude: HERE.lng, radius: PAUSE_ZONE_M, notifyOnEnter: false, notifyOnExit: true },
+      { identifier: 'pause:P1', latitude: HERE.lat, longitude: HERE.lng, radius: ZONE_M, notifyOnEnter: false, notifyOnExit: true },
     ]);
     expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
     expect(await loadTarget()).toEqual(pauseTarget(HERE));
@@ -221,22 +237,59 @@ describe('syncTracking', () => {
     expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(1);
   });
 
-  it('a fence added to the pause: the zones start again with both regions', async () => {
+  it('a standing status during a pause: only the pause zone stays, nothing restarts (one watch at a time)', async () => {
     await syncTracking(pauseTarget(HERE));
     await syncTracking({ ...pauseTarget(HERE), fence: { statusUlid: 'S1', center: HERE } });
 
-    expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(2);
-    expect(jest.mocked(Location.startGeofencingAsync).mock.calls[1][1]?.map((region) => region.identifier)).toEqual(['pause:P1', 'status:S1']);
+    expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(Location.startGeofencingAsync).mock.calls[0][1]?.map((region) => region.identifier)).toEqual(['pause:P1']);
+  });
+
+  it('a standing status alone: its zone of 300 m, no location updates until it is left', async () => {
+    await syncTracking({ ...pauseTarget(HERE), pause: null, fence: { statusUlid: 'S1', center: HERE } });
+
+    expect(Location.startGeofencingAsync).toHaveBeenCalledWith(ZONE_TASK, [
+      { identifier: 'status:S1', latitude: HERE.lat, longitude: HERE.lng, radius: ZONE_M, notifyOnEnter: false, notifyOnExit: true },
+    ]);
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+  });
+
+  it('updated during a status: the old version\'s zone (static_fence_m) is drawn again once at 300 m, then kept', async () => {
+    const status = { ...pauseTarget(HERE), pause: null, fence: { statusUlid: 'S1', center: HERE } };
+    await saveTarget(status);
+    // As the version before TM-009 stored it: the status circle already left, its reminder shown.
+    await saveState({ pauseKey: 'T1|', pauseLeftZone: false, fenceKey: 'T1|S1', fenceReminded: true, fixes: [], lastDriverAlertAt: null, movement: null, movementSent: false } as unknown as TrackingState);
+    await Location.startGeofencingAsync(ZONE_TASK, [{ identifier: 'status:S1', latitude: HERE.lat, longitude: HERE.lng, radius: 500, notifyOnEnter: false, notifyOnExit: true }]);
+    jest.mocked(Location.startGeofencingAsync).mockClear();
+
+    await syncTracking(status);
+    await syncTracking(status);
+
+    expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(1);
+    expect(Location.startGeofencingAsync).toHaveBeenCalledWith(ZONE_TASK, [
+      { identifier: 'status:S1', latitude: HERE.lat, longitude: HERE.lng, radius: ZONE_M, notifyOnEnter: false, notifyOnExit: true },
+    ]);
+  });
+
+  it('the pause ends while the status stands: the status zone takes over, from fresh', async () => {
+    const withFence = { ...pauseTarget(HERE), fence: { statusUlid: 'S1', center: HERE } };
+    await syncTracking(withFence);
+    await saveState({ ...(await loadState())!, leftZone: true, lastDriverAlertAt: 1 });
+
+    await syncTracking({ ...withFence, pause: null });
+
+    expect(jest.mocked(Location.startGeofencingAsync).mock.calls.at(-1)?.[1]?.map((region) => region.identifier)).toEqual(['status:S1']);
+    expect(await loadState()).toMatchObject({ watchKey: 'T1|status:S1', leftZone: false, lastDriverAlertAt: null });
   });
 
   it('a status change during a pause keeps the pause state (the zone already left)', async () => {
     const withFence = { ...pauseTarget(HERE), fence: { statusUlid: 'S1', center: HERE } };
     await syncTracking(withFence);
-    await saveState({ ...(await loadState())!, pauseLeftZone: true });
+    await saveState({ ...(await loadState())!, leftZone: true });
 
     await syncTracking({ ...withFence, fence: null });
 
-    expect((await loadState())?.pauseLeftZone).toBe(true);
+    expect((await loadState())?.leftZone).toBe(true);
     expect(Location.startLocationUpdatesAsync).toHaveBeenCalledTimes(1);
   });
 
@@ -343,7 +396,7 @@ describe('Android: location updates from the pause start', () => {
     await syncTracking(pauseTarget(HERE));
 
     expect(Location.startLocationUpdatesAsync).toHaveBeenCalledWith(LOCATION_TASK, expect.objectContaining({
-      foregroundService: { notificationTitle: 'Toura watches the truck during the pause', notificationBody: 'You are warned only if the truck starts to drive.', killServiceOnDestroy: false },
+      foregroundService: { notificationTitle: 'Toura watches whether the truck moves', notificationBody: 'You are warned only if the truck starts to drive.', killServiceOnDestroy: false },
     }));
     expect(Location.startGeofencingAsync).toHaveBeenCalledWith(ZONE_TASK, [expect.objectContaining({ identifier: 'pause:P1' })]);
   });
@@ -368,10 +421,10 @@ describe('Android: location updates from the pause start', () => {
     expect(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)).toBe(true);
   });
 
-  it('only a fence (no pause): no location updates', async () => {
+  it('a standing status alone: location updates from its start too, as for a pause (TM-009)', async () => {
     await syncTracking({ ...pauseTarget(HERE), pause: null, fence: { statusUlid: 'S1', center: HERE } });
 
-    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+    expect(Location.startLocationUpdatesAsync).toHaveBeenCalledTimes(1);
   });
 
   it('the battery offer: once ever, after the updates started; not for the next sync, the next pause or after a sign-out', async () => {
@@ -380,7 +433,7 @@ describe('Android: location updates from the pause start', () => {
     await syncTracking(pauseTarget(HERE));
     await waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
     expect(alert.mock.calls[0][0]).toBe('So tracking does not stop');
-    expect(alert.mock.calls[0][1]).toBe("Android may stop tracking during a pause to save battery. In Toura's settings, choose Battery → Unrestricted.");
+    expect(alert.mock.calls[0][1]).toBe("Android may stop tracking to save battery. In Toura's settings, choose Battery → Unrestricted.");
     expect(alert.mock.calls[0][2]?.map((button) => button.text)).toEqual(['Not now', 'Open settings']);
     expect(jest.mocked(Location.startLocationUpdatesAsync).mock.invocationCallOrder[0]).toBeLessThan(alert.mock.invocationCallOrder[0]);
 
@@ -431,7 +484,7 @@ describe('Android: location updates from the pause start', () => {
     jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
 
     await syncTracking(pauseTarget(HERE));
-    await syncTracking({ ...pauseTarget(HERE), fence: { statusUlid: 'S1', center: HERE } });
+    await syncTracking({ ...pauseTarget(HERE), pause: { ulid: 'P2', startedAt: '2026-12-05T12:00:00Z', center: HERE } });
 
     expect(Location.startGeofencingAsync).toHaveBeenCalledTimes(2);
   });
@@ -456,10 +509,10 @@ describe('Android: location updates from the pause start', () => {
 
     await waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
     expect(alert.mock.calls[0][0]).toBe('Da praćenje ne stane');
-    expect(alert.mock.calls[0][1]).toBe('Android može da ugasi praćenje tokom pauze radi štednje baterije. U podešavanjima Toure izaberite Baterija → Bez ograničenja.');
+    expect(alert.mock.calls[0][1]).toBe('Android može da ugasi praćenje radi štednje baterije. U podešavanjima Toure izaberite Baterija → Bez ograničenja.');
     expect(alert.mock.calls[0][2]?.map((button) => button.text)).toEqual(['Ne sada', 'Otvori podešavanja']);
     expect(jest.mocked(Location.startLocationUpdatesAsync).mock.calls[0][1]?.foregroundService).toEqual({
-      notificationTitle: 'Toura prati kamion tokom pauze', notificationBody: 'Upozorenje stiže samo ako kamion krene.', killServiceOnDestroy: false,
+      notificationTitle: 'Toura prati da li se kamion kreće', notificationBody: 'Upozorenje stiže samo ako kamion krene.', killServiceOnDestroy: false,
     });
   });
 });

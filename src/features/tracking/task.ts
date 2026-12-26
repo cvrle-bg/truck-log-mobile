@@ -16,28 +16,30 @@ import type { Cabin } from '@/api/types';
 import { flushLogs, log } from '@/log/logger';
 
 import { countFixAccuracy } from './accuracyLog';
-import { fenceReminder, movementAlert } from './alerts';
-import { LOCATION_TASK, ZONE_TASK, startLocationUpdates, stopLocationUpdates, stopZones } from './controller';
+import { movementAlert } from './alerts';
+import { LOCATION_TASK, ZONE_TASK, startLocationUpdates, stopLocationUpdates, stopZones, wantsLocationUpdates } from './controller';
 import { flushOutbox, sendNow, type SendOutcome } from './outbox';
 import {
   evaluateSample,
   initialState,
   onZoneExit,
-  pauseKeyOf,
   regionsFor,
   syncState,
   targetAfterCabin,
+  watchKeyOf,
+  watchOf,
   type Sample,
   type SampleNote,
   type TrackingState,
   type TrackingTarget,
+  type Watch,
 } from './rules';
 import { isTarget, loadState, loadTarget, replaceTargetIf, saveStateIfTarget } from './store';
-import { batchAttributes, batchMessage, targetAttributes } from './trackingLog';
+import { batchAttributes, batchMessage, logsBatch, targetAttributes } from './trackingLog';
 
 export { LOCATION_TASK, ZONE_TASK };
 
-/** Android: the location task asks the server at most this often whether the pause still runs. */
+/** Android: the location task asks the server at most this often whether the pause still runs (the status is still current). */
 export const SERVER_CHECK_EVERY_MS = 10 * 60_000;
 /** The check before the first alert waits at most this long; then the alert goes out anyway. */
 export const SERVER_CHECK_TIMEOUT_MS = 10_000;
@@ -128,24 +130,25 @@ async function report(target: TrackingTarget, state: TrackingState, checked: boo
 }
 
 /**
- * Watches `next` instead of `target`: nothing left stops both and forgets the target; no pause left stops the
- * location updates; the zones follow what is left. Compare-and-set: only while `target` is still what is watched (the
- * app may have moved to another pause, or the session ended, meanwhile); otherwise nothing is changed or stopped.
- * Resolves whether it was applied.
+ * Watches `next` instead of `target`: nothing left stops both and forgets the target; a watch that needs no location
+ * updates now (a status taking over from a pause on iOS: its zone first) stops them; the zones follow what is left.
+ * Compare-and-set: only while `target` is still what is watched (the app may have moved to another pause, or the
+ * session ended, meanwhile); otherwise nothing is changed or stopped. Resolves whether it was applied.
  */
 async function retarget(target: TrackingTarget, next: TrackingTarget | null, state: TrackingState): Promise<boolean> {
-  const left = next && (next.pause || next.fence) ? next : null;
-  if (!(await replaceTargetIf(target, left, left ? syncState(left, state) : null))) {
+  const left = next && watchOf(next) ? next : null;
+  const leftState = left ? syncState(left, state) : null;
+  if (!(await replaceTargetIf(target, left, leftState))) {
     log.info({ source: 'os', area: 'tracking.task', message: 'what is watched changed meanwhile: left alone' });
     return false;
   }
   log.info({ source: 'os', area: 'tracking.task', message: left ? 'now watched' : 'nothing left to watch: tracking stops', attributes: targetAttributes(left) });
-  if (!left) {
+  if (!left || !leftState) {
     await stopLocationUpdates();
     await stopZones();
     return true;
   }
-  if (!left.pause) {
+  if (!wantsLocationUpdates(left, leftState)) {
     await stopLocationUpdates();
   }
   const regions = regionsFor(left);
@@ -157,7 +160,7 @@ async function retarget(target: TrackingTarget, next: TrackingTarget | null, sta
   return true;
 }
 
-/** The pause is over (or not ours): location updates stop; a standing status still watched keeps only its zone. */
+/** The pause is over (or not ours): a standing status still current is watched in its place, from fresh. */
 async function endPause(target: TrackingTarget, state: TrackingState): Promise<void> {
   await retarget(target, { ...target, pause: null }, state);
 }
@@ -212,7 +215,6 @@ async function onZone(data: ZoneData): Promise<void> {
     log.info({ source: 'os', area: 'tracking.zone', message: 'zone left: nothing to do', attributes: { zone } });
   }
   for (const action of actions) {
-    if (action.type === 'fence_reminder') await fenceReminder();
     if (action.type === 'start_location') await startLocationFromZone();
   }
   // Awake anyway: what waits in the outbox is tried (at most every 30 s).
@@ -229,7 +231,7 @@ async function startLocationFromZone(): Promise<void> {
     return;
   }
   if (!(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK))) {
-    log.info({ source: 'os', area: 'tracking.location', message: 'pause zone left; location updates start when the app opens' });
+    log.info({ source: 'os', area: 'tracking.location', message: 'zone left; location updates start when the app opens' });
   }
 }
 
@@ -246,7 +248,7 @@ async function onLocations(data: LocationData): Promise<void> {
   let state = now.state;
   // Each location is its own sample, with its own time (a batch can hold a minute of them). The alerts wait for the
   // server check below.
-  const alerts: boolean[] = [];
+  const alerts: Watch['kind'][] = [];
   const samples = locations.map(toSample);
   const notes: SampleNote[] = [];
   for (const sample of samples) {
@@ -254,10 +256,12 @@ async function onLocations(data: LocationData): Promise<void> {
     state = result.state;
     notes.push(result.note);
     for (const action of result.actions) {
-      if (action.type === 'alert_driver') alerts.push(action.first);
+      if (action.type === 'alert_driver') alerts.push(action.watch);
     }
   }
-  log.info({ source: 'os', area: 'tracking.location', message: batchMessage(target, notes), attributes: batchAttributes(target, samples, notes) });
+  if (logsBatch(target, notes)) {
+    log.info({ source: 'os', area: 'tracking.location', message: batchMessage(target, notes), attributes: batchAttributes(target, samples, notes) });
+  }
   // Compare-and-set: the fixes are saved only for the target they were read for; a target the app changed meanwhile
   // (or a session that ended, whose store was cleared) is left alone.
   if (!(await saveStateIfTarget(target, state))) {
@@ -265,14 +269,15 @@ async function onLocations(data: LocationData): Promise<void> {
     return;
   }
 
-  // Before the first alert, and on Android (updates run the whole pause) every SERVER_CHECK_EVERY_MS: does
-  // the server still have this pause running? A pause ended elsewhere stops being watched, without an alert. No
-  // answer: the alert goes out anyway.
+  // Before every alert (the first and each repeat, owner 20.12.: a status changed or a trip completed on the web must
+  // not keep alerting until the app opens), and on Android (updates run the whole watch) every SERVER_CHECK_EVERY_MS:
+  // does the server still have this pause running (this status current)? One ended elsewhere stops being watched,
+  // without an alert. No answer: the alert goes out anyway.
   const at = Date.now();
   const lastCheck = state.serverCheckAt ?? null;
   const due = Platform.OS === 'android' && (lastCheck === null || at - lastCheck >= SERVER_CHECK_EVERY_MS);
   let checked = false;
-  if (alerts.includes(true) || due) {
+  if (alerts.length > 0 || due) {
     state = { ...state, serverCheckAt: at };
     if (!(await saveStateIfTarget(target, state))) {
       return;
@@ -282,12 +287,12 @@ async function onLocations(data: LocationData): Promise<void> {
       await endSession();
       return;
     }
-    // The check can take SERVER_CHECK_TIMEOUT_MS: meanwhile the app may have moved to another pause or the session
-    // may have ended. Then what it watches now is left alone: no retarget, no alert, no report. The same pause with
-    // other details (its centre arrived, the status moved on) goes on with the target and state stored now.
+    // The check can take SERVER_CHECK_TIMEOUT_MS: meanwhile the app may have moved to another pause or status, or the
+    // session may have ended. Then what it watches now is left alone: no retarget, no alert, no report. The same watch
+    // with other details (its centre arrived, the status moved on during a pause) goes on with what is stored now.
     if (!(await isTarget(target))) {
       const stored = await loadTarget();
-      if (!stored || pauseKeyOf(stored) !== pauseKeyOf(target)) {
+      if (!stored || watchKeyOf(stored) !== watchKeyOf(target)) {
         log.info({ source: 'os', area: 'tracking.server_check', message: 'what is watched changed during the check: left alone' });
         return;
       }
@@ -298,11 +303,18 @@ async function onLocations(data: LocationData): Promise<void> {
       checked = true;
       const next = targetAfterCabin(target, answer.cabin);
       if (next !== target) {
-        log.info({ source: 'os', area: 'tracking.server_check', message: next?.pause ? 'status moved on: its zone stops' : 'pause no longer running: no longer watched' });
+        // What alerted is over when the watch changed: the pause ended (a status may be watched now, from fresh), or the
+        // status moved on. A status that moved on during a pause leaves the pause's watch as it is.
+        const over = next === null || watchKeyOf(next) !== watchKeyOf(target);
+        const kind = watchOf(target)?.kind;
+        log.info({
+          source: 'os', area: 'tracking.server_check',
+          message: !over ? 'status moved on during the pause: the pause is still watched' : kind === 'pause' ? 'pause no longer running: no longer watched' : 'status moved on: no longer watched',
+        });
         if (!(await retarget(target, next, state))) {
           return;
         }
-        if (!next?.pause) {
+        if (over) {
           await flushOutbox(api);
           return;
         }
@@ -312,7 +324,7 @@ async function onLocations(data: LocationData): Promise<void> {
     }
   }
 
-  for (let i = 0; i < alerts.length; i += 1) await movementAlert();
+  for (const kind of alerts) await movementAlert(kind);
   // The report goes to the outbox once; what waits there is tried again at most every 30 s (at once after a check).
   const outcome = await report(target, state, checked);
   if (outcome.end === 'pause') {
