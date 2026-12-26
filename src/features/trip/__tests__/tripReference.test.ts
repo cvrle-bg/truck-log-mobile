@@ -1,4 +1,6 @@
-import { clientReference, referenceLabel, referenceParts } from '../tripReference';
+import type { Trip } from '@/api/types';
+
+import { clientReference, referenceLabel } from '../tripReference';
 
 const withOrder = { reference: 'TR-2612-1004', client_reference: '6046059' };
 const withoutOrder = { reference: 'TR-2612-1005', client_reference: null };
@@ -20,6 +22,13 @@ describe('clientReference', () => {
   it('trims the order number', () => {
     expect(clientReference({ reference: 'TR-1', client_reference: ' 6046059 ' })).toBe('6046059');
   });
+
+  it('a value that is not text (a server sending a number) counts as none, without throwing', () => {
+    const numeric = { reference: 'TR-1', client_reference: 6046059 as unknown as Trip['client_reference'] };
+
+    expect(clientReference(numeric)).toBeNull();
+    expect(referenceLabel(numeric)).toBe('TR-1');
+  });
 });
 
 describe('referenceLabel', () => {
@@ -27,17 +36,8 @@ describe('referenceLabel', () => {
     expect(referenceLabel(withOrder)).toBe('6046059 · TR-2612-1004');
   });
 
-  it('is our number alone without an order number', () => {
+  it('is our number alone without an order number, also from a server that does not send the field', () => {
     expect(referenceLabel(withoutOrder)).toBe('TR-2612-1005');
-  });
-});
-
-describe('referenceParts', () => {
-  it('lists the order number before our number', () => {
-    expect(referenceParts(withOrder)).toEqual(['6046059', 'TR-2612-1004']);
-  });
-
-  it('lists our number alone without an order number', () => {
-    expect(referenceParts(withoutOrder)).toEqual(['TR-2612-1005']);
+    expect(referenceLabel({ reference: 'TR-2612-1005' })).toBe('TR-2612-1005');
   });
 });

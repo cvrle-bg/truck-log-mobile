@@ -23,6 +23,12 @@ describe('t', () => {
     expect(t(':minutes and :min', { min: 'A', minutes: 'B' })).toBe('B and A');
   });
 
+  it('a value put in is never replaced again (a server text holding „:route” stays as it is)', () => {
+    expect(t('Mark :reference (:route) as completed?', { reference: '6046059 :route', route: 'Beograd → München' }))
+      .toBe('Mark 6046059 :route (Beograd → München) as completed?');
+    expect(t(':a :a', { a: '$& $1' })).toBe('$& $1 $& $1');
+  });
+
   it('never reads Object.prototype as a translation, and gives empty text for a missing key', () => {
     setLocale('sr');
     expect(t('constructor')).toBe('constructor');

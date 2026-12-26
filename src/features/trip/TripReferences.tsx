@@ -1,11 +1,10 @@
 import { StyleSheet, Text } from 'react-native';
 
-import type { Trip } from '@/api/types';
 import { useColors } from '@/ui/theme';
-import { clientReference } from './tripReference';
+import { clientReference, type References } from './tripReference';
 
 /** Under the trip name, as on the web: the order number in bold when the trip has one, our TR number smaller beneath. */
-export function TripReferences({ trip }: { trip: Pick<Trip, 'reference' | 'client_reference'> }) {
+export function TripReferences({ trip }: { trip: References }) {
   const colors = useColors();
   const order = clientReference(trip);
   return (

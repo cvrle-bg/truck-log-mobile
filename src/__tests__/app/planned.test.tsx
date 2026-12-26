@@ -117,7 +117,7 @@ describe('planned trip detail', () => {
     expect(screen.getByTestId('planned-plates')).toHaveTextContent('Vehicle: BG 1234-AB · Trailer: BG 567-PR');
   });
 
-  it('a trip with an order number shows it in bold above our number, and in the title', async () => {
+  it('a trip with an order number shows it and our number, and the order number in the title', async () => {
     await renderPlannedRoutes('on_the_road', `/planned/${NIS}`);
 
     expect(await screen.findByText('5931087')).toBeOnTheScreen();
