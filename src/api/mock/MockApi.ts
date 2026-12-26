@@ -2,7 +2,7 @@ import type { Api } from '../Api';
 import { ApiError } from '../errors';
 import type {
   AppNotification, Cabin, CmrFile, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
-  LoginResult, MovementReport, MyVehicles, NewCrossing, PauseKind, PauseKindCode, PausePoint, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
+  LoginResult, MovementReport, MyVehicles, NewCrossing, PauseKind, PauseKindCode, PausePoint, Schengen, StayInput, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
 } from '../types';
 import { CMR_SAMPLE_PDF_BASE64, CMR_SAMPLE_PNG_BASE64 } from './cmrSample';
 import { SCENARIOS, type ScenarioData, type ScenarioId } from './scenarios';
@@ -359,6 +359,24 @@ export class MockApi implements Api {
       this.data.schengen.crossings = this.data.schengen.crossings.filter((c) => !removed.includes(c.ulid));
       this.data.stays = this.data.stays.filter((pair) => !pair.some((id) => removed.includes(id)));
       this.syncEuPosition();
+    });
+  }
+
+  addStay(_input: StayInput): Promise<void> {
+    return this.act(() => {
+      throw new ApiError('unknown');
+    });
+  }
+
+  changeStay(_ulid: Ulid, _input: StayInput): Promise<void> {
+    return this.act(() => {
+      throw new ApiError('unknown');
+    });
+  }
+
+  removeStay(_ulid: Ulid): Promise<void> {
+    return this.act(() => {
+      throw new ApiError('unknown');
     });
   }
 

@@ -91,6 +91,9 @@ App-only codes (never sent by the server): `access.denied`, `network`, `unknown`
 | POST | `/eu-crossings` | `NewCrossing` | 204 |
 | GET | `/eu-crossings/{crossing}/removal-plan` | — | `EuCrossing[]` |
 | DELETE | `/eu-crossings/{crossing}` | — | 204 |
+| POST | `/eu-stays` | `StayInput` | 204 (TL-015; `exited_on` must be sent, `null` = still in the EU) |
+| PUT | `/eu-stays/{stay}` | `StayInput` | 204; `{stay}` is the `ulid` from `Schengen.stays`; another driver's or a missing stay → 404 |
+| DELETE | `/eu-stays/{stay}` | — | 204; removes the whole stay (entry and exit) |
 | GET | `/company` | — | `Company` or `null` |
 | GET | `/my-vehicles` | — | `MyVehicles` |
 | GET | `/company-requests` | — | `CompanyRequest[]` |
@@ -133,8 +136,11 @@ DocumentFile  { ulid, type: 'cmr', file_name, mime, uploaded_at }   // no `url`:
 PauseKindCode 'break' | 'daily_rest' | 'weekly_rest' | 'fuel_food' | 'breakdown' | 'towed'
 PauseKind     { code: PauseKindCode, name, limit_minutes: number | null, alerts_on_movement: boolean }
 TripPause     { ulid, kind_code: PauseKindCode, started_at, ended_at: string | null, limit_minutes: number | null }
-Schengen      { days_used, days_remaining, limit_days, level: 'clear' | 'watch' | 'tight' | 'over', in_eu, window_start, window_end,
-                crossings: EuCrossing[], add_options: Array<'stay' | 'enter' | 'exit'> }
+Schengen      { days_used, days_remaining, limit_days, level: 'clear' | 'watch' | 'tight' | 'over', in_eu, window_start, window_end,   // days on the home clock; window_end is today there
+                stays: EuStay[], crossings: EuCrossing[], add_options: Array<'stay' | 'enter' | 'exit'> }
+EuStay        { ulid, entered_on: Day | null, exited_on: Day | null, entered_time: string | null, exited_time: string | null, open, days: number | null,
+                past_window, can_change_entry, can_change_exit, can_remove }   // newest first, an open stay first. Days 'YYYY-MM-DD' on the home clock (never converted to the phone's zone); times the server's 'H:i' on the clock of the place where the border button was pressed, null for a typed-in day; entered_on null = an old exit without an entry
+StayInput     { entered_on: Day, exited_on: Day | null }
 EuCrossing    { ulid, direction: 'enter' | 'exit', occurred_at, occurred_timezone, can_undo }
 NewCrossing   { kind: 'stay', entered_at, exited_at } | { kind: 'single', direction, at }
 Company       { ulid, name, phone, address, city, country }

@@ -194,7 +194,7 @@ export function schengen(now: Date): Schengen {
   return {
     days_used: 78, days_remaining: 12, limit_days: 90, level: 'watch', in_eu: false,
     window_start: dateOnly(daysAgo(now, 179)), window_end: dateOnly(now.toISOString()),
-    crossings: crossings(now), add_options: ['stay', 'enter'],
+    stays: [], crossings: crossings(now), add_options: ['stay', 'enter'],
   };
 }
 

@@ -1004,6 +1004,9 @@ describe('HttpApi endpoints', () => {
     ['addCrossing', (a) => a.addCrossing({ kind: 'single', direction: 'exit', at: '2026-11-01T10:00:00Z' }), 'POST', '/eu-crossings', { kind: 'single', direction: 'exit', at: '2026-11-01T10:00:00Z' }],
     ['crossingRemovalPlan', (a) => a.crossingRemovalPlan('C1'), 'GET', '/eu-crossings/C1/removal-plan'],
     ['undoCrossing', (a) => a.undoCrossing('C1'), 'DELETE', '/eu-crossings/C1'],
+    ['addStay', (a) => a.addStay({ entered_on: '2026-12-12', exited_on: null }), 'POST', '/eu-stays', { entered_on: '2026-12-12', exited_on: null }],
+    ['changeStay', (a) => a.changeStay('S1', { entered_on: '2026-12-12', exited_on: '2026-12-16' }), 'PUT', '/eu-stays/S1', { entered_on: '2026-12-12', exited_on: '2026-12-16' }],
+    ['removeStay', (a) => a.removeStay('S1'), 'DELETE', '/eu-stays/S1'],
     ['myVehicles', (a) => a.myVehicles(), 'GET', '/my-vehicles'],
     ['companyRequests', (a) => a.companyRequests(), 'GET', '/company-requests'],
     ['acceptRequest', (a) => a.acceptRequest('R1'), 'POST', '/company-requests/R1/accept'],
@@ -1033,6 +1036,11 @@ describe('HttpApi endpoints', () => {
     expect(some.calls[0].url).toBe('https://x.test/api/v1/company');
     const none = setup(() => json(200, null), 'tok');
     expect(await none.api.company()).toBeNull();
+  });
+
+  it('a stay overlap keeps the dates of the stay it hits, an empty exit included', async () => {
+    const { api } = setup(() => json(422, { code: 'crossing.stay_overlaps', params: { entered: '2026-11-02', exited: '' } }), 'tok');
+    await expect(api.addStay({ entered_on: '2026-11-01', exited_on: '2026-11-05' })).rejects.toMatchObject({ code: 'crossing.stay_overlaps', params: { entered: '2026-11-02', exited: '' } });
   });
 
   it('204 responses resolve to undefined', async () => {
