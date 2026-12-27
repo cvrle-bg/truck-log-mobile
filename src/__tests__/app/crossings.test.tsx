@@ -287,6 +287,46 @@ describe('EU crossings modal: after the review', () => {
     await screen.findByText('Stay added.');
     expect(screen.queryByTestId('stays-error')).toBeNull();
   });
+
+  it('after Save exit, the pencil and then the trash on that stay: the form is back to adding with the calendar closed', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const { api } = await renderCrossingRoutes('schengen_tight');
+
+    await fireEvent.press(await screen.findByTestId('stay-field'));
+    await fireEvent.press(screen.getByTestId('stay-calendar.day_2026-11-26'));
+    await fireEvent.press(screen.getByTestId('stay-save-exit'));
+    expect(await screen.findByTestId('stay-add')).toBeOnTheScreen();
+    const exited = (await api.schengen()).stays[0];
+
+    await fireEvent.press(screen.getByTestId(`edit-${exited.ulid}`));
+    expect(await screen.findByTestId('stay-save')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByTestId(`remove-${exited.ulid}`));
+    await act(async () => lastAlert(alert).buttons[1].onPress!());
+
+    await waitFor(() => expect(screen.queryByTestId(`stay-${exited.ulid}`)).not.toBeOnTheScreen());
+    expect(screen.queryByTestId('stay-calendar')).toBeNull();
+  });
+
+  it('a refusal stays when the pencil is tapped again on the same stay, with the refused choice', async () => {
+    const { api } = await renderCrossingRoutes('on_the_road', '/crossings', (mock) => {
+      void mock.addStay({ entered_on: '2026-11-18', exited_on: '2026-11-20' });
+      jest.spyOn(mock, 'changeStay').mockRejectedValue(new ApiError('crossing.undo_expired'));
+    });
+    const added = (await api.schengen()).stays[0];
+    const read = jest.spyOn(api, 'schengen');
+
+    await fireEvent.press(await screen.findByTestId(`edit-${added.ulid}`));
+    await fireEvent.press(screen.getByTestId('stay-field'));
+    await fireEvent.press(screen.getByTestId('stay-calendar.day_2026-11-21'));
+    await fireEvent.press(screen.getByTestId('stay-calendar.day_2026-11-23'));
+    await fireEvent.press(screen.getByTestId('stay-save'));
+    expect(await screen.findByTestId('stay-error')).toHaveTextContent('This stay can no longer be changed. Ask your carrier to correct it.');
+    await waitFor(() => expect(read).toHaveBeenCalled());
+
+    await fireEvent.press(screen.getByTestId(`edit-${added.ulid}`));
+    expect(screen.getByTestId('stay-error')).toBeOnTheScreen();
+    expect(screen.getByTestId('stay-field')).toHaveTextContent('21.11.2026 – 23.11.2026');
+  });
 });
 
 describe('EU crossings modal: loading', () => {

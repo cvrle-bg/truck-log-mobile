@@ -35,17 +35,21 @@ type Next = Day | null;
 export function StayForm({ schengen, editing, onDone, onSend }: StayFormProps) {
   const t = useT();
   const [error, setError] = useState<StayErrorText | null>(null);
-  /** The stay the shown refusal came from: the pencil on another stay drops it, a reload (back to adding) keeps it. */
+  /** Bumped after a save or a reload, to start the next choice fresh. */
+  const [round, setRound] = useState(0);
+  const [next, setNext] = useState<Next>(null);
+  /**
+   * The stay the pencil opened last. Another stay drops the shown refusal (a reload, back to adding, keeps it) and the
+   * calendar kept for the next new stay: however the change ends (saved, cancelled, the stay removed), it is gone.
+   */
   const [errorFor, setErrorFor] = useState(editing);
   if (editing !== errorFor) {
     setErrorFor(editing);
     if (editing) {
       setError(null);
+      setNext(null);
     }
   }
-  /** Bumped after a save or a reload, to start the next choice fresh. */
-  const [round, setRound] = useState(0);
-  const [next, setNext] = useState<Next>(null);
   /** Set from the press until the request settles: a second press sends nothing. */
   const sending = useRef(false);
 
