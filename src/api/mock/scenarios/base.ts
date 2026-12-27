@@ -1,5 +1,5 @@
 import type {
-  AppNotification, Cargo, Company, CompanyRequest, Day, Driver, EuCrossing, EuStay, MyVehicles, PauseKind,
+  AppNotification, Cargo, Company, CompanyRequest, Day, Driver, EuStay, MyVehicles, PauseKind,
   Pdfjs, Schengen, Tracking, Trip, TripStatus, TripStop, Ulid, Uuid, Vehicle,
 } from '../../types';
 
@@ -10,8 +10,6 @@ export interface ScenarioData {
   planned: Trip[];
   /** place_name a status gets when it is reached, by status ulid */
   places: Record<Ulid, string | null>;
-  /** Entry and exit of a stay added together: undoing either removes both (the server's removal plan). */
-  stays: [entry: Ulid, exit: Ulid][];
   /** When the driver added or last changed a stay (`schengen.stays`, TL-015): the 15 minutes they may undo it. */
   stayAdded: Record<Ulid, string>;
   pauseKinds: PauseKind[];
@@ -211,22 +209,11 @@ export function activeTrip(now: Date, reachedMinutesAgo: number[], places: (stri
   };
 }
 
-/**
- * Old crossings, one `[enteredDaysAgo, exitedDaysAgo]` pair per stay. Each stay counts every calendar day from
- * entry to exit, both included: (150→131) 20 + (100→81) 20 + (47→10) 38 = 78 days in the 180-day window.
- */
-export function crossings(now: Date, stays: [entered: number, exited: number][] = [[150, 131], [100, 81], [47, 10]]): EuCrossing[] {
-  const c = (n: number, direction: EuCrossing['direction'], days: number): EuCrossing => ({
-    ulid: uid('EUCR', n), direction, occurred_at: daysAgo(now, days), occurred_timezone: 'Europe/Belgrade', can_undo: false,
-  });
-  return stays.flatMap(([entered, exited], i) => [c(i * 2 + 1, 'enter', entered), c(i * 2 + 2, 'exit', exited)]);
-}
-
+/** The base stays count (150→131) 20 + (100→81) 20 + (47→10) 38 = 78 days in the 180-day window. */
 export function schengen(now: Date): Schengen {
   return {
     days_used: 78, days_remaining: 12, limit_days: 90, level: 'watch', in_eu: false,
-    window_start: homeDay(new Date(daysAgo(now, 179))), window_end: homeDay(now),
-    stays: stays(now), crossings: crossings(now), add_options: ['stay', 'enter'],
+    window_start: homeDay(new Date(daysAgo(now, 179))), window_end: homeDay(now), stays: stays(now),
   };
 }
 
@@ -273,7 +260,7 @@ export function buildBase(now: Date): ScenarioData {
   return {
     driver: { ...DRIVER },
     cabin: { dispatcher_phone: COMPANY.phone, in_eu: false, can_enter_eu: true },
-    active, planned, places, stays: [], stayAdded: {},
+    active, planned, places, stayAdded: {},
     pauseKinds: PAUSE_KINDS.map((k) => ({ ...k })),
     schengen: schengen(now),
     company: { ...COMPANY },

@@ -46,7 +46,6 @@ export async function renderMoreRoutes<A extends Api = MockApi>(scenario: MockAp
       index: Index,
       login: LoginScreen,
       crossings: () => null,
-      'add-crossing': () => null,
       '(tabs)/_layout': TabsLayout,
       '(tabs)/trip/_layout': TripStack,
       '(tabs)/trip/index': TripScreen,

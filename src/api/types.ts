@@ -36,7 +36,6 @@ export interface Cabin {
   in_eu: boolean; can_enter_eu: boolean; can_exit_eu: boolean; pdfjs?: Pdfjs; tracking: Tracking;
 }
 export type CrossingDirection = 'enter' | 'exit';
-export interface EuCrossing { ulid: Ulid; direction: CrossingDirection; occurred_at: Iso; occurred_timezone: string | null; can_undo: boolean }
 export type SchengenLevel = 'clear' | 'watch' | 'tight' | 'over';
 /** A calendar day `YYYY-MM-DD` on the home clock (Europe/Belgrade). Never parsed into a `Date` in the phone's zone. */
 export type Day = string;
@@ -51,8 +50,7 @@ export interface EuStay {
 }
 /** A stay to add or the new days of one; `exited_on` is always sent (null: still in the EU). */
 export interface StayInput { entered_on: Day; exited_on: Day | null }
-export interface Schengen { days_used: number; days_remaining: number; limit_days: number; level: SchengenLevel; in_eu: boolean; window_start: Day; window_end: Day; stays: EuStay[]; crossings: EuCrossing[]; add_options: ('stay' | CrossingDirection)[] }
-export type NewCrossing = { kind: 'stay'; entered_at: Iso; exited_at: Iso } | { kind: 'single'; direction: CrossingDirection; at: Iso };
+export interface Schengen { days_used: number; days_remaining: number; limit_days: number; level: SchengenLevel; in_eu: boolean; window_start: Day; window_end: Day; stays: EuStay[] }
 export interface Company { ulid: Ulid; name: string; phone: string; address: string; city: string; country: string }
 export interface MyVehicles { truck: Vehicle | null; trailer: Vehicle | null }
 export interface Driver { ulid: Ulid; name: string; email: string; locale: 'sr' | 'en' | null }

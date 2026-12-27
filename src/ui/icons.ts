@@ -24,6 +24,8 @@ export const icons = {
   eye: { ios: 'eye', android: 'visibility' },
   eyeOff: { ios: 'eye.slash', android: 'visibility_off' },
   warning: { ios: 'exclamationmark.triangle.fill', android: 'warning' },
+  pencil: { ios: 'pencil', android: 'edit' },
+  trash: { ios: 'trash', android: 'delete' },
 } as const satisfies Record<string, { ios: SFSymbol; android: AndroidSymbol }>;
 
 export type IconName = keyof typeof icons;

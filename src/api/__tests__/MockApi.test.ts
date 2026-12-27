@@ -42,9 +42,9 @@ describe('scenarios', () => {
     expect(planned[2].start_block).toEqual({ code: 'trip.not_behind_truck', params: { plate: 'BG 9876-CD' } });
 
     const schengen = await api.schengen();
-    expect(schengen).toMatchObject({ days_used: 78, days_remaining: 12, limit_days: 90, level: 'watch', in_eu: false, add_options: ['stay', 'enter'] });
-    expect(schengen.crossings).toHaveLength(6);
-    expect(schengen.crossings.some((c) => c.can_undo)).toBe(false);
+    expect(schengen).toMatchObject({ days_used: 78, days_remaining: 12, limit_days: 90, level: 'watch', in_eu: false });
+    expect(schengen.stays).toHaveLength(3);
+    expect(schengen.stays.some((s) => s.open || s.can_remove)).toBe(false);
 
     expect((await api.company())?.name).toBe('Petrović Transport d.o.o.');
     expect(await api.myVehicles()).toMatchObject({ truck: { registration_plate: 'BG 1234-AB' }, trailer: { registration_plate: 'BG 567-PR' } });
@@ -79,14 +79,11 @@ describe('scenarios', () => {
     expect(minutesBefore(pause?.started_at ?? null)).toBe(30);
   });
 
-  it('schengen_tight: in the EU, 87 of 90, one undoable crossing 5 minutes old', async () => {
+  it('schengen_tight: in the EU, 87 of 90, one open stay the driver may still remove', async () => {
     const api = make('schengen_tight');
     const schengen = await api.schengen();
-    expect(schengen).toMatchObject({ level: 'tight', in_eu: true, days_used: 87, days_remaining: 3, add_options: ['stay', 'exit'] });
-    const undoable = schengen.crossings.filter((c) => c.can_undo);
-    expect(undoable).toHaveLength(1);
-    expect(undoable[0].direction).toBe('enter');
-    expect(minutesBefore(undoable[0].occurred_at)).toBe(5);
+    expect(schengen).toMatchObject({ level: 'tight', in_eu: true, days_used: 87, days_remaining: 3 });
+    expect(schengen.stays.filter((s) => s.can_remove)).toEqual([expect.objectContaining({ open: true, exited_on: null })]);
     const cabin = await api.cabin();
     expect(cabin.in_eu).toBe(true);
     expect(cabin.active?.statuses[3]).toMatchObject({ name: 'Prošao granicu' });
@@ -239,33 +236,6 @@ describe('MockApi actions', () => {
     expect(breakdown.limit_minutes).toBeNull();
   });
 
-  it('recordBorderCrossing flips in_eu and adds an undoable crossing; undoCrossing removes it', async () => {
-    const api = make();
-    await api.recordBorderCrossing('enter');
-    let schengen = await api.schengen();
-    expect(schengen.in_eu).toBe(true);
-    expect((await api.cabin()).in_eu).toBe(true);
-    expect(schengen.crossings).toHaveLength(7);
-    const added = schengen.crossings.find((c) => c.can_undo)!;
-    expect(added).toMatchObject({ direction: 'enter', occurred_at: NOW.toISOString() });
-    expect(await api.crossingRemovalPlan(added.ulid)).toEqual([added]);
-    await api.undoCrossing(added.ulid);
-    schengen = await api.schengen();
-    expect(schengen.crossings).toHaveLength(6);
-    await api.recordBorderCrossing('exit');
-    expect((await api.schengen()).in_eu).toBe(false);
-  });
-
-  it('addCrossing adds a single crossing, or an enter and an exit for a stay', async () => {
-    const api = make();
-    await api.addCrossing({ kind: 'single', direction: 'enter', at: '2026-11-01T08:00:00.000Z' });
-    expect((await api.schengen()).crossings).toHaveLength(7);
-    await api.addCrossing({ kind: 'stay', entered_at: '2026-10-01T08:00:00.000Z', exited_at: '2026-10-05T08:00:00.000Z' });
-    const crossings = (await api.schengen()).crossings;
-    expect(crossings).toHaveLength(9);
-    expect(crossings.map((c) => c.occurred_at)).toContain('2026-10-05T08:00:00.000Z');
-  });
-
   it('acceptRequest sets the company and removes the request; declineRequest only removes it', async () => {
     const api = make('no_company');
     const [first, second] = await api.companyRequests();
@@ -358,31 +328,9 @@ describe('MockApi actions', () => {
 });
 
 describe('MockApi keeps its answers coherent (it plays the server)', () => {
-  const DAY = 24 * 60 * 60_000;
-
-  /** Days in the EU from a crossing list: each stay counts entry and exit day; an open stay counts up to today. */
-  function daysInEu(crossings: { direction: string; occurred_at: string }[]): number {
-    const sorted = [...crossings].sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
-    let days = 0;
-    let entered: number | null = null;
-    for (const c of sorted) {
-      const at = new Date(c.occurred_at).getTime();
-      if (c.direction === 'enter') {
-        entered = at;
-      } else if (entered !== null) {
-        days += Math.round((at - entered) / DAY) + 1;
-        entered = null;
-      }
-    }
-    if (entered !== null) {
-      days += Math.round((NOW.getTime() - entered) / DAY) + 1;
-    }
-    return days;
-  }
-
-  it.each(['on_the_road', 'no_trip', 'pause_running', 'no_company', 'schengen_tight'] as const)('%s: the Schengen days match the crossings listed', async (scenario) => {
+  it.each(['on_the_road', 'no_trip', 'pause_running', 'no_company', 'schengen_tight'] as const)('%s: the Schengen days match the stays listed', async (scenario) => {
     const schengen = await make(scenario).schengen();
-    expect(daysInEu(schengen.crossings)).toBe(schengen.days_used);
+    expect(schengen.stays.reduce((days, s) => days + (s.days ?? 0), 0)).toBe(schengen.days_used);
     expect(schengen.days_used + schengen.days_remaining).toBe(schengen.limit_days);
   });
 
@@ -431,48 +379,18 @@ describe('MockApi keeps its answers coherent (it plays the server)', () => {
     expect(ended).toMatchObject({ title: 'Kraj saradnje', body: 'Petrović Transport d.o.o. vas je uklonio iz firme.', target: null });
   });
 
-  it('schengen_tight: undoing the fresh entry puts the driver outside again (cabin button, add options)', async () => {
+  it('schengen_tight: removing the fresh open stay puts the driver outside again, and the cabin offers the entry', async () => {
     const api = make('schengen_tight');
-    const entry = (await api.schengen()).crossings.find((c) => c.can_undo)!;
-    expect(await api.crossingRemovalPlan(entry.ulid)).toHaveLength(1);
-    await api.undoCrossing(entry.ulid);
-    const schengen = await api.schengen();
-    expect(schengen).toMatchObject({ in_eu: false, add_options: ['stay', 'enter'] });
+    const open = (await api.schengen()).stays[0];
+    await api.removeStay(open.ulid);
+    expect(await api.schengen()).toMatchObject({ in_eu: false });
     expect(await api.cabin()).toMatchObject({ in_eu: false, can_enter_eu: true });
   });
 
-  it('a single crossing added while outside moves the driver in; added crossings can be undone and carry no zone', async () => {
+  it('an old stay cannot be removed', async () => {
     const api = make();
-    await api.addCrossing({ kind: 'single', direction: 'enter', at: '2026-11-26T08:00:00.000Z' });
-    const schengen = await api.schengen();
-    expect(schengen).toMatchObject({ in_eu: true, add_options: ['stay', 'exit'] });
-    expect(await api.cabin()).toMatchObject({ in_eu: true, can_enter_eu: false });
-    const added = schengen.crossings.find((c) => c.occurred_at === '2026-11-26T08:00:00.000Z');
-    expect(added).toMatchObject({ can_undo: true, occurred_timezone: null });
-  });
-
-  it('a whole stay added together is removed together: the plan has both, undo removes both', async () => {
-    const api = make();
-    await api.addCrossing({ kind: 'stay', entered_at: '2026-11-20T08:00:00.000Z', exited_at: '2026-11-22T18:00:00.000Z' });
-    const crossings = (await api.schengen()).crossings;
-    expect(crossings).toHaveLength(8);
-    const entry = crossings.find((c) => c.occurred_at === '2026-11-20T08:00:00.000Z')!;
-    const exit = crossings.find((c) => c.occurred_at === '2026-11-22T18:00:00.000Z')!;
-
-    const plan = await api.crossingRemovalPlan(exit.ulid);
-    expect(plan.map((c) => c.ulid).sort()).toEqual([entry.ulid, exit.ulid].sort());
-
-    await api.undoCrossing(entry.ulid);
-    const after = (await api.schengen()).crossings;
-    expect(after).toHaveLength(6);
-    expect(after.map((c) => c.ulid)).not.toContain(exit.ulid);
-    expect((await api.schengen()).in_eu).toBe(false);
-  });
-
-  it('an old crossing cannot be undone', async () => {
-    const api = make();
-    const old = (await api.schengen()).crossings[0];
-    await expect(api.undoCrossing(old.ulid)).rejects.toMatchObject({ code: 'crossing.undo_expired' });
+    const old = (await api.schengen()).stays[0];
+    await expect(api.removeStay(old.ulid)).rejects.toMatchObject({ code: 'crossing.undo_expired' });
   });
 
   it('accepting a request while in a company is refused; leaving drops the vehicles and the dispatcher phone', async () => {

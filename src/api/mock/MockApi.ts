@@ -1,8 +1,8 @@
 import type { Api } from '../Api';
 import { ApiError } from '../errors';
 import type {
-  AppNotification, Cabin, CmrFile, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
-  Day, EuStay, LoginResult, MovementReport, MyVehicles, NewCrossing, PauseKind, PauseKindCode, PausePoint, Schengen, StayInput, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
+  AppNotification, Cabin, CmrFile, Company, CompanyRequest, Coords, CrossingDirection, Driver, LocalFile,
+  Day, EuStay, LoginResult, MovementReport, MyVehicles, PauseKind, PauseKindCode, PausePoint, Schengen, StayInput, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
 } from '../types';
 import { CMR_SAMPLE_PDF_BASE64, CMR_SAMPLE_PNG_BASE64 } from './cmrSample';
 import { SCENARIOS, type ScenarioData, type ScenarioId } from './scenarios';
@@ -192,7 +192,7 @@ export class MockApi implements Api {
       for (const other of this.data.planned) {
         other.start_block ??= { code: 'trip.already_active', params: {} };
       }
-      this.syncEuPosition();
+      this.syncStays();
     });
   }
 
@@ -253,7 +253,7 @@ export class MockApi implements Api {
           other.start_block = null;
         }
       }
-      this.syncEuPosition();
+      this.syncStays();
     });
   }
 
@@ -379,76 +379,8 @@ export class MockApi implements Api {
     this.syncStays();
   }
 
-  /**
-   * A crossing the driver just recorded: undoable (the server allows its own fresh crossings). The border button
-   * stamps the phone's zone; a typed-in crossing has none (as on the web).
-   */
-  private pushCrossing(direction: CrossingDirection, at: string, timezone: string | null): Ulid {
-    const crossing: EuCrossing = { ulid: this.nextUlid('EUCX'), direction, occurred_at: at, occurred_timezone: timezone, can_undo: true };
-    this.data.schengen.crossings = [...this.data.schengen.crossings, crossing].sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
-    return crossing.ulid;
-  }
-
-  /**
-   * Bookkeeping the server does after any crossing change: inside or outside the EU follows the newest crossing,
-   * and with it the add options and the cabin's EU button (shown only with a trip on the road). `days_used`
-   * stays as it was — the mock does not count days.
-   */
-  private syncEuPosition(): void {
-    const newest = this.data.schengen.crossings.reduce<EuCrossing | null>((latest, c) => (latest === null || c.occurred_at > latest.occurred_at ? c : latest), null);
-    const inEu = newest?.direction === 'enter';
-    this.data.schengen.in_eu = inEu;
-    this.data.schengen.add_options = inEu ? ['stay', 'exit'] : ['stay', 'enter'];
-    this.data.cabin.in_eu = inEu;
-    this.data.cabin.can_enter_eu = !inEu && this.data.active !== null;
-  }
-
   recordBorderCrossing(direction: CrossingDirection): Promise<void> {
-    return this.act(() => {
-      this.pushCrossing(direction, this.iso(), 'Europe/Belgrade');
-      this.syncEuPosition();
-      this.borderStay(direction);
-    });
-  }
-
-  addCrossing(input: NewCrossing): Promise<void> {
-    return this.act(() => {
-      if (input.kind === 'stay') {
-        const entry = this.pushCrossing('enter', input.entered_at, null);
-        const exit = this.pushCrossing('exit', input.exited_at, null);
-        this.data.stays = [...this.data.stays, [entry, exit]];
-      } else {
-        this.pushCrossing(input.direction, input.at, null);
-      }
-      this.syncEuPosition();
-    });
-  }
-
-  /** The crossings an undo removes: both halves of a stay added together, otherwise the one crossing. */
-  private removalPlan(ulid: Ulid): EuCrossing[] {
-    const stay = this.data.stays.find((pair) => pair.includes(ulid));
-    const ulids = stay ?? [ulid];
-    return this.data.schengen.crossings.filter((c) => ulids.includes(c.ulid));
-  }
-
-  crossingRemovalPlan(ulid: Ulid): Promise<EuCrossing[]> {
-    return this.read(() => this.removalPlan(ulid));
-  }
-
-  undoCrossing(ulid: Ulid): Promise<void> {
-    return this.act(() => {
-      const plan = this.removalPlan(ulid);
-      if (plan.length === 0) {
-        throw new ApiError('unknown');
-      }
-      if (plan.some((c) => !c.can_undo)) {
-        throw new ApiError('crossing.undo_expired');
-      }
-      const removed = plan.map((c) => c.ulid);
-      this.data.schengen.crossings = this.data.schengen.crossings.filter((c) => !removed.includes(c.ulid));
-      this.data.stays = this.data.stays.filter((pair) => !pair.some((id) => removed.includes(id)));
-      this.syncEuPosition();
-    });
+    return this.act(() => this.borderStay(direction));
   }
 
   addStay(input: StayInput): Promise<void> {
