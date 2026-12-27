@@ -160,7 +160,7 @@ describe('EU crossings modal: the pencil', () => {
   });
 
   it.each([
-    [new ApiError('not_found'), 'This is no longer available. Pull down to refresh.'],
+    [new ApiError('not_found'), 'This stay changed in the meantime.'],
     [new ApiError('crossing.not_allowed'), 'This stay changed in the meantime.'],
   ])('a stay changed meanwhile (%s): the text shows, the list is read again, the form leaves the change', async (error, text) => {
     const { api } = await renderCrossingRoutes('on_the_road', '/crossings', (mock) => {
@@ -239,6 +239,56 @@ describe('EU crossings modal: the trash', () => {
   });
 });
 
+describe('EU crossings modal: after the review', () => {
+  it('the pencil and the trash name their stay for a screen reader', async () => {
+    await renderCrossingRoutes('on_the_road', '/crossings', (api) => void withSchengen(api, { stays: STAYS }));
+
+    expect(await screen.findByLabelText('Change the stay 12.10. – 18.10.')).toBe(screen.getByTestId(`edit-${FRESH.ulid}`));
+    expect(screen.getByLabelText('Remove the stay 12.10. – 18.10.')).toBe(screen.getByTestId(`remove-${FRESH.ulid}`));
+  });
+
+  it('a server without stays (before TL-015): the counter shows, the list is empty and the form is hidden', async () => {
+    await renderCrossingRoutes('on_the_road', '/crossings', (api) => void withSchengen(api, { stays: undefined as unknown as EuStay[] }));
+
+    expect(await screen.findByTestId('usage-days')).toHaveTextContent('78/90');
+    expect(screen.getByTestId('stays-empty')).toBeOnTheScreen();
+    expect(screen.queryByTestId('stay-form')).toBeNull();
+  });
+
+  it('after Save exit the next form opens the calendar, but the pencil opens its stay with the calendar closed', async () => {
+    await renderCrossingRoutes('schengen_tight');
+
+    await fireEvent.press(await screen.findByTestId('stay-field'));
+    await fireEvent.press(screen.getByTestId('stay-calendar.day_2026-11-26'));
+    await fireEvent.press(screen.getByTestId('stay-save-exit'));
+    expect(await screen.findByTestId('stay-add')).toBeOnTheScreen();
+    expect(screen.getByTestId('stay-calendar')).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getAllByTestId(/^edit-/)[0]);
+    expect(await screen.findByTestId('stay-save')).toBeOnTheScreen();
+    expect(screen.queryByTestId('stay-calendar')).toBeNull();
+  });
+
+  it('a refused removal goes away after the next stay is added', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const { api } = await renderCrossingRoutes('on_the_road', '/crossings', (mock) => {
+      void mock.addStay({ entered_on: '2026-11-18', exited_on: '2026-11-20' });
+    });
+    const added = (await api.schengen()).stays[0];
+    jest.spyOn(api, 'removeStay').mockRejectedValueOnce(new ApiError('crossing.undo_expired'));
+
+    await fireEvent.press(await screen.findByTestId(`remove-${added.ulid}`));
+    await act(async () => lastAlert(alert).buttons[1].onPress!());
+    await screen.findByTestId('stays-error');
+
+    await fireEvent.press(screen.getByTestId('stay-field'));
+    await fireEvent.press(screen.getByTestId('stay-calendar.day_2026-11-24'));
+    await fireEvent.press(screen.getByTestId('stay-add'));
+    await screen.findByText('Stay added.');
+    expect(screen.queryByTestId('stays-error')).toBeNull();
+  });
+});
+
 describe('EU crossings modal: loading', () => {
   it('shows the error with a retry when the counter cannot load, and the counter after retrying', async () => {
     await renderCrossingRoutes('schengen_tight', '/crossings', (mock) => {
@@ -302,7 +352,7 @@ describe('Serbian', () => {
   it.each([
     'Days in the EU', ':used of :limit days used, :left left.', 'Counting window: :from – :to', 'Plenty of days left', 'Keep an eye on it', 'Running low',
     'Over the limit', 'Close', 'Stays', 'No stays yet.', ':days days', ':days day', 'still in the EU', 'Remove the whole stay :stay?', 'Remove',
-    'Stay removed.', 'Change', 'Cancel',
+    'Stay removed.', 'Change the stay :stay', 'Remove the stay :stay', 'Cancel', 'This overlaps another stay.',
   ])('has Serbian for „%s”', (key) => {
     expect((sr as Record<string, string>)[key]).toBeTruthy();
   });

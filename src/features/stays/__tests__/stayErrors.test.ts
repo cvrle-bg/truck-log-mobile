@@ -39,9 +39,18 @@ describe('stayErrorText', () => {
     expect(stayErrorText(error, sr).text).toBe('Boravak se u međuvremenu promenio.');
   });
 
-  it('a stay gone (404) reloads the list with the usual text', () => {
+  it('a stay gone (404) reloads the list and says the stay changed (the modal has no pull to refresh)', () => {
     const error = new ApiError('not_found');
-    expect(stayErrorText(error, en)).toEqual({ text: errorText(error, en), reload: true, underExit: false });
+    expect(stayErrorText(error, en)).toEqual({ text: 'This stay changed in the meantime.', reload: true, underExit: false });
+    expect(stayErrorText(error, sr).text).toBe('Boravak se u međuvremenu promenio.');
+  });
+
+  it.each([
+    [new ApiError('crossing.stay_overlaps')],
+    [new ApiError('crossing.stay_overlaps', { exited: '' })],
+  ])('an overlap without the stay it overlaps (%s) gets a plain text, not "still in the EU since —"', (error) => {
+    expect(stayErrorText(error, en).text).toBe('This overlaps another stay.');
+    expect(stayErrorText(error, sr).text).toBe('Preklapa se sa drugim boravkom.');
   });
 
   it('anything else is the usual text', () => {

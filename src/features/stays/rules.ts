@@ -130,7 +130,7 @@ export function tap(selection: Selection, day: Day, ctx: { stillInEu: boolean; f
 
 /** "Still in the EU" is offered only for an entry after every recorded stay: a new stay, or a change of the newest. */
 export function stillInEuOffered(stays: EuStay[], mode: FormMode, from: Day | null): boolean {
-  if (mode.kind === 'exit' || (mode.kind === 'add' && mode.older)) {
+  if (mode.kind === 'exit' || (mode.kind === 'add' && mode.older) || fixedEnd(mode) === 'exit') {
     return false;
   }
   if (mode.kind === 'edit' && stays[0]?.ulid !== mode.stay.ulid) {

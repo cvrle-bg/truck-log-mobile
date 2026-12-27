@@ -240,6 +240,105 @@ describe('stays form: refusals', () => {
   });
 });
 
+describe('stays form: after the review', () => {
+  const openSince20 = async (a: MockApi) => a.addStay({ entered_on: '2026-11-20', exited_on: null });
+  const title = () => screen.getByTestId('stay-calendar.header.title', { includeHiddenElements: true });
+
+  /** Two months back to September 2026, where the base stay 18.08.–06.09. locks 01.09. */
+  async function toSeptember() {
+    await openCalendar();
+    await press('stay-calendar.header.leftArrow');
+    await press('stay-calendar.header.leftArrow');
+  }
+
+  it('reopened after browsing to another month: the calendar shows that month, with its locks', async () => {
+    await renderForm();
+    await toSeptember();
+    await fireEvent.press(day('2026-09-20'));
+    await fireEvent.press(day('2026-09-22'));
+    expect(screen.queryByTestId('stay-calendar')).toBeNull();
+    await openCalendar();
+    expect(title()).toHaveTextContent('September 2026');
+    expect(day('2026-09-01')).toBeDisabled();
+  });
+
+  it('a language switch after browsing keeps the month shown, with its locks', async () => {
+    await renderForm();
+    await toSeptember();
+    await act(async () => setLocale('sr'));
+    expect(title()).toHaveTextContent('septembar 2026');
+    expect(day('2026-09-01')).toBeDisabled();
+  });
+
+  it('"Add an older stay" and back: days picked there are not sent as the exit', async () => {
+    await renderForm(openSince20);
+    await press('stay-older');
+    await openCalendar();
+    await fireEvent.press(day('2026-11-18'));
+    await fireEvent.press(day('2026-11-20'));
+    await press('stay-cancel');
+    expect(screen.getByTestId('stay-field')).toHaveTextContent('Choose the days');
+    expect(screen.getByTestId('stay-save-exit')).toBeDisabled();
+  });
+
+  it('an exit picked, then "Add an older stay": the exit is not taken along', async () => {
+    await renderForm(openSince20);
+    await openCalendar();
+    await fireEvent.press(day('2026-11-22'));
+    await press('stay-older');
+    expect(screen.getByTestId('stay-field')).toHaveTextContent('Choose the days');
+    expect(screen.getByTestId('stay-add')).toBeDisabled();
+  });
+
+  it('"Still in the EU" is not offered when the exit may not change', async () => {
+    const fixedExit = stay('01KEDIT1000000000000000000', '2026-11-18', '2026-11-20', { can_change_entry: true });
+    await renderForm(async (a) => withSchengen(a, { stays: [fixedExit, ...(await a.schengen()).stays] }), fixedExit);
+    await openCalendar();
+    expect(screen.queryByTestId('stay-still-in-eu')).toBeNull();
+  });
+
+  it('Save exit pressed twice quickly sends one change', async () => {
+    const { api } = await renderForm(openSince20);
+    let answer = () => {};
+    const change = jest.spyOn(api, 'changeStay').mockImplementation(() => new Promise<void>((resolve) => (answer = resolve)));
+    await openCalendar();
+    await fireEvent.press(day('2026-11-22'));
+    await press('stay-save-exit');
+    await press('stay-save-exit');
+    expect(change).toHaveBeenCalledTimes(1);
+    await act(async () => answer());
+    await screen.findByText('Exit saved.');
+    expect(change).toHaveBeenCalledTimes(1);
+  });
+
+  it('Save pressed twice quickly sends one change', async () => {
+    const fixedEntry = stay('01KEDIT2000000000000000000', '2026-11-18', '2026-11-20', { can_change_exit: true });
+    const { api } = await renderForm(async (a) => withSchengen(a, { stays: [fixedEntry, ...(await a.schengen()).stays] }), fixedEntry);
+    let answer = () => {};
+    const change = jest.spyOn(api, 'changeStay').mockImplementation(() => new Promise<void>((resolve) => (answer = resolve)));
+    await openCalendar();
+    await fireEvent.press(day('2026-11-24'));
+    await press('stay-save');
+    await press('stay-save');
+    expect(change).toHaveBeenCalledTimes(1);
+    await act(async () => answer());
+    await screen.findByText('Stay saved.');
+    expect(change).toHaveBeenCalledTimes(1);
+  });
+
+  it('a refusal goes away when the driver cancels the change', async () => {
+    const fixedEntry = stay('01KEDIT3000000000000000000', '2026-11-18', '2026-11-20', { can_change_exit: true });
+    const { api } = await renderForm(async (a) => withSchengen(a, { stays: [fixedEntry, ...(await a.schengen()).stays] }), fixedEntry);
+    jest.spyOn(api, 'changeStay').mockRejectedValue(new ApiError('crossing.undo_expired'));
+    await openCalendar();
+    await fireEvent.press(day('2026-11-24'));
+    await press('stay-save');
+    await screen.findByTestId('stay-error');
+    await press('stay-cancel');
+    expect(screen.queryByTestId('stay-error')).toBeNull();
+  });
+});
+
 describe('stays form: Serbian', () => {
   it('reads in Serbian', async () => {
     setLocale('sr');

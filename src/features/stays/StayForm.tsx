@@ -18,6 +18,8 @@ interface StayFormProps {
   editing: EuStay | null;
   /** The change is over (saved, cancelled or the stay changed meanwhile): the screen clears `editing`. */
   onDone: () => void;
+  /** The driver sends a choice: the screen drops an older refusal of its own (the trash's). */
+  onSend?: () => void;
 }
 
 type Send = { kind: 'add'; input: StayInput } | { kind: 'change'; ulid: Ulid; input: StayInput; exit: boolean };
@@ -30,20 +32,34 @@ type Next = { start: Day; open: boolean } | null;
  * "Add" / "Save". It adds a stay, picks the exit of the open stay, or changes the stay the pencil opened. Refusals
  * show inside it (a toast would sit under the sheet on iOS).
  */
-export function StayForm({ schengen, editing, onDone }: StayFormProps) {
+export function StayForm({ schengen, editing, onDone, onSend }: StayFormProps) {
   const t = useT();
   const [error, setError] = useState<StayErrorText | null>(null);
+  /** The stay the shown refusal came from: the pencil on another stay drops it, a reload (back to adding) keeps it. */
+  const [errorFor, setErrorFor] = useState(editing);
+  if (editing !== errorFor) {
+    setErrorFor(editing);
+    if (editing) {
+      setError(null);
+    }
+  }
   /** Bumped after a save or a reload, to start the next choice fresh. */
   const [round, setRound] = useState(0);
   const [next, setNext] = useState<Next>(null);
   /** Set from the press until the request settles: a second press sends nothing. */
   const sending = useRef(false);
 
+  /** Leaves the change; the calendar opened after "Save exit" was for the next new stay only. */
+  function done(): void {
+    setNext(null);
+    onDone();
+  }
+
   function fail(e: unknown): void {
     const shown = stayErrorText(e, t);
     setError(shown);
     if (shown.reload) {
-      onDone();
+      done();
       setRound((r) => r + 1);
     }
   }
@@ -78,6 +94,7 @@ export function StayForm({ schengen, editing, onDone }: StayFormProps) {
     }
     sending.current = true;
     setError(null);
+    onSend?.();
     const settled = { onSettled: () => (sending.current = false) };
     if (what.kind === 'add') {
       add.mutate(what.input, settled);
@@ -96,7 +113,10 @@ export function StayForm({ schengen, editing, onDone }: StayFormProps) {
       busy={busy}
       onSend={send}
       onTouch={() => setError(null)}
-      onCancel={onDone}
+      onCancel={() => {
+        setError(null);
+        done();
+      }}
     />
   );
 }
@@ -126,9 +146,9 @@ function StayFormBody({ schengen, editing, next, error, busy, onSend, onTouch, o
   const [older, setOlder] = useState(false);
   const [selection, setSelection] = useState<Selection>(() => (editing ? startOfEdit(editing) : null));
   const [stillInEu, setStillInEu] = useState(() => editing !== null && editing.entered_on !== null && editing.exited_on === null);
-  const [calendarOpen, setCalendarOpen] = useState(next?.open ?? false);
-  const [start] = useState<Day>(() => (editing ? (editing.entered_on ?? editing.exited_on ?? today) : (next?.start ?? today)));
-  const [month, setMonth] = useState<Day>(start);
+  const [calendarOpen, setCalendarOpen] = useState(!editing && (next?.open ?? false));
+  /** The month the calendar shows and its markings are made for; it opens on it again after closing. */
+  const [month, setMonth] = useState<Day>(() => (editing ? (editing.entered_on ?? editing.exited_on ?? today) : (next?.start ?? today)));
 
   const open = stays.find((s) => s.open) ?? null;
   const mode: FormMode = editing
@@ -148,6 +168,15 @@ function StayFormBody({ schengen, editing, next, error, busy, onSend, onTouch, o
     if (chosen && !chosen.waiting) {
       setCalendarOpen(false);
     }
+  }
+
+  /** Between the exit of the open stay and an older stay: a choice made for one is never sent as the other. */
+  function switchOlder(value: boolean): void {
+    onTouch();
+    setOlder(value);
+    setSelection(null);
+    setStillInEu(false);
+    setCalendarOpen(false);
   }
 
   function switchStill(value: boolean): void {
@@ -207,7 +236,7 @@ function StayFormBody({ schengen, editing, next, error, busy, onSend, onTouch, o
       {error?.underExit ? errorLine('stay-field-error') : null}
       {calendarOpen ? (
         <StayCalendar
-          start={start}
+          month={month}
           today={today}
           marked={markings(lock, selection, month, { accent: colors.tint as string, onAccent: colors.onTint as string })}
           onDayPress={pressDay}
@@ -218,7 +247,7 @@ function StayFormBody({ schengen, editing, next, error, busy, onSend, onTouch, o
       {mode.kind === 'exit' ? (
         <>
           <BigButton testID="stay-save-exit" label={t('Save exit')} disabled={!ready} loading={busy} onPress={save} />
-          <Pressable testID="stay-older" onPress={() => setOlder(true)} accessibilityRole="button" style={styles.link}>
+          <Pressable testID="stay-older" onPress={() => switchOlder(true)} accessibilityRole="button" style={styles.link}>
             <Text style={[styles.linkText, { color: colors.tint }]}>{t('Add an older stay')}</Text>
           </Pressable>
         </>
@@ -232,7 +261,7 @@ function StayFormBody({ schengen, editing, next, error, busy, onSend, onTouch, o
         />
       )}
       {mode.kind === 'edit' || older ? (
-        <Pressable testID="stay-cancel" onPress={mode.kind === 'edit' ? onCancel : () => setOlder(false)} accessibilityRole="button" style={styles.link}>
+        <Pressable testID="stay-cancel" onPress={mode.kind === 'edit' ? onCancel : () => switchOlder(false)} accessibilityRole="button" style={styles.link}>
           <Text style={[styles.linkText, { color: colors.tint }]}>{t('Cancel')}</Text>
         </Pressable>
       ) : null}

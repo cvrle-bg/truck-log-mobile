@@ -47,8 +47,10 @@ export function StayRow({ stay, currentYear, busy, onEdit, onRemove }: StayRowPr
       <Text testID={`stay-text-${stay.ulid}`} style={[styles.text, { color: stay.past_window ? colors.secondaryText : colors.text }]}>
         {text}
       </Text>
-      {stay.can_change_entry || stay.can_change_exit ? button(`edit-${stay.ulid}`, 'pencil', t('Change'), () => onEdit(stay)) : null}
-      {stay.can_remove ? button(`remove-${stay.ulid}`, 'trash', t('Remove'), () => onRemove(stay)) : null}
+      {stay.can_change_entry || stay.can_change_exit
+        ? button(`edit-${stay.ulid}`, 'pencil', t('Change the stay :stay', { stay: label }), () => onEdit(stay))
+        : null}
+      {stay.can_remove ? button(`remove-${stay.ulid}`, 'trash', t('Remove the stay :stay', { stay: label }), () => onRemove(stay)) : null}
     </View>
   );
 }

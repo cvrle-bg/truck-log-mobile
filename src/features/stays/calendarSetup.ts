@@ -1,4 +1,4 @@
-import { LocaleConfig } from 'react-native-calendars';
+import LocaleConfig from 'xdate';
 import type { Theme } from 'react-native-calendars/src/types';
 
 import type { Locale } from '@/i18n/t';
@@ -6,7 +6,8 @@ import { useT } from '@/i18n/useT';
 import type { Palette } from '@/ui/theme';
 
 /**
- * Month and day names for the stays calendar (`react-native-calendars`), in the app's two languages. The library
+ * Month and day names for the stays calendar (`react-native-calendars`), in the app's two languages. They live in
+ * xdate, the library's date package (its `LocaleConfig`), imported directly so the library's main file is not; it
  * keeps one global locale, so the calendar is keyed by the returned locale to re-render after a language switch.
  * Its day test IDs are `${testID}.day_YYYY-MM-DD`; the header's are `${testID}.header.title` and
  * `${testID}.header.dayName_<short name>`.

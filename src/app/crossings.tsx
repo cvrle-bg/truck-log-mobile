@@ -58,12 +58,15 @@ export default function CrossingsScreen() {
   const [editing, setEditing] = useState<EuStay | null>(null);
   /** From the trash tap until the removal settles (or the confirm is cancelled): another tap does nothing. */
   const removal = useRef<'idle' | 'asking' | 'sending'>('idle');
+  /** The last refused removal, until the next removal or the next stay the form sends. */
+  const [removeError, setRemoveError] = useState<unknown>(null);
 
   // The modal shows these errors inline (a toast would sit under the sheet on iOS).
   const remove = useApiMutation<Ulid, void>((ulid, api) => api.removeStay(ulid), {
     invalidate: [queryKeys.schengen, queryKeys.cabin],
     success: 'Stay removed.',
     toastError: false,
+    onError: setRemoveError,
     area: 'stay.remove',
   });
 
@@ -89,6 +92,7 @@ export default function CrossingsScreen() {
               return;
             }
             removal.current = 'sending';
+            setRemoveError(null);
             haptic('warning');
             if (editing?.ulid === stay.ulid) {
               setEditing(null);
@@ -120,10 +124,11 @@ export default function CrossingsScreen() {
           schengen ? (
             <View style={styles.header}>
               <UsageCard schengen={schengen} />
-              <StayForm schengen={schengen} editing={editing} onDone={() => setEditing(null)} />
-              {remove.error ? (
+              {/* A server before TL-015 sends no stays: the counter still shows, without the form. */}
+              {schengen.stays ? <StayForm schengen={schengen} editing={editing} onDone={() => setEditing(null)} onSend={() => setRemoveError(null)} /> : null}
+              {removeError ? (
                 <Text testID="stays-error" style={[styles.error, { color: colors.danger }]}>
-                  {stayErrorText(remove.error, t).text}
+                  {stayErrorText(removeError, t).text}
                 </Text>
               ) : null}
               <Text accessibilityRole="header" style={[styles.caption, styles.sectionCaption, { color: colors.secondaryText }]}>

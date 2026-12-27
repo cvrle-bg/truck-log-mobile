@@ -10,7 +10,7 @@ export interface ScenarioData {
   planned: Trip[];
   /** place_name a status gets when it is reached, by status ulid */
   places: Record<Ulid, string | null>;
-  /** When the driver added or last changed a stay (`schengen.stays`, TL-015): the 15 minutes they may undo it. */
+  /** When the driver added a stay (`schengen.stays`, TL-015): the 15 minutes they may change or remove it (a change does not restart them). */
   stayAdded: Record<Ulid, string>;
   pauseKinds: PauseKind[];
   schengen: Schengen;

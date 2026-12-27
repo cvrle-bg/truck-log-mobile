@@ -26,19 +26,23 @@ export function stayErrorText(e: unknown, t: T): StayErrorText {
     case 'crossing.in_future':
       return plain(t('The date cannot be in the future.'));
     case 'crossing.stay_overlaps': {
-      const entered = e.params.entered ? dayLabel(e.params.entered) : '—';
-      return e.params.exited
-        ? plain(t('This overlaps the stay :entered – :exited.', { entered, exited: dayLabel(e.params.exited) }))
-        : plain(t('You are still in the EU since :entered. Add the exit of that stay first.', { entered }));
+      const { entered, exited } = e.params;
+      if (exited) {
+        return plain(t('This overlaps the stay :entered – :exited.', { entered: entered ? dayLabel(entered) : '—', exited: dayLabel(exited) }));
+      }
+      // An empty exit with an entry is the open stay; without the stay's days there is nothing to name.
+      return entered
+        ? plain(t('You are still in the EU since :entered. Add the exit of that stay first.', { entered: dayLabel(entered) }))
+        : plain(t('This overlaps another stay.'));
     }
     case 'crossing.after_also_entry':
       return plain(t('A later stay exists, so this one needs an exit.'), { underExit: true });
     case 'crossing.undo_expired':
       return plain(t('This stay can no longer be changed. Ask your carrier to correct it.'));
+    // The list is read again by itself (the modal has no pull to refresh), so a stay gone reads as one changed.
     case 'crossing.not_allowed':
-      return plain(t('This stay changed in the meantime.'), { reload: true });
     case 'not_found':
-      return plain(usual, { reload: true });
+      return plain(t('This stay changed in the meantime.'), { reload: true });
     default:
       return plain(usual);
   }
