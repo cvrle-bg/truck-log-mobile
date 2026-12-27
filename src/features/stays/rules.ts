@@ -43,7 +43,7 @@ const endOf = (stay: EuStay): Day => stay.exited_on ?? OPEN_END;
 
 /** The stays the choice must keep clear of: all but the one being changed. */
 function others(stays: EuStay[], mode: FormMode): EuStay[] {
-  const own = mode.kind === 'edit' ? mode.stay.ulid : mode.kind === 'exit' ? mode.open.ulid : null;
+  const own = fixedStay(mode)?.ulid;
   return stays.filter((s) => s.ulid !== own);
 }
 
@@ -67,6 +67,13 @@ export function fixedStay(mode: FormMode): EuStay | undefined {
   return mode.kind === 'exit' ? mode.open : mode.kind === 'edit' ? mode.stay : undefined;
 }
 
+/** The day a tap cannot move, when there is one. */
+function fixedDay(mode: FormMode): Day | null {
+  const fixed = fixedEnd(mode);
+  const own = fixedStay(mode);
+  return (fixed === 'entry' ? own?.entered_on : fixed === 'exit' ? own?.exited_on : null) ?? null;
+}
+
 /** How far the second tap may go from `first` without crossing a recorded stay: its exit below, its entry above. */
 export function secondTapLimit(first: Day, stays: EuStay[], mode: FormMode): { min: Day | null; max: Day | null } {
   let min: Day | null = null;
@@ -82,31 +89,36 @@ export function secondTapLimit(first: Day, stays: EuStay[], mode: FormMode): { m
   return { min, max };
 }
 
-/** Whether a day cannot be tapped now. */
-export function isLocked(day: Day, { stays, mode, today, first, stillInEu }: LockContext): boolean {
-  if (day > today) {
-    return true;
-  }
+/** The lock test for one context: what does not depend on the day is worked out once, not for each day shown. */
+function lockTest({ stays, mode, today, first, stillInEu }: LockContext): (day: Day) => boolean {
   const rest = others(stays, mode);
-  if (rest.some((s) => s.entered_on !== null && day > s.entered_on && day < endOf(s))) {
-    return true;
-  }
   const fixed = fixedEnd(mode);
   const own = fixedStay(mode);
-  if (fixed === 'entry' && own?.entered_on && day < own.entered_on) {
-    return true;
-  }
-  if (fixed === 'exit' && own?.exited_on && day > own.exited_on) {
-    return true;
-  }
-  const anchor = first ?? (fixed === 'entry' ? own?.entered_on : fixed === 'exit' ? own?.exited_on : null) ?? null;
-  if (anchor !== null) {
-    const { min, max } = secondTapLimit(anchor, stays, mode);
-    if ((min !== null && day < min) || (max !== null && day > max)) {
+  const anchor = first ?? fixedDay(mode);
+  const limit = anchor === null ? null : secondTapLimit(anchor, stays, mode);
+  return (day) => {
+    if (day > today) {
       return true;
     }
-  }
-  return stillInEu && rest.some((s) => endOf(s) > day);
+    if (rest.some((s) => s.entered_on !== null && day > s.entered_on && day < endOf(s))) {
+      return true;
+    }
+    if (fixed === 'entry' && own?.entered_on && day < own.entered_on) {
+      return true;
+    }
+    if (fixed === 'exit' && own?.exited_on && day > own.exited_on) {
+      return true;
+    }
+    if (limit && ((limit.min !== null && day < limit.min) || (limit.max !== null && day > limit.max))) {
+      return true;
+    }
+    return stillInEu && rest.some((s) => endOf(s) > day);
+  };
+}
+
+/** Whether a day cannot be tapped now. */
+export function isLocked(day: Day, ctx: LockContext): boolean {
+  return lockTest(ctx)(day);
 }
 
 /** The choice after a tap on `day`. */
@@ -151,24 +163,23 @@ export function markings(ctx: LockContext, selection: Selection, month: Day, col
   const start = addDays(first, -mondayOffset);
   const recorded = (day: Day) =>
     ctx.stays.some((s) => (s.entered_on === null ? day === s.exited_on : day >= s.entered_on && day <= (s.exited_on ?? ctx.today)));
+  const locked = lockTest(ctx);
+  const end = selection ? (selection.to ?? selection.from) : null;
   const marks: MarkedDates = {};
   for (let i = 0; i < 42; i += 1) {
     const day = addDays(start, i);
-    const end = selection ? (selection.to ?? selection.from) : null;
     const chosen = selection !== null && end !== null && day >= selection.from && day <= end;
-    const locked = isLocked(day, ctx);
+    const container = chosen
+      ? {
+        backgroundColor: colors.accent, borderRadius: 0,
+        ...(day === selection.from ? { borderTopLeftRadius: RADIUS, borderBottomLeftRadius: RADIUS } : {}),
+        ...(day === end ? { borderTopRightRadius: RADIUS, borderBottomRightRadius: RADIUS } : {}),
+      }
+      : null;
     marks[day] = {
-      ...(locked ? { disabled: true, disableTouchEvent: true } : {}),
+      ...(locked(day) ? { disabled: true, disableTouchEvent: true } : {}),
       customStyles: {
-        ...(chosen
-          ? {
-            container: {
-              backgroundColor: colors.accent, borderRadius: 0,
-              ...(day === selection.from ? { borderTopLeftRadius: RADIUS, borderBottomLeftRadius: RADIUS } : {}),
-              ...(day === end ? { borderTopRightRadius: RADIUS, borderBottomRightRadius: RADIUS } : {}),
-            },
-          }
-          : {}),
+        ...(container ? { container } : {}),
         text: {
           ...(recorded(day) ? { textDecorationLine: 'underline' as const } : {}),
           ...(chosen ? { color: colors.onAccent } : {}),
@@ -188,7 +199,8 @@ function endLabel(day: Day | null, time: string | null, currentYear: string): st
   if (day === null) {
     return '—';
   }
-  const date = `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4) === currentYear ? '' : day.slice(0, 4)}`;
+  const full = dayLabel(day);
+  const date = day.slice(0, 4) === currentYear ? full.slice(0, 6) : full;
   return time ? `${date} ${time}` : date;
 }
 

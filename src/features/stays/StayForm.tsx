@@ -24,8 +24,8 @@ interface StayFormProps {
 
 type Send = { kind: 'add'; input: StayInput } | { kind: 'change'; ulid: Ulid; input: StayInput; exit: boolean };
 
-/** Where the next form opens after a save: the exit's month with the calendar open, so the next stay follows. */
-type Next = { start: Day; open: boolean } | null;
+/** After "Save exit": the exit day; the next new stay opens on its month with the calendar open, so it follows. */
+type Next = Day | null;
 
 /**
  * The stay form at the top of the EU modal, as on the web: one field opens the calendar; nothing is saved before
@@ -79,13 +79,16 @@ export function StayForm({ schengen, editing, onDone, onSend }: StayFormProps) {
     area: 'stay.change',
     success: (_result, sent) => t(sent.exit ? 'Exit saved.' : 'Stay saved.'),
     onSuccess: (_result, sent) => {
-      setNext(sent.exit && sent.input.exited_on ? { start: sent.input.exited_on, open: true } : null);
+      setNext(sent.exit ? sent.input.exited_on : null);
       if (!sent.exit) {
         onDone();
       }
       setRound((r) => r + 1);
     },
   });
+  // The stable `mutate` functions, not the mutation objects (new on every render), so `send` stays the same.
+  const { mutate: addStay } = add;
+  const { mutate: changeStay } = change;
   const busy = add.isPending || change.isPending;
 
   function send(what: Send): void {
@@ -97,9 +100,9 @@ export function StayForm({ schengen, editing, onDone, onSend }: StayFormProps) {
     onSend?.();
     const settled = { onSettled: () => (sending.current = false) };
     if (what.kind === 'add') {
-      add.mutate(what.input, settled);
+      addStay(what.input, settled);
     } else {
-      change.mutate(what, settled);
+      changeStay(what, settled);
     }
   }
 
@@ -146,9 +149,9 @@ function StayFormBody({ schengen, editing, next, error, busy, onSend, onTouch, o
   const [older, setOlder] = useState(false);
   const [selection, setSelection] = useState<Selection>(() => (editing ? startOfEdit(editing) : null));
   const [stillInEu, setStillInEu] = useState(() => editing !== null && editing.entered_on !== null && editing.exited_on === null);
-  const [calendarOpen, setCalendarOpen] = useState(!editing && (next?.open ?? false));
+  const [calendarOpen, setCalendarOpen] = useState(!editing && next !== null);
   /** The month the calendar shows and its markings are made for; it opens on it again after closing. */
-  const [month, setMonth] = useState<Day>(() => (editing ? (editing.entered_on ?? editing.exited_on ?? today) : (next?.start ?? today)));
+  const [month, setMonth] = useState<Day>(() => (editing ? (editing.entered_on ?? editing.exited_on ?? today) : (next ?? today)));
 
   const open = stays.find((s) => s.open) ?? null;
   const mode: FormMode = editing

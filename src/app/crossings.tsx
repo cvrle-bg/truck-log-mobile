@@ -70,6 +70,12 @@ export default function CrossingsScreen() {
     area: 'stay.remove',
   });
 
+  // Stable functions, not the mutation object (new on every render): the rows and the form keep theirs.
+  const { mutate: removeStay, isPending: removing } = remove;
+  const currentYear = schengen?.window_end.slice(0, 4) ?? '';
+  const stopEditing = () => setEditing(null);
+  const clearRemoveError = () => setRemoveError(null);
+
   function idle(): void {
     removal.current = 'idle';
   }
@@ -80,7 +86,7 @@ export default function CrossingsScreen() {
     }
     removal.current = 'asking';
     Alert.alert(
-      t('Remove the whole stay :stay?', { stay: stayLabel(stay, schengen.window_end.slice(0, 4), t('still in the EU')) }),
+      t('Remove the whole stay :stay?', { stay: stayLabel(stay, currentYear, t('still in the EU')) }),
       undefined,
       [
         { text: t('Cancel'), style: 'cancel', onPress: idle },
@@ -94,10 +100,8 @@ export default function CrossingsScreen() {
             removal.current = 'sending';
             setRemoveError(null);
             haptic('warning');
-            if (editing?.ulid === stay.ulid) {
-              setEditing(null);
-            }
-            remove.mutate(stay.ulid, { onSettled: idle });
+            setEditing((shown) => (shown?.ulid === stay.ulid ? null : shown));
+            removeStay(stay.ulid, { onSettled: idle });
           },
         },
       ],
@@ -125,7 +129,7 @@ export default function CrossingsScreen() {
             <View style={styles.header}>
               <UsageCard schengen={schengen} />
               {/* A server before TL-015 sends no stays: the counter still shows, without the form. */}
-              {schengen.stays ? <StayForm schengen={schengen} editing={editing} onDone={() => setEditing(null)} onSend={() => setRemoveError(null)} /> : null}
+              {schengen.stays ? <StayForm schengen={schengen} editing={editing} onDone={stopEditing} onSend={clearRemoveError} /> : null}
               {removeError ? (
                 <Text testID="stays-error" style={[styles.error, { color: colors.danger }]}>
                   {stayErrorText(removeError, t).text}
@@ -138,7 +142,7 @@ export default function CrossingsScreen() {
           ) : undefined
         }
         renderItem={({ item }) => (
-          <StayRow stay={item} currentYear={schengen?.window_end.slice(0, 4) ?? ''} busy={remove.isPending} onEdit={setEditing} onRemove={pressRemove} />
+          <StayRow stay={item} currentYear={currentYear} busy={removing} onEdit={setEditing} onRemove={pressRemove} />
         )}
         ListEmptyComponent={
           schengen ? (

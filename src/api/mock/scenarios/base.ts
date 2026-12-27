@@ -64,15 +64,17 @@ export function tomorrowAt(now: Date, timeZone: string, hour: number): string {
 }
 
 const HOME_ZONE = 'Europe/Belgrade';
+const HOME_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: HOME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' });
+const HOME_TIME = new Intl.DateTimeFormat('en-GB', { timeZone: HOME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
 /** The calendar day of an instant on the home clock, `YYYY-MM-DD` (the server counts EU days there). */
 export function homeDay(at: Date): Day {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: HOME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+  return HOME_DAY.format(at);
 }
 
 /** The border button's clock time `H:i` on the home clock (the mock's phones are all in Belgrade). */
 export function homeTime(at: Date): string {
-  return new Intl.DateTimeFormat('en-GB', { timeZone: HOME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at);
+  return HOME_TIME.format(at);
 }
 
 /** Days from `from` to `to`, both counted (in and out on one day = 1), as the server counts a stay. */
