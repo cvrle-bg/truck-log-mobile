@@ -1,12 +1,12 @@
 import type { Api } from '../Api';
 import { ApiError } from '../errors';
 import type {
-  AppNotification, Cabin, CmrFile, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
-  LoginResult, MovementReport, MyVehicles, NewCrossing, PauseKind, PauseKindCode, PausePoint, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
+  AppNotification, Cabin, CmrFile, Company, CompanyRequest, Coords, CrossingDirection, Driver, LocalFile,
+  Day, EuStay, LoginResult, MovementReport, MyVehicles, PauseKind, PauseKindCode, PausePoint, Schengen, StayInput, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
 } from '../types';
 import { CMR_SAMPLE_PDF_BASE64, CMR_SAMPLE_PNG_BASE64 } from './cmrSample';
 import { SCENARIOS, type ScenarioData, type ScenarioId } from './scenarios';
-import { MOCK_PDFJS, MOCK_TRACKING } from './scenarios/base';
+import { homeDay, homeTime, MOCK_PDFJS, MOCK_TRACKING, stayDays } from './scenarios/base';
 
 export interface MockApiOptions {
   scenario: ScenarioId;
@@ -15,6 +15,10 @@ export interface MockApiOptions {
 }
 
 const DEFAULT_LATENCY_MS = 300;
+/** How long the driver may change or remove their own stay (the server's undo window). */
+const STAY_UNDO_MS = 15 * 60_000;
+/** The end of a stay that is still open, for comparing days. */
+const OPEN_END = '9999-12-31';
 
 /** The mock's two-factor step: password `two-factor` asks for this challenge, which these answers satisfy. */
 const MOCK_CHALLENGE = 'mock-challenge';
@@ -188,7 +192,7 @@ export class MockApi implements Api {
       for (const other of this.data.planned) {
         other.start_block ??= { code: 'trip.already_active', params: {} };
       }
-      this.syncEuPosition();
+      this.syncStays();
     });
   }
 
@@ -249,7 +253,7 @@ export class MockApi implements Api {
           other.start_block = null;
         }
       }
-      this.syncEuPosition();
+      this.syncStays();
     });
   }
 
@@ -288,77 +292,144 @@ export class MockApi implements Api {
   }
 
   schengen(): Promise<Schengen> {
-    return this.read(() => this.data.schengen);
+    return this.read(() => ({ ...this.data.schengen, stays: this.staysNow() }));
+  }
+
+  /** Today on the home clock: the server's last day of the window, whatever the phone says. */
+  private today(): Day {
+    return homeDay(this.now());
   }
 
   /**
-   * A crossing the driver just recorded: undoable (the server allows its own fresh crossings). The border button
-   * stamps the phone's zone; a typed-in crossing has none (as on the web).
+   * The stays with what the driver may still change, decided at answer time as the server does: their own entry or
+   * change for 15 minutes, and the missing exit of the newest stay always. Days run to today for an open stay.
    */
-  private pushCrossing(direction: CrossingDirection, at: string, timezone: string | null): Ulid {
-    const crossing: EuCrossing = { ulid: this.nextUlid('EUCX'), direction, occurred_at: at, occurred_timezone: timezone, can_undo: true };
-    this.data.schengen.crossings = [...this.data.schengen.crossings, crossing].sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
-    return crossing.ulid;
+  private staysNow(): EuStay[] {
+    const now = this.now().getTime();
+    const { stays, window_start } = this.data.schengen;
+    return stays.map((stay, i) => {
+      const added = this.data.stayAdded[stay.ulid];
+      const fresh = added !== undefined && now - new Date(added).getTime() <= STAY_UNDO_MS;
+      const until = stay.exited_on ?? this.today();
+      return {
+        ...stay,
+        days: stay.entered_on === null ? null : stayDays(stay.entered_on, until),
+        past_window: until < window_start,
+        can_change_entry: fresh,
+        can_change_exit: fresh || (i === 0 && stay.exited_on === null),
+        can_remove: fresh,
+      };
+    });
   }
 
   /**
-   * Bookkeeping the server does after any crossing change: inside or outside the EU follows the newest crossing,
-   * and with it the add options and the cabin's EU button (shown only with a trip on the road). `days_used`
-   * stays as it was — the mock does not count days.
+   * The server's checks on a typed-in stay, in its order: no future day, the exit not before the entry, an open stay
+   * only after every other, and no overlap beyond a shared boundary day (`except`: the stay being changed).
    */
-  private syncEuPosition(): void {
-    const newest = this.data.schengen.crossings.reduce<EuCrossing | null>((latest, c) => (latest === null || c.occurred_at > latest.occurred_at ? c : latest), null);
-    const inEu = newest?.direction === 'enter';
+  private checkStay(input: StayInput, except: Ulid | null): void {
+    const today = this.today();
+    if (input.entered_on > today || (input.exited_on !== null && input.exited_on > today)) {
+      throw new ApiError('crossing.in_future');
+    }
+    if (input.exited_on !== null && input.exited_on < input.entered_on) {
+      throw new ApiError('crossing.exit_before_entry');
+    }
+    const others = this.data.schengen.stays.filter((s) => s.ulid !== except);
+    const startOf = (s: EuStay): Day => s.entered_on ?? s.exited_on ?? today;
+    if (input.exited_on === null && others.some((s) => startOf(s) > input.entered_on)) {
+      throw new ApiError('crossing.after_also_entry');
+    }
+    const end = input.exited_on ?? OPEN_END;
+    const hit = others.find((s) => {
+      const sEnd = s.exited_on ?? OPEN_END;
+      const latestStart = input.entered_on > startOf(s) ? input.entered_on : startOf(s);
+      return latestStart < (end < sEnd ? end : sEnd);
+    });
+    if (hit) {
+      throw new ApiError('crossing.stay_overlaps', { entered: hit.entered_on ?? '', exited: hit.exited_on ?? '' });
+    }
+  }
+
+  /** Stays newest first, an open one first; inside the EU follows an open stay, and with it the cabin's EU button. */
+  private syncStays(): void {
+    const startOf = (s: EuStay): Day => s.entered_on ?? s.exited_on ?? '';
+    this.data.schengen.stays.sort((a, b) => Number(b.open) - Number(a.open) || startOf(b).localeCompare(startOf(a)));
+    const inEu = this.data.schengen.stays.some((s) => s.open);
     this.data.schengen.in_eu = inEu;
-    this.data.schengen.add_options = inEu ? ['stay', 'exit'] : ['stay', 'enter'];
     this.data.cabin.in_eu = inEu;
     this.data.cabin.can_enter_eu = !inEu && this.data.active !== null;
   }
 
+  /** The border button as the server keeps it in stays: an entry opens one, an exit closes the open one, with `H:i`. */
+  private borderStay(direction: CrossingDirection): void {
+    const at = this.now();
+    if (direction === 'enter') {
+      const ulid = this.nextUlid('EUSN');
+      this.data.schengen.stays.push({
+        ulid, entered_on: homeDay(at), exited_on: null, entered_time: homeTime(at), exited_time: null,
+        open: true, days: 1, past_window: false, can_change_entry: false, can_change_exit: false, can_remove: false,
+      });
+      this.data.stayAdded[ulid] = at.toISOString();
+    } else {
+      const open = this.data.schengen.stays.find((s) => s.open);
+      if (open) {
+        Object.assign(open, { exited_on: homeDay(at), exited_time: homeTime(at), open: false });
+      }
+    }
+    this.syncStays();
+  }
+
   recordBorderCrossing(direction: CrossingDirection): Promise<void> {
+    return this.act(() => this.borderStay(direction));
+  }
+
+  addStay(input: StayInput): Promise<void> {
     return this.act(() => {
-      this.pushCrossing(direction, this.iso(), 'Europe/Belgrade');
-      this.syncEuPosition();
+      this.checkStay(input, null);
+      const ulid = this.nextUlid('EUSN');
+      this.data.schengen.stays.push({
+        ulid, entered_on: input.entered_on, exited_on: input.exited_on, entered_time: null, exited_time: null,
+        open: input.exited_on === null, days: null, past_window: false, can_change_entry: false, can_change_exit: false, can_remove: false,
+      });
+      this.data.stayAdded[ulid] = this.iso();
+      this.syncStays();
     });
   }
 
-  addCrossing(input: NewCrossing): Promise<void> {
+  /** The stay as the driver sees it now, with its rights; `not_found` for an unknown one (another driver's: 404). */
+  private stayOrFail(ulid: Ulid): EuStay {
+    const stay = this.staysNow().find((s) => s.ulid === ulid);
+    if (!stay) {
+      throw new ApiError('not_found');
+    }
+    return stay;
+  }
+
+  changeStay(ulid: Ulid, input: StayInput): Promise<void> {
     return this.act(() => {
-      if (input.kind === 'stay') {
-        const entry = this.pushCrossing('enter', input.entered_at, null);
-        const exit = this.pushCrossing('exit', input.exited_at, null);
-        this.data.stays = [...this.data.stays, [entry, exit]];
-      } else {
-        this.pushCrossing(input.direction, input.at, null);
-      }
-      this.syncEuPosition();
-    });
-  }
-
-  /** The crossings an undo removes: both halves of a stay added together, otherwise the one crossing. */
-  private removalPlan(ulid: Ulid): EuCrossing[] {
-    const stay = this.data.stays.find((pair) => pair.includes(ulid));
-    const ulids = stay ?? [ulid];
-    return this.data.schengen.crossings.filter((c) => ulids.includes(c.ulid));
-  }
-
-  crossingRemovalPlan(ulid: Ulid): Promise<EuCrossing[]> {
-    return this.read(() => this.removalPlan(ulid));
-  }
-
-  undoCrossing(ulid: Ulid): Promise<void> {
-    return this.act(() => {
-      const plan = this.removalPlan(ulid);
-      if (plan.length === 0) {
-        throw new ApiError('unknown');
-      }
-      if (plan.some((c) => !c.can_undo)) {
+      const now = this.stayOrFail(ulid);
+      const entryChanged = input.entered_on !== now.entered_on;
+      const exitChanged = input.exited_on !== now.exited_on;
+      if ((entryChanged && !now.can_change_entry) || (exitChanged && !now.can_change_exit)) {
         throw new ApiError('crossing.undo_expired');
       }
-      const removed = plan.map((c) => c.ulid);
-      this.data.schengen.crossings = this.data.schengen.crossings.filter((c) => !removed.includes(c.ulid));
-      this.data.stays = this.data.stays.filter((pair) => !pair.some((id) => removed.includes(id)));
-      this.syncEuPosition();
+      this.checkStay(input, ulid);
+      const stay = this.data.schengen.stays.find((s) => s.ulid === ulid);
+      Object.assign(stay!, {
+        entered_on: input.entered_on, exited_on: input.exited_on, open: input.exited_on === null,
+        entered_time: entryChanged ? null : now.entered_time, exited_time: exitChanged ? null : now.exited_time,
+      });
+      this.syncStays();
+    });
+  }
+
+  removeStay(ulid: Ulid): Promise<void> {
+    return this.act(() => {
+      if (!this.stayOrFail(ulid).can_remove) {
+        throw new ApiError('crossing.undo_expired');
+      }
+      this.data.schengen.stays = this.data.schengen.stays.filter((s) => s.ulid !== ulid);
+      this.syncStays();
     });
   }
 

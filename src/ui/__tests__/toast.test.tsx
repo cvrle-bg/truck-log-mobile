@@ -59,8 +59,8 @@ describe('toast with a second host (a modal open on iOS)', () => {
   it('only the newest host shows it; once that host is gone, the earlier one shows the next', async () => {
     const view = await render(<Hosts modalOpen />);
 
-    await act(() => toast('Crossing removed.'));
-    expect(screen.getAllByText('Crossing removed.')).toHaveLength(1);
+    await act(() => toast('Stay removed.'));
+    expect(screen.getAllByText('Stay removed.')).toHaveLength(1);
 
     await view.rerender(<Hosts modalOpen={false} />);
     await act(() => toast('Next'));

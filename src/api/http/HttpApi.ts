@@ -4,8 +4,8 @@ import type { Api } from '../Api';
 import type { ServiceToken } from '../config';
 import { ApiError, SERVER_ERROR_CODES, NON_DOMAIN_CODES, type ErrorCode } from '../errors';
 import type {
-  AppNotification, Cabin, CmrFile, CmrMime, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
-  LoginResult, MovementReport, MyVehicles, NewCrossing, PauseKind, PauseKindCode, PausePoint, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
+  AppNotification, Cabin, CmrFile, CmrMime, Company, CompanyRequest, Coords, CrossingDirection, Driver, LocalFile,
+  LoginResult, MovementReport, MyVehicles, PauseKind, PauseKindCode, PausePoint, Schengen, StayInput, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
 } from '../types';
 import { summarizeBody } from '@/log/httpBody';
 import { errorFields, isLogged, log } from '@/log/logger';
@@ -741,16 +741,16 @@ export class HttpApi implements Api {
     return this.request('POST', '/eu-crossings/border', { area: 'crossing.border', body: { direction } });
   }
 
-  addCrossing(input: NewCrossing): Promise<void> {
-    return this.request('POST', '/eu-crossings', { area: 'crossing.add', body: input });
+  addStay(input: StayInput): Promise<void> {
+    return this.request('POST', '/eu-stays', { area: 'stay.add', body: { entered_on: input.entered_on, exited_on: input.exited_on } });
   }
 
-  crossingRemovalPlan(ulid: Ulid): Promise<EuCrossing[]> {
-    return this.request('GET', '/eu-crossings/{crossing}/removal-plan', { area: 'crossing.removal_plan', params: { crossing: ulid } });
+  changeStay(ulid: Ulid, input: StayInput): Promise<void> {
+    return this.request('PUT', '/eu-stays/{stay}', { area: 'stay.change', params: { stay: ulid }, body: { entered_on: input.entered_on, exited_on: input.exited_on } });
   }
 
-  undoCrossing(ulid: Ulid): Promise<void> {
-    return this.request('DELETE', '/eu-crossings/{crossing}', { area: 'crossing.undo', params: { crossing: ulid } });
+  removeStay(ulid: Ulid): Promise<void> {
+    return this.request('DELETE', '/eu-stays/{stay}', { area: 'stay.remove', params: { stay: ulid } });
   }
 
   async company(): Promise<Company | null> {

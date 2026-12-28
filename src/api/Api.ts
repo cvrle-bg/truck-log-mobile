@@ -1,6 +1,6 @@
 import type {
-  AppNotification, Cabin, CmrFile, Company, CompanyRequest, Coords, CrossingDirection, Driver, EuCrossing, LocalFile,
-  LoginResult, MovementReport, MyVehicles, NewCrossing, PauseKind, PauseKindCode, PausePoint, Schengen, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
+  AppNotification, Cabin, CmrFile, Company, CompanyRequest, Coords, CrossingDirection, Driver, LocalFile,
+  LoginResult, MovementReport, MyVehicles, PauseKind, PauseKindCode, PausePoint, Schengen, StayInput, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
 } from './types';
 
 export interface Api {
@@ -33,9 +33,11 @@ export interface Api {
   reportMovement(tripUlid: Ulid, pauseUlid: Ulid, report: MovementReport): Promise<void>;
   schengen(): Promise<Schengen>;
   recordBorderCrossing(direction: CrossingDirection): Promise<void>;
-  addCrossing(input: NewCrossing): Promise<void>;
-  crossingRemovalPlan(ulid: Ulid): Promise<EuCrossing[]>;
-  undoCrossing(ulid: Ulid): Promise<void>;
+  addStay(input: StayInput): Promise<void>;
+  /** New days for a stay; `ulid` comes from `Schengen.stays`. */
+  changeStay(ulid: Ulid, input: StayInput): Promise<void>;
+  /** Removes the whole stay, entry and exit. */
+  removeStay(ulid: Ulid): Promise<void>;
   company(): Promise<Company | null>;
   myVehicles(): Promise<MyVehicles>;
   companyRequests(): Promise<CompanyRequest[]>;

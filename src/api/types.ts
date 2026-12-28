@@ -36,10 +36,21 @@ export interface Cabin {
   in_eu: boolean; can_enter_eu: boolean; can_exit_eu: boolean; pdfjs?: Pdfjs; tracking: Tracking;
 }
 export type CrossingDirection = 'enter' | 'exit';
-export interface EuCrossing { ulid: Ulid; direction: CrossingDirection; occurred_at: Iso; occurred_timezone: string | null; can_undo: boolean }
 export type SchengenLevel = 'clear' | 'watch' | 'tight' | 'over';
-export interface Schengen { days_used: number; days_remaining: number; limit_days: number; level: SchengenLevel; in_eu: boolean; window_start: string; window_end: string; crossings: EuCrossing[]; add_options: ('stay' | CrossingDirection)[] }
-export type NewCrossing = { kind: 'stay'; entered_at: Iso; exited_at: Iso } | { kind: 'single'; direction: CrossingDirection; at: Iso };
+/** A calendar day `YYYY-MM-DD` on the home clock (Europe/Belgrade). Never parsed into a `Date` in the phone's zone. */
+export type Day = string;
+/**
+ * A stay in the EU as the web lists it (TL-015). `entered_on` is null for an old exit without an entry, `exited_on`
+ * while still in the EU (`open`, always first). The times are the server's ready `H:i`, on the clock of the place where
+ * the border button was pressed; null for a typed-in day. `days` is the server's count (null: not shown).
+ */
+export interface EuStay {
+  ulid: Ulid; entered_on: Day | null; exited_on: Day | null; entered_time: string | null; exited_time: string | null;
+  open: boolean; days: number | null; past_window: boolean; can_change_entry: boolean; can_change_exit: boolean; can_remove: boolean;
+}
+/** A stay to add or the new days of one; `exited_on` is always sent (null: still in the EU). */
+export interface StayInput { entered_on: Day; exited_on: Day | null }
+export interface Schengen { days_used: number; days_remaining: number; limit_days: number; level: SchengenLevel; in_eu: boolean; window_start: Day; window_end: Day; stays: EuStay[] }
 export interface Company { ulid: Ulid; name: string; phone: string; address: string; city: string; country: string }
 export interface MyVehicles { truck: Vehicle | null; trailer: Vehicle | null }
 export interface Driver { ulid: Ulid; name: string; email: string; locale: 'sr' | 'en' | null }

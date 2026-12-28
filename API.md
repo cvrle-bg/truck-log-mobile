@@ -1,6 +1,6 @@
 # Truck Log driver API (`/api/v1`) — contract with the server
 
-The mobile app talks to this API through `src/api/http/HttpApi.ts`. Response shapes are the TypeScript types in `src/api/types.ts` (summarised below). The app holds **no business rules**: whatever the server decides (start blocks, next status, whether a trip can be completed, Schengen numbers and level, place names, which crossing can be undone, whether a CMR is needed) comes from the responses.
+The mobile app talks to this API through `src/api/http/HttpApi.ts`. Response shapes are the TypeScript types in `src/api/types.ts` (summarised below). The app holds **no business rules**: whatever the server decides (start blocks, next status, whether a trip can be completed, Schengen numbers and level, place names, which stay may be changed or removed, whether a CMR is needed) comes from the responses.
 
 ## Request headers
 
@@ -51,7 +51,7 @@ Rules the app applies to every error body:
 Server codes the app knows (43, `SERVER_ERROR_CODES` in `src/api/errors.ts`):
 
 - `auth.*`: `auth.email_unverified`, `auth.expired`, `auth.invalid`, `auth.not_driver`, `auth.throttled` (params `seconds`), `auth.two_factor_invalid`, `auth.two_factor_required`, `auth.two_factor_setup_required`
-- `crossing.*`: `crossing.after_also_entry`, `crossing.after_also_exit`, `crossing.before_also_entry`, `crossing.before_also_exit`, `crossing.direction_not_offered`, `crossing.exit_before_entry`, `crossing.in_future`, `crossing.not_allowed`, `crossing.stay_overlaps`, `crossing.undo_expired`
+- `crossing.*`: `crossing.after_also_entry`, `crossing.after_also_exit`, `crossing.before_also_entry`, `crossing.before_also_exit`, `crossing.direction_not_offered`, `crossing.exit_before_entry`, `crossing.in_future`, `crossing.not_allowed`, `crossing.stay_overlaps` (params `entered`, `exited`: the overlapped stay's days `'YYYY-MM-DD'`, `exited` empty for an open stay), `crossing.undo_expired`
 - generic: `forbidden`, `not_found`, `request.invalid`, `server.error`, `validation.invalid`, `validation.reason_length`
 - `pause.*`: `pause.no_movement_alerts`, `pause.none_running`, `pause.not_allowed`, `pause.still_running`, `pause.unknown_kind`
 - `request.*`: `request.leave_company_first`, `request.unavailable`
@@ -88,9 +88,12 @@ App-only codes (never sent by the server): `access.denied`, `network`, `unknown`
 | POST | `/trips/{trip}/pauses/{pause}/movement` | `{ detected_at, lat, lng, speed_kmh }` (`speed_kmh` int, `tracking.pause_speed_kmh` ≤ x ≤ 1000) | 204; the server keeps the first report of a pause (422 `pause.none_running` after the pause ended, `pause.no_movement_alerts` for a kind without alerts, `validation.invalid` outside the range). The app sends it once per pause, from the background, through the outbox (below): `detected_at` stays the moment the movement started, and the speed is rounded and capped at 1000 |
 | GET | `/schengen` | — | `Schengen` |
 | POST | `/eu-crossings/border` | `{ direction: 'enter' \| 'exit' }` | 204 |
-| POST | `/eu-crossings` | `NewCrossing` | 204 |
-| GET | `/eu-crossings/{crossing}/removal-plan` | — | `EuCrossing[]` |
-| DELETE | `/eu-crossings/{crossing}` | — | 204 |
+| POST | `/eu-crossings` | `NewCrossing` | 204. Older app versions only (before TM-011); the server keeps it while they are in use |
+| GET | `/eu-crossings/{crossing}/removal-plan` | — | `EuCrossing[]`. Older app versions only (before TM-011) |
+| DELETE | `/eu-crossings/{crossing}` | — | 204. Older app versions only (before TM-011) |
+| POST | `/eu-stays` | `StayInput` | 204 (TL-015; `exited_on` must be sent, `null` = still in the EU); 422 `crossing.in_future`, `exit_before_entry`, `stay_overlaps`, `after_also_entry` |
+| PUT | `/eu-stays/{stay}` | `StayInput` | 204; `{stay}` is the `ulid` from `Schengen.stays`; another driver's or a missing stay → 404; 422 as for POST, plus `crossing.undo_expired` (past the driver's 15 minutes) and `crossing.not_allowed` (the stay changed meanwhile) |
+| DELETE | `/eu-stays/{stay}` | — | 204; removes the whole stay (entry and exit); another driver's or a missing stay → 404; 422 `crossing.undo_expired`, `crossing.not_allowed`. After any answer the app reads `/schengen` again |
 | GET | `/company` | — | `Company` or `null` |
 | GET | `/my-vehicles` | — | `MyVehicles` |
 | GET | `/company-requests` | — | `CompanyRequest[]` |
@@ -133,10 +136,13 @@ DocumentFile  { ulid, type: 'cmr', file_name, mime, uploaded_at }   // no `url`:
 PauseKindCode 'break' | 'daily_rest' | 'weekly_rest' | 'fuel_food' | 'breakdown' | 'towed'
 PauseKind     { code: PauseKindCode, name, limit_minutes: number | null, alerts_on_movement: boolean }
 TripPause     { ulid, kind_code: PauseKindCode, started_at, ended_at: string | null, limit_minutes: number | null }
-Schengen      { days_used, days_remaining, limit_days, level: 'clear' | 'watch' | 'tight' | 'over', in_eu, window_start, window_end,
-                crossings: EuCrossing[], add_options: Array<'stay' | 'enter' | 'exit'> }
-EuCrossing    { ulid, direction: 'enter' | 'exit', occurred_at, occurred_timezone, can_undo }
-NewCrossing   { kind: 'stay', entered_at, exited_at } | { kind: 'single', direction, at }
+Schengen      { days_used, days_remaining, limit_days, level: 'clear' | 'watch' | 'tight' | 'over', in_eu, window_start, window_end,   // days on the home clock; window_end is today there
+                stays: EuStay[] }   // the server still sends crossings and add_options for older app versions; this one reads neither (TM-011)
+EuStay        { ulid, entered_on: Day | null, exited_on: Day | null, entered_time: string | null, exited_time: string | null, open, days: number | null,
+                past_window, can_change_entry, can_change_exit, can_remove }   // newest first, an open stay first. Days 'YYYY-MM-DD' on the home clock (never converted to the phone's zone); times the server's 'H:i' on the clock of the place where the border button was pressed, null for a typed-in day; entered_on null = an old exit without an entry
+StayInput     { entered_on: Day, exited_on: Day | null }
+EuCrossing    { ulid, direction: 'enter' | 'exit', occurred_at, occurred_timezone, can_undo }   // older app versions only (before TM-011)
+NewCrossing   { kind: 'stay', entered_at, exited_at } | { kind: 'single', direction, at }   // older app versions only (before TM-011)
 Company       { ulid, name, phone, address, city, country }
 MyVehicles    { truck: Vehicle | null, trailer: Vehicle | null }
 CompanyRequest{ ulid, company: Company, requested_at }

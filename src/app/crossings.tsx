@@ -1,15 +1,17 @@
 import { Stack, useRouter } from 'expo-router';
-import { useRef } from 'react';
-import { FlatList, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { Alert, FlatList, StyleSheet, Text, View } from 'react-native';
 
-import { errorText } from '@/api/errors';
 import { queryKeys, useApiMutation, useSchengen } from '@/api/queries';
-import type { EuCrossing, Schengen, SchengenLevel, Ulid } from '@/api/types';
+import type { EuStay, Schengen, SchengenLevel, Ulid } from '@/api/types';
 import { haptic } from '@/device/haptics';
 import { QueryError, QueryLoading } from '@/features/more/QueryMessage';
-import { calendarDay, happenedAt } from '@/format/time';
+import { StayForm } from '@/features/stays/StayForm';
+import { StayRow } from '@/features/stays/StayRow';
+import { stayLabel } from '@/features/stays/rules';
+import { stayErrorText } from '@/features/stays/stayErrors';
+import { calendarDay } from '@/format/time';
 import { useT } from '@/i18n/useT';
-import { BigButton } from '@/ui/BigButton';
 import { CloseButton } from '@/ui/CloseButton';
 import { useColors } from '@/ui/theme';
 import { ToastHost } from '@/ui/toast';
@@ -44,116 +46,68 @@ function UsageCard({ schengen }: { schengen: Schengen }) {
   );
 }
 
-interface CrossingRowProps {
-  crossing: EuCrossing;
-  onUndo: (ulid: Ulid) => void;
-  busy: boolean;
-}
-
-function CrossingRow({ crossing, onUndo, busy }: CrossingRowProps) {
-  const t = useT();
-  const colors = useColors();
-  return (
-    <View testID={`crossing-${crossing.ulid}`} style={[styles.row, { backgroundColor: colors.card, borderColor: colors.separator }]}>
-      <View style={styles.rowTexts}>
-        <Text style={[styles.rowTitle, { color: colors.text }]}>{crossing.direction === 'enter' ? t('Entered') : t('Exited')}</Text>
-        <Text style={[styles.rowTime, { color: colors.secondaryText }]}>{happenedAt(crossing.occurred_at, crossing.occurred_timezone, t.locale)}</Text>
-      </View>
-      {crossing.can_undo ? (
-        <Pressable
-          testID={`undo-${crossing.ulid}`}
-          onPress={() => onUndo(crossing.ulid)}
-          disabled={busy}
-          accessibilityRole="button"
-          accessibilityLabel={t('Undo')}
-          style={[styles.undo, { borderColor: colors.border, opacity: busy ? 0.4 : 1 }]}
-        >
-          <Text style={[styles.undoText, { color: colors.text }]}>{t('Undo')}</Text>
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
-/** Modal opened from the Schengen badge: the 90/180 counter, the crossings (newest first) and the way to add one. */
+/**
+ * Modal opened from the Schengen badge: the 90/180 counter, the stay form (add a stay, the exit of the open one,
+ * or change a stay) and the stays, newest first, with the pencil and the trash where the server allows them.
+ */
 export default function CrossingsScreen() {
   const t = useT();
   const colors = useColors();
   const router = useRouter();
   const { data: schengen, error, isPending, refetch } = useSchengen();
-  /** Set from the Undo tap until the undo settles (or the confirm is cancelled): a second tap does nothing. */
-  const undoing = useRef(false);
+  const [editing, setEditing] = useState<EuStay | null>(null);
+  /** From the trash tap until the removal settles (or the confirm is cancelled): another tap does nothing. */
+  const removal = useRef<'idle' | 'asking' | 'sending'>('idle');
+  /** The last refused removal, until the next removal or the next stay the form sends. */
+  const [removeError, setRemoveError] = useState<unknown>(null);
 
   // The modal shows these errors inline (a toast would sit under the sheet on iOS).
-  const undo = useApiMutation((ulid: Ulid, api) => api.undoCrossing(ulid), {
+  const remove = useApiMutation<Ulid, void>((ulid, api) => api.removeStay(ulid), {
     invalidate: [queryKeys.schengen, queryKeys.cabin],
-    success: 'Crossing removed.',
+    success: 'Stay removed.',
     toastError: false,
-    area: 'crossing.undo',
+    onError: setRemoveError,
+    area: 'stay.remove',
   });
 
-  function confirmUndo(plan: EuCrossing[]): void {
-    const entered = plan.find((crossing) => crossing.direction === 'enter');
-    const exited = plan.find((crossing) => crossing.direction === 'exit');
-    const first = plan[0];
-    const message =
-      plan.length > 1 && entered && exited
-        ? t('This removes the whole stay: entered :entered, exited :exited.', {
-            entered: happenedAt(entered.occurred_at, entered.occurred_timezone, t.locale),
-            exited: happenedAt(exited.occurred_at, exited.occurred_timezone, t.locale),
-          })
-        : `${first.direction === 'enter' ? t('Entered') : t('Exited')} · ${happenedAt(first.occurred_at, first.occurred_timezone, t.locale)}`;
+  // Stable functions, not the mutation object (new on every render): the rows and the form keep theirs.
+  const { mutate: removeStay, isPending: removing } = remove;
+  const currentYear = schengen?.window_end.slice(0, 4) ?? '';
+  const stopEditing = () => setEditing(null);
+  const clearRemoveError = () => setRemoveError(null);
+
+  function idle(): void {
+    removal.current = 'idle';
+  }
+
+  function pressRemove(stay: EuStay): void {
+    if (removal.current !== 'idle' || !schengen) {
+      return;
+    }
+    removal.current = 'asking';
     Alert.alert(
-      t('Undo this crossing?'),
-      message,
+      t('Remove the whole stay :stay?', { stay: stayLabel(stay, currentYear, t('still in the EU')) }),
+      undefined,
       [
-        { text: t('Cancel'), style: 'cancel', onPress: release },
+        { text: t('Cancel'), style: 'cancel', onPress: idle },
         {
-          text: t('Undo'),
+          text: t('Remove'),
           style: 'destructive',
           onPress: () => {
+            if (removal.current !== 'asking') {
+              return;
+            }
+            removal.current = 'sending';
+            setRemoveError(null);
             haptic('warning');
-            undo.mutate(plan[0].ulid, { onSettled: release });
+            setEditing((shown) => (shown?.ulid === stay.ulid ? null : shown));
+            removeStay(stay.ulid, { onSettled: idle });
           },
         },
       ],
-      { onDismiss: release },
+      { onDismiss: () => removal.current === 'asking' && idle() },
     );
   }
-
-  function release(): void {
-    undoing.current = false;
-  }
-
-  /** One Undo at a time: asks the server what the undo removes, then confirms. */
-  function pressUndo(ulid: Ulid): void {
-    if (undoing.current) {
-      return;
-    }
-    undoing.current = true;
-    plan.mutate(ulid, { onError: release });
-  }
-
-  const plan = useApiMutation((ulid: Ulid, api) => api.crossingRemovalPlan(ulid), {
-    invalidate: [],
-    toastError: false,
-    area: 'crossing.removal_plan',
-    onSuccess: (crossings, ulid) => {
-      if (crossings.length > 0) {
-        confirmUndo(orderedPlan(crossings, ulid));
-      } else {
-        release();
-      }
-    },
-  });
-
-  /** The tapped crossing first, so the confirmed undo is called with the crossing the driver pressed. */
-  function orderedPlan(crossings: EuCrossing[], ulid: Ulid): EuCrossing[] {
-    return [...crossings].sort((a, b) => Number(b.ulid === ulid) - Number(a.ulid === ulid));
-  }
-
-  const failure = plan.error ?? undo.error;
-  const newestFirst = [...(schengen?.crossings ?? [])].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
 
   return (
     <>
@@ -167,29 +121,33 @@ export default function CrossingsScreen() {
         style={{ backgroundColor: colors.groupedBackground }}
         contentContainerStyle={styles.content}
         contentInsetAdjustmentBehavior="automatic"
-        data={newestFirst}
-        keyExtractor={(crossing) => crossing.ulid}
+        keyboardShouldPersistTaps="handled"
+        data={schengen?.stays ?? []}
+        keyExtractor={(stay) => stay.ulid}
         ListHeaderComponent={
           schengen ? (
             <View style={styles.header}>
               <UsageCard schengen={schengen} />
-              <BigButton testID="add-crossing" label={t('Add a crossing')} onPress={() => router.push('/add-crossing')} />
-              {failure ? (
-                <Text testID="crossings-error" style={[styles.error, { color: colors.danger }]}>
-                  {errorText(failure, t)}
+              {/* A server before TL-015 sends no stays: the counter still shows, without the form. */}
+              {schengen.stays ? <StayForm schengen={schengen} editing={editing} onDone={stopEditing} onSend={clearRemoveError} /> : null}
+              {removeError ? (
+                <Text testID="stays-error" style={[styles.error, { color: colors.danger }]}>
+                  {stayErrorText(removeError, t).text}
                 </Text>
               ) : null}
               <Text accessibilityRole="header" style={[styles.caption, styles.sectionCaption, { color: colors.secondaryText }]}>
-                {t('Crossings')}
+                {t('Stays')}
               </Text>
             </View>
           ) : undefined
         }
-        renderItem={({ item }) => <CrossingRow crossing={item} busy={plan.isPending || undo.isPending} onUndo={pressUndo} />}
+        renderItem={({ item }) => (
+          <StayRow stay={item} currentYear={currentYear} busy={removing} onEdit={setEditing} onRemove={pressRemove} />
+        )}
         ListEmptyComponent={
           schengen ? (
-            <Text testID="crossings-empty" style={[styles.empty, { color: colors.secondaryText }]}>
-              {t('No crossings yet.')}
+            <Text testID="stays-empty" style={[styles.empty, { color: colors.secondaryText }]}>
+              {t('No stays yet.')}
             </Text>
           ) : isPending ? (
             <QueryLoading testID="crossings-loading" />
@@ -215,11 +173,5 @@ const styles = StyleSheet.create({
   level: { fontSize: 20, fontWeight: '600' },
   detail: { fontSize: 15 },
   error: { marginHorizontal: 16, fontSize: 15 },
-  row: { minHeight: 56, marginHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth },
-  rowTexts: { flex: 1, gap: 2 },
-  rowTitle: { fontSize: 17 },
-  rowTime: { fontSize: 15, fontVariant: ['tabular-nums'] },
-  undo: { minHeight: 44, minWidth: 72, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, borderWidth: 1, borderRadius: 10 },
-  undoText: { fontSize: 17 },
   empty: { marginHorizontal: 32, fontSize: 15 },
 });
