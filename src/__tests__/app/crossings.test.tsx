@@ -2,45 +2,29 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 
 import { ApiError } from '@/api/errors';
-import type { MockApi } from '@/api/mock/MockApi';
-import type { EuStay, Schengen } from '@/api/types';
+import type { EuStay } from '@/api/types';
 import sr from '@/i18n/sr.json';
 import { setLocale } from '@/i18n/t';
 import { renderCrossingRoutes } from '@/test/renderCrossingRoutes';
+import { euStay, fixClock, withSchengen } from '@/test/stays';
 import { palette } from '@/ui/theme';
 
 const colors = palette('ios', 'light');
 
 /** Only the calendar is fixed (26 Nov 2026, 13:00 in Belgrade); timers stay real. */
-beforeEach(() => {
-  jest.useFakeTimers({
-    now: new Date('2026-11-26T12:00:00Z'),
-    doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
-  });
-});
+beforeEach(() => fixClock('2026-11-26T12:00:00Z'));
 afterEach(() => {
   jest.useRealTimers();
   setLocale('en');
 });
-
-/** Makes `api.schengen()` answer the real scenario data with `changes` applied. */
-async function withSchengen(api: MockApi, changes: Partial<Schengen>): Promise<Schengen> {
-  const changed = { ...(await api.schengen()), ...changes };
-  jest.spyOn(api, 'schengen').mockResolvedValue(changed);
-  return changed;
-}
 
 function lastAlert(spy: jest.SpyInstance) {
   const [title, message, buttons] = spy.mock.calls[spy.mock.calls.length - 1];
   return { title: title as string, message: message as string | undefined, buttons: buttons as { text: string; style?: string; onPress?: () => void }[] };
 }
 
-function stay(n: number, entered_on: string | null, exited_on: string | null, extra: Partial<EuStay> = {}): EuStay {
-  return {
-    ulid: `01KSTAY${String(n).padStart(2, '0')}`.padEnd(26, '0'), entered_on, exited_on, entered_time: null, exited_time: null,
-    open: exited_on === null, days: null, past_window: false, can_change_entry: false, can_change_exit: false, can_remove: false, ...extra,
-  };
-}
+const stay = (n: number, entered_on: string | null, exited_on: string | null, extra: Partial<EuStay> = {}): EuStay =>
+  euStay(`01KSTAY${String(n).padStart(2, '0')}`.padEnd(26, '0'), entered_on, exited_on, extra);
 
 const OPEN = stay(1, '2026-11-02', null, { entered_time: '14:32', days: 25, can_change_exit: true });
 const FRESH = stay(2, '2026-10-12', '2026-10-18', { days: 7, can_change_entry: true, can_change_exit: true, can_remove: true });

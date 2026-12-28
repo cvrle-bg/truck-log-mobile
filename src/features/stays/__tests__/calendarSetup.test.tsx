@@ -2,9 +2,10 @@ import { act, render, screen } from '@testing-library/react-native';
 import { Calendar } from 'react-native-calendars';
 
 import { setLocale } from '@/i18n/t';
+import { fixClock } from '@/test/stays';
+import { palette } from '@/ui/theme';
 
 import { calendarTheme, useCalendarLocale } from '../calendarSetup';
-import { palette } from '@/ui/theme';
 
 function Host() {
   const locale = useCalendarLocale();
@@ -36,7 +37,7 @@ describe('calendar setup', () => {
   });
 
   it("never marks the phone's today: today is the server's day, not the phone's", async () => {
-    jest.useFakeTimers({ now: new Date('2026-12-12T12:00:00Z'), doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'queueMicrotask', 'nextTick'] });
+    fixClock('2026-12-12T12:00:00Z');
     setLocale('sr');
     await render(<Host />);
     expect(screen.queryAllByLabelText(/danas/, { includeHiddenElements: true })).toHaveLength(0);

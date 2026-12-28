@@ -1,15 +1,13 @@
 import type { EuStay } from '@/api/types';
+import { euStay } from '@/test/stays';
 
 import {
   dayLabel, isLocked, markings, secondTapLimit, stayLabel, stillInEuOffered, tap, type FormMode, type LockContext,
 } from '../rules';
 
-function stay(ulid: string, entered_on: string | null, exited_on: string | null, extra: Partial<EuStay> = {}): EuStay {
-  return {
-    ulid, entered_on, exited_on, entered_time: null, exited_time: null, open: exited_on === null, days: null, past_window: false,
-    can_change_entry: true, can_change_exit: true, can_remove: true, ...extra,
-  };
-}
+/** Here a stay may be changed unless the test says otherwise. */
+const stay = (ulid: string, entered_on: string | null, exited_on: string | null, extra: Partial<EuStay> = {}): EuStay =>
+  euStay(ulid, entered_on, exited_on, { can_change_entry: true, can_change_exit: true, can_remove: true, ...extra });
 
 const S1 = stay('S1', '2026-10-12', '2026-10-18');
 const S2 = stay('S2', '2026-11-25', '2026-11-30');

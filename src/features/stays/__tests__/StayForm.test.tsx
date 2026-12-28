@@ -4,20 +4,15 @@ import { useState } from 'react';
 import { ApiError } from '@/api/errors';
 import { MockApi } from '@/api/mock/MockApi';
 import { useSchengen } from '@/api/queries';
-import type { EuStay, Schengen } from '@/api/types';
+import type { EuStay } from '@/api/types';
 import { setLocale } from '@/i18n/t';
 import { renderWithProviders } from '@/test/renderWithProviders';
+import { euStay as stay, fixClock, withSchengen } from '@/test/stays';
 
 import { StayForm } from '../StayForm';
 
-const KEEP_REAL = ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] as const;
-
 /** Only the clock is fixed: 26.11.2026, 13:00 in Belgrade. */
-function clockAt(iso: string): void {
-  jest.useFakeTimers({ now: new Date(iso), doNotFake: [...KEEP_REAL] });
-}
-
-beforeEach(() => clockAt('2026-11-26T12:00:00Z'));
+beforeEach(() => fixClock('2026-11-26T12:00:00Z'));
 afterEach(() => {
   jest.useRealTimers();
   setLocale('en');
@@ -30,7 +25,7 @@ function Host({ editing: initial = null }: { editing?: EuStay | null }) {
 }
 
 /** A mock playing the server; `prepare` may add stays or change the answer before anything renders. */
-async function renderForm(prepare?: (api: MockApi) => Promise<void> | void, editing: EuStay | null = null) {
+async function renderForm(prepare?: (api: MockApi) => Promise<unknown> | void,editing: EuStay | null = null) {
   const api = new MockApi({ scenario: 'on_the_road', latencyMs: 0 });
   await prepare?.(api);
   const result = await renderWithProviders(<Host editing={editing} />, { api });
@@ -38,22 +33,10 @@ async function renderForm(prepare?: (api: MockApi) => Promise<void> | void, edit
   return Object.assign(result, { api });
 }
 
-async function withSchengen(api: MockApi, changes: Partial<Schengen>): Promise<void> {
-  const changed = { ...(await api.schengen()), ...changes };
-  jest.spyOn(api, 'schengen').mockResolvedValue(changed);
-}
-
 const day = (d: string) => screen.getByTestId(`stay-calendar.day_${d}`);
 /** The calendar's arrows are hidden from screen readers (the header is one adjustable element), so they are found hidden. */
 const press = async (testID: string) => fireEvent.press(screen.getByTestId(testID, { includeHiddenElements: true }));
 const openCalendar = () => press('stay-field');
-
-function stay(ulid: string, entered_on: string | null, exited_on: string | null, extra: Partial<EuStay> = {}): EuStay {
-  return {
-    ulid, entered_on, exited_on, entered_time: null, exited_time: null, open: exited_on === null, days: null, past_window: false,
-    can_change_entry: false, can_change_exit: false, can_remove: false, ...extra,
-  };
-}
 
 describe('stays form: adding', () => {
   it('one tap is the entry and the exit of that day; nothing is sent before Add', async () => {
@@ -130,7 +113,7 @@ describe('stays form: adding', () => {
 
 describe('stays form: the server day, not the phone day', () => {
   it('00:30 in Belgrade, the server still says 26.11.: 27.11. is locked', async () => {
-    clockAt('2026-11-26T23:30:00Z');
+    fixClock('2026-11-26T23:30:00Z');
     await renderForm(async (a) => withSchengen(a, { window_end: '2026-11-26' }));
     await openCalendar();
     expect(day('2026-11-27')).toBeDisabled();
@@ -138,7 +121,7 @@ describe('stays form: the server day, not the phone day', () => {
   });
 
   it('the phone still on 26.11., the server on 27.11.: 27.11. is free, 28.11. locked', async () => {
-    clockAt('2026-11-26T23:30:00Z');
+    fixClock('2026-11-26T23:30:00Z');
     await renderForm(async (a) => withSchengen(a, { window_end: '2026-11-27' }));
     await openCalendar();
     expect(day('2026-11-27')).not.toBeDisabled();
