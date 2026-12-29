@@ -7,6 +7,7 @@ import { queryKeys, useApiMutation, useCabin } from '@/api/queries';
 import type { LocalFile, Trip } from '@/api/types';
 import { haptic } from '@/device/haptics';
 import { cancelPauseReminder } from '@/device/notifications';
+import { flushStatusItems } from '@/features/tracking/outbox';
 import { pickCmr } from '@/features/trip/CmrPicker';
 import { referenceLabel } from '@/features/trip/tripReference';
 import { useT } from '@/i18n/useT';
@@ -48,7 +49,11 @@ function CompleteForm({ trip }: { trip: Trip }) {
     }
   }
 
-  const complete = useApiMutation((file: LocalFile | null, api) => api.completeTrip(trip.ulid, file), {
+  // A status movement report still waiting in the outbox goes first: once the trip is done, the server refuses it for good.
+  const complete = useApiMutation(async (file: LocalFile | null, api) => {
+    await flushStatusItems(api, trip.ulid);
+    return api.completeTrip(trip.ulid, file);
+  }, {
     // The other trips' start blocks change once this one is done, so all cached trips refresh.
     invalidate: [queryKeys.cabin, queryKeys.planned, queryKeys.trips],
     success: 'Trip completed.',

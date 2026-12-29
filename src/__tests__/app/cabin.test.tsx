@@ -11,6 +11,7 @@ import { markStatuses } from '@/test/markStatuses';
 import { pullToRefresh } from '@/test/pullToRefresh';
 import { resetLocationPermissionMemory } from '@/device/location';
 import { outboxItems } from '@/features/tracking/outbox';
+import { keepStatusReport } from '@/test/keepStatusReport';
 import { loadFencePoint } from '@/features/tracking/store';
 import { setLocale } from '@/i18n/t';
 import { palette } from '@/ui/theme';
@@ -265,6 +266,16 @@ describe('cabin: next status', () => {
     expect(advance).toHaveBeenCalledTimes(1);
     expect(send).not.toHaveBeenCalled();
     expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+  });
+
+  it('a status movement report still waiting in the outbox goes out before the next status (TM-012)', async () => {
+    const { api } = await renderCabin();
+    const order = await keepStatusReport(api, 'advanceStatus');
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Prošao granicu' }));
+
+    await waitFor(() => expect(order).toEqual(['movement', 'advanceStatus']));
+    expect(await outboxItems()).toEqual([]);
   });
 
   it('swallows a failing position upload: the status stays marked and no error is shown', async () => {

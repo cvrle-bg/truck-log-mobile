@@ -11,6 +11,7 @@ import { haptic } from '@/device/haptics';
 import { callNumber } from '@/device/links';
 import { RunningPause } from '@/features/pause/RunningPause';
 import { EuCrossingButton } from '@/features/trip/EuCrossingButton';
+import { flushStatusItems } from '@/features/tracking/outbox';
 import { STANDING_STATUSES } from '@/features/tracking/rules';
 import { reportStatusPosition } from '@/features/trip/reportStatusPosition';
 import { StatusTimeline } from '@/features/trip/StatusTimeline';
@@ -86,7 +87,12 @@ function ActiveTrip({ trip, cabin }: { trip: Trip; cabin: CabinData }) {
     void reportPosition(variables.tripUlid, status);
   }
 
-  const advance = useApiMutation((variables: AdvanceVariables, api) => api.advanceStatus(variables.tripUlid, variables.statusUlid), {
+  // A movement report of the status being left still waiting in the outbox goes first: the server takes it only while
+  // that status is current.
+  const advance = useApiMutation(async (variables: AdvanceVariables, api) => {
+    await flushStatusItems(api, variables.tripUlid);
+    return api.advanceStatus(variables.tripUlid, variables.statusUlid);
+  }, {
     invalidate: [queryKeys.cabin, queryKeys.trip(trip.ulid)],
     success: (status) => t('Status updated to :name', { name: t(status.name) }),
     onSuccess: onStatusAdvanced,

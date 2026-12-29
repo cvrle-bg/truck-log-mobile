@@ -31,6 +31,8 @@ export interface Api {
   sendPauseLocation(tripUlid: Ulid, pauseUlid: Ulid, point: PausePoint, coords: Coords): Promise<void>;
   /** The truck drove during the pause; the server keeps the first report of a pause and alerts the owner later. */
   reportMovement(tripUlid: Ulid, pauseUlid: Ulid, report: MovementReport): Promise<void>;
+  /** The truck drove during a standing status (TL-019); a repeated report is accepted too. */
+  reportStatusMovement(tripUlid: Ulid, statusUlid: Ulid, report: MovementReport): Promise<void>;
   schengen(): Promise<Schengen>;
   recordBorderCrossing(direction: CrossingDirection): Promise<void>;
   addStay(input: StayInput): Promise<void>;

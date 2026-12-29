@@ -135,6 +135,11 @@ function httpFields(call: CallInfo, started: number, rest: Partial<HttpFields> =
   return { method: call.method, route: call.route, duration_ms: Date.now() - started, trace_id: call.traceId, ...rest };
 }
 
+/** The body of a movement report, for a pause and a standing status alike. */
+const movementBody = (report: MovementReport) => ({
+  detected_at: report.detectedAt, lat: report.coords.lat, lng: report.coords.lng, speed_kmh: report.speedKmh,
+});
+
 export class HttpApi implements Api {
   /** The refresh in flight, so two callers (mount and app focus) never refresh twice. */
   private refreshing: Promise<void> | null = null;
@@ -701,7 +706,15 @@ export class HttpApi implements Api {
     return this.request('POST', '/trips/{trip}/pauses/{pause}/movement', {
       area: 'pause.movement',
       params: { trip: tripUlid, pause: pauseUlid },
-      body: { detected_at: report.detectedAt, lat: report.coords.lat, lng: report.coords.lng, speed_kmh: report.speedKmh },
+      body: movementBody(report),
+    });
+  }
+
+  reportStatusMovement(tripUlid: Ulid, statusUlid: Ulid, report: MovementReport): Promise<void> {
+    return this.request('POST', '/trips/{trip}/statuses/{status}/movement', {
+      area: 'trip.status_movement',
+      params: { trip: tripUlid, status: statusUlid },
+      body: movementBody(report),
     });
   }
 

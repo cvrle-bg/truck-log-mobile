@@ -61,6 +61,8 @@
   "This action is not allowed.": "Ova radnja nije dozvoljena.",
   "This is no longer available. Pull down to refresh.": "Ovo više nije dostupno. Povucite nadole da osvežite.",
   "This pause does not watch for movement.": "Ova pauza ne prati kretanje.",
+  "This status does not watch for movement.": "Ovaj status ne prati kretanje.",
+  "This status is no longer the current one.": "Ovo više nije trenutni status.",
   "The pause is still running. End it first.": "Pauza još traje. Prvo je završite.",
   "Unknown kind of pause. Pull down to refresh.": "Nepoznata vrsta pauze. Povucite nadole da osvežite.",
   "The request is not valid. Update the app.": "Zahtev nije ispravan. Ažurirajte aplikaciju.",

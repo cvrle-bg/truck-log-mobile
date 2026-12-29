@@ -2,7 +2,7 @@ import type { Api } from '../Api';
 import { ApiError } from '../errors';
 import type {
   AppNotification, Cabin, CmrFile, Company, CompanyRequest, Coords, CrossingDirection, Driver, LocalFile,
-  Day, EuStay, LoginResult, MovementReport, MyVehicles, PauseKind, PauseKindCode, PausePoint, Schengen, StayInput, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
+  Day, EuStay, LoginResult, MovementReport, MyVehicles, PauseKind, PauseKindCode, PausePoint, Schengen, StatusKindCode, StayInput, Trip, TripPause, TripStatus, TwoFactorAnswer, Ulid, Uuid,
 } from '../types';
 import { CMR_SAMPLE_PDF_BASE64, CMR_SAMPLE_PNG_BASE64 } from './cmrSample';
 import { SCENARIOS, type ScenarioData, type ScenarioId } from './scenarios';
@@ -15,6 +15,11 @@ export interface MockApiOptions {
 }
 
 const DEFAULT_LATENCY_MS = 300;
+/**
+ * The statuses the server watches for movement (TL-019). The mock imports nothing from the app, so this repeats the
+ * app's STANDING_STATUSES; a test keeps the two equal.
+ */
+export const MOVEMENT_STATUSES: readonly StatusKindCode[] = ['awaiting_loading', 'loading', 'at_border', 'awaiting_unloading', 'unloading'];
 /** How long the driver may change or remove their own stay (the server's undo window). */
 const STAY_UNDO_MS = 15 * 60_000;
 /** The end of a stay that is still open, for comparing days. */
@@ -234,6 +239,30 @@ export class MockApi implements Api {
         throw new ApiError('pause.none_running');
       }
       this.movementReports.push({ tripUlid, pauseUlid, ...report });
+    });
+  }
+
+  /** Status movement reports received, in order (the server accepts a repeat with 204; the mock keeps all, for tests). */
+  readonly statusMovementReports: ({ tripUlid: Ulid; statusUlid: Ulid } & MovementReport)[] = [];
+
+  /** The server's rules (TL-019), played back. */
+  reportStatusMovement(tripUlid: Ulid, statusUlid: Ulid, report: MovementReport): Promise<void> {
+    return this.act(() => {
+      const trip = this.activeTripOrFail(tripUlid);
+      if (!Number.isInteger(report.speedKmh) || report.speedKmh < 0 || report.speedKmh > 1000) {
+        throw new ApiError('validation.invalid');
+      }
+      if (trip.open_pause) {
+        throw new ApiError('trip.pause_running');
+      }
+      if (trip.current_status_ulid !== statusUlid) {
+        throw new ApiError('trip.status_not_current');
+      }
+      const kind = trip.statuses.find((s) => s.ulid === statusUlid)?.kind_code;
+      if (!kind || !MOVEMENT_STATUSES.includes(kind)) {
+        throw new ApiError('trip.status_no_movement_alerts');
+      }
+      this.statusMovementReports.push({ tripUlid, statusUlid, ...report });
     });
   }
 

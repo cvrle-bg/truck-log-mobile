@@ -6,6 +6,7 @@ import { ActionSheetIOS, Alert, Linking } from 'react-native';
 
 import { ApiError } from '@/api/errors';
 import { setLocale } from '@/i18n/t';
+import { keepStatusReport } from '@/test/keepStatusReport';
 import { markStatuses } from '@/test/markStatuses';
 import { renderTripRoutes } from '@/test/renderTripRoutes';
 import { headerTitles } from '@/test/renderWithProviders';
@@ -48,6 +49,19 @@ describe('complete trip screen', () => {
     pressAlertButton('Complete');
 
     await waitFor(() => expect(Notifications.cancelScheduledNotificationAsync).toHaveBeenCalledWith('pause-reminder'));
+  });
+
+  it('a status movement report still waiting in the outbox goes out before the trip is completed (TM-012)', async () => {
+    const { api, queryClient } = await renderComplete();
+    const cabin = await api.cabin();
+    queryClient.setQueryData(['cabin'], { ...cabin, active: { ...cabin.active!, cmr_required_to_complete: false } });
+    const order = await keepStatusReport(api, 'completeTrip');
+
+    await screen.findByText('Optional — you can upload it after completing. JPG, JPEG or PDF, up to 10 MB.');
+    await fireEvent.press(screen.getByRole('button', { name: 'Complete' }));
+    pressAlertButton('Complete');
+
+    await waitFor(() => expect(order).toEqual(['movement', 'completeTrip']));
   });
 
   it('cannot complete without a CMR when the server requires one', async () => {

@@ -266,13 +266,33 @@ describe('evaluateSample: driving is a distance within pause_sustain_min', () =>
 });
 
 describe('evaluateSample: a standing status (TM-009, the same rule as a pause)', () => {
-  it('driving 1500 m within 3 min during „Loading”: the status alert, at the same moment a pause would alert, and no report', () => {
+  it('driving 1500 m within 3 min during „Loading”: the status alert at the same moment a pause would alert, and its report (TM-012)', () => {
     const t = statusOnly();
     const { all, state } = run(t, initialState(t), driving(50, 0, 3));
     expect(firstAlert(all)).toBe(4);
-    expect(all[4]).toEqual([{ type: 'alert_driver', first: true, watch: 'status' }]);
+    expect(all[4]).toEqual([{ type: 'alert_driver', first: true, watch: 'status' }, { type: 'report_movement' }]);
+    expect(state.movement).toMatchObject({ speedKmh: expect.any(Number) });
+    expect(state.movement!.speedKmh).toBeGreaterThanOrEqual(30);
+  });
+
+  it('a repeated status alert makes no new report once the first was handed over', () => {
+    const t = statusOnly();
+    const first = run(t, initialState(t), driving(50, 0, 3));
+    const sent = { ...first.state, movementSent: true };
+    const { all } = run(t, sent, driving(50, 3, 13, { stepS: 60, startM: (50 / 3.6) * 180 }));
+    expect(all.flat().filter((a) => a.type === 'alert_driver').length).toBeGreaterThan(0);
     expect(all.flat().some((a) => a.type === 'report_movement')).toBe(false);
-    expect(state.movement).toBeNull();
+  });
+
+  it('after a pause the same status starts fresh: a new drive makes a new report', () => {
+    const status = statusOnly();
+    const pause = target({ fence: status.fence });
+    const before = { ...run(status, initialState(status), driving(50, 0, 3)).state, movementSent: true };
+    const during = syncState(pause, before);
+    const after = syncState(status, during);
+    expect(after.movement).toBeNull();
+    expect(after.movementSent).toBe(false);
+    expect(run(status, after, driving(50, 60, 63)).all.flat()).toContainEqual({ type: 'report_movement' });
   });
 
   it('repeats every driver_repeat_min while it drives, like a pause', () => {

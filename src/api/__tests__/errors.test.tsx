@@ -63,9 +63,10 @@ describe('errorText', () => {
       'request.invalid', 'request.leave_company_first', 'request.unavailable', 'server.error',
       'trip.all_statuses_done', 'trip.already_active', 'trip.already_answered', 'trip.cmr_required', 'trip.not_accepted',
       'trip.not_active', 'trip.not_behind_truck', 'trip.not_planned', 'trip.pause_running', 'trip.status_already_reached',
+      'trip.status_no_movement_alerts', 'trip.status_not_current',
       'trip.statuses_pending', 'trip.truck_busy', 'validation.invalid', 'validation.reason_length',
     ];
-    expect(codes).toHaveLength(43);
+    expect(codes).toHaveLength(45);
     expect([...SERVER_ERROR_CODES]).toEqual(codes);
     const sr = translatorFor('sr');
     for (const code of codes) {

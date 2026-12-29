@@ -14,10 +14,11 @@ import {
   OUTBOX_FLUSH_GAP_MS,
   OUTBOX_MAX_AGE_MS,
   OUTBOX_MAX_ITEMS,
-  PAUSE_FLUSH_BEFORE_END_MS,
+  FLUSH_BEFORE_CHANGE_MS,
   clearOutbox,
   flushOutbox,
   flushPauseItems,
+  flushStatusItems,
   outboxItems,
   sendNow,
 } from '../outbox';
@@ -28,6 +29,7 @@ const START = { kind: 'pause_location', tripUlid: 'T1', pauseUlid: 'P1', point: 
 const END = { kind: 'pause_location', tripUlid: 'T1', pauseUlid: 'P1', point: 'end', coords: HERE } as const;
 const STATUS = { kind: 'status_location', tripUlid: 'T1', statusUlid: 'S1', coords: HERE } as const;
 const MOVEMENT = { kind: 'movement', tripUlid: 'T1', pauseUlid: 'P1', report: { detectedAt: '2026-12-05T09:57:00.000Z', coords: HERE, speedKmh: 50 } } as const;
+const STATUS_MOVEMENT = { kind: 'status_movement', tripUlid: 'T1', statusUlid: 'S1', report: { detectedAt: '2026-12-05T09:57:00.000Z', coords: HERE, speedKmh: 50 } } as const;
 
 let api: MockApi;
 let events: LogEvent[];
@@ -111,6 +113,48 @@ describe('outbox: send now', () => {
     expect(send.mock.calls[1][2]).toEqual(MOVEMENT.report);
   });
 
+  it('a status movement report goes to the status route', async () => {
+    const send = jest.spyOn(api, 'reportStatusMovement').mockResolvedValue();
+
+    expect((await sendNow(api, STATUS_MOVEMENT)).result).toBe('sent');
+
+    expect(send).toHaveBeenCalledWith('T1', 'S1', STATUS_MOVEMENT.report);
+    expect(await outboxItems()).toEqual([]);
+  });
+
+  it.each(['trip.status_not_current', 'trip.status_no_movement_alerts', 'trip.pause_running', 'trip.not_active', 'validation.invalid', 'forbidden', 'not_found'] as const)(
+    'a final answer to a status movement report (%s) removes it',
+    async (code) => {
+      jest.spyOn(api, 'reportStatusMovement').mockRejectedValue(new ApiError(code));
+
+      expect(await sendNow(api, STATUS_MOVEMENT)).toMatchObject({ result: 'dropped', code });
+
+      expect(await outboxItems()).toEqual([]);
+    },
+  );
+
+  it('trip.* refusals of a status report stay retried for the other kinds, as before', async () => {
+    jest.spyOn(api, 'sendStatusLocation').mockRejectedValue(new ApiError('trip.not_active'));
+
+    expect((await sendNow(api, STATUS)).result).toBe('kept');
+  });
+
+  it('status movement reports of one status with another start are both kept, in order (a new drive after a pause)', async () => {
+    const send = jest.spyOn(api, 'reportStatusMovement').mockRejectedValue(new ApiError('network'));
+    const later = { ...STATUS_MOVEMENT, report: { ...STATUS_MOVEMENT.report, detectedAt: '2026-12-05T11:30:00.000Z' } };
+
+    await sendNow(api, STATUS_MOVEMENT);
+    jest.setSystemTime(T0 + 60_000);
+    await sendNow(api, later);
+    await sendNow(api, later);
+
+    expect(await outboxItems()).toEqual([{ ...STATUS_MOVEMENT, createdAt: T0 }, { ...later, createdAt: T0 + 60_000 }]);
+    send.mockResolvedValue();
+    await flushOutbox(api);
+    expect(send.mock.calls.slice(-2).map((call) => call[2].detectedAt)).toEqual(['2026-12-05T09:57:00.000Z', '2026-12-05T11:30:00.000Z']);
+    expect(await outboxItems()).toEqual([]);
+  });
+
   it(`keeps at most ${OUTBOX_MAX_ITEMS} items, the oldest go first`, async () => {
     jest.spyOn(api, 'sendStatusLocation').mockRejectedValue(new ApiError('network'));
 
@@ -128,9 +172,12 @@ describe('outbox: send now', () => {
   it('never logs a coordinate', async () => {
     jest.spyOn(api, 'sendStatusLocation').mockRejectedValue(new ApiError('network'));
     jest.spyOn(api, 'reportMovement').mockRejectedValue(new ApiError('validation.invalid'));
+    jest.spyOn(api, 'reportStatusMovement').mockRejectedValueOnce(new ApiError('network')).mockRejectedValue(new ApiError('trip.status_not_current'));
 
     await sendNow(api, STATUS);
     await sendNow(api, MOVEMENT);
+    await sendNow(api, STATUS_MOVEMENT);
+    await flushOutbox(api);
 
     expect(events.length).toBeGreaterThan(0);
     expect(JSON.stringify(events)).not.toContain('44.78');
@@ -216,30 +263,60 @@ describe('outbox: before a pause ends', () => {
     const movement = jest.spyOn(api, 'reportMovement').mockRejectedValueOnce(new ApiError('network')).mockResolvedValue();
     const status = jest.spyOn(api, 'sendStatusLocation').mockRejectedValue(new ApiError('network'));
     const other = jest.spyOn(api, 'sendPauseLocation').mockRejectedValueOnce(new ApiError('network'));
+    const statusMovement = jest.spyOn(api, 'reportStatusMovement').mockRejectedValue(new ApiError('network'));
     await sendNow(api, MOVEMENT);
     await sendNow(api, STATUS);
     await sendNow(api, { ...START, pauseUlid: 'P0' });
+    await sendNow(api, STATUS_MOVEMENT);
 
     await flushPauseItems(api, 'P1');
 
     expect(movement).toHaveBeenCalledTimes(2);
     expect(status).toHaveBeenCalledTimes(1);
     expect(other).toHaveBeenCalledTimes(1);
-    expect((await outboxItems()).map((item) => item.kind)).toEqual(['status_location', 'pause_location']);
+    expect(statusMovement).toHaveBeenCalledTimes(1);
+    expect((await outboxItems()).map((item) => item.kind)).toEqual(['status_location', 'pause_location', 'status_movement']);
   });
 
-  it(`waits at most ${PAUSE_FLUSH_BEFORE_END_MS / 1000} s, so a send without an answer never holds the end`, async () => {
-    jest.spyOn(api, 'reportMovement').mockRejectedValueOnce(new ApiError('network')).mockImplementation(() => new Promise(() => undefined));
+});
+
+describe('outbox: before the status changes (TM-012)', () => {
+  it('sends only the waiting status movement reports of that trip', async () => {
+    const statusMovement = jest.spyOn(api, 'reportStatusMovement').mockRejectedValueOnce(new ApiError('network')).mockRejectedValueOnce(new ApiError('network')).mockResolvedValue();
+    const status = jest.spyOn(api, 'sendStatusLocation').mockRejectedValue(new ApiError('network'));
+    const movement = jest.spyOn(api, 'reportMovement').mockRejectedValue(new ApiError('network'));
+    await sendNow(api, STATUS_MOVEMENT);
+    await sendNow(api, { ...STATUS_MOVEMENT, tripUlid: 'T0' });
+    await sendNow(api, STATUS);
     await sendNow(api, MOVEMENT);
+
+    await flushStatusItems(api, 'T1');
+
+    expect(statusMovement).toHaveBeenCalledTimes(3);
+    expect(statusMovement).toHaveBeenLastCalledWith('T1', 'S1', STATUS_MOVEMENT.report);
+    expect(status).toHaveBeenCalledTimes(1);
+    expect(movement).toHaveBeenCalledTimes(1);
+    expect((await outboxItems()).map((item) => `${item.kind}:${item.tripUlid}`)).toEqual(['status_movement:T0', 'status_location:T1', 'movement:T1']);
+  });
+
+});
+
+describe('outbox: a flush before the trip changes', () => {
+  it.each([
+    ['flushPauseItems', () => flushPauseItems(api, 'P1'), 'reportMovement', MOVEMENT],
+    ['flushStatusItems', () => flushStatusItems(api, 'T1'), 'reportStatusMovement', STATUS_MOVEMENT],
+  ] as const)(`%s waits at most ${FLUSH_BEFORE_CHANGE_MS / 1000} s, so a send without an answer never holds the button`, async (_name, flush, method, item) => {
+    jest.spyOn(api, method).mockRejectedValueOnce(new ApiError('network')).mockImplementation(() => new Promise(() => undefined));
+    await sendNow(api, item);
     let done = false;
 
-    const flushing = flushPauseItems(api, 'P1').then(() => (done = true));
-    await jest.advanceTimersByTimeAsync(PAUSE_FLUSH_BEFORE_END_MS - 1);
+    const flushing = flush().then(() => (done = true));
+    await jest.advanceTimersByTimeAsync(FLUSH_BEFORE_CHANGE_MS - 1);
     expect(done).toBe(false);
     await jest.advanceTimersByTimeAsync(1);
     await flushing;
 
-    expect(PAUSE_FLUSH_BEFORE_END_MS).toBe(5_000);
+    expect(FLUSH_BEFORE_CHANGE_MS).toBe(5_000);
     expect(done).toBe(true);
   });
 });

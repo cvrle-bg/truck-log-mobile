@@ -46,6 +46,15 @@ export const SERVER_CHECK_TIMEOUT_MS = 10_000;
 
 /** Final refusals of a movement report that say the pause is over or not ours: it stops being watched. */
 const PAUSE_OVER: readonly ErrorCode[] = ['pause.none_running', 'forbidden', 'not_found'];
+/** Final refusals of a status movement report (TM-012) that say the status is over: it stops being watched. */
+const STATUS_OVER: readonly ErrorCode[] = ['trip.status_not_current', 'trip.status_no_movement_alerts'];
+/**
+ * Final refusals of a status movement report that say the whole trip is over (or not ours): nothing of it is watched.
+ * Neither list holds `trip.pause_running` (the status still runs behind a pause the phone has not seen yet; the check
+ * before the next alert then finds the status no longer watchable and stops, and the app picks up the pause when it
+ * opens) nor `not_found` (a server without the route; a status really over is caught by the server check).
+ */
+const TRIP_OVER: readonly ErrorCode[] = ['trip.not_active', 'forbidden'];
 
 interface ZoneData { eventType: Location.GeofencingEventType; region: Location.LocationRegion }
 interface LocationData { locations: Location.LocationObject[] }
@@ -90,43 +99,52 @@ function toSample(location: Location.LocationObject): Sample {
   };
 }
 
-/** A movement report of this pause was refused because the pause is over (or not ours). */
-function pauseOver(outcomes: SendOutcome[], target: TrackingTarget): boolean {
-  return outcomes.some(
-    ({ item, result, code }) =>
-      item.kind === 'movement' && result === 'dropped' && code !== undefined && PAUSE_OVER.includes(code) && item.pauseUlid === target.pause?.ulid,
-  );
+/** A movement report of this pause, this status or this trip was refused because it is over (or not ours). */
+function watchOver(outcomes: SendOutcome[], target: TrackingTarget): 'pause' | 'status' | 'trip' | null {
+  for (const { item, result, code } of outcomes) {
+    if (result !== 'dropped' || code === undefined) continue;
+    if (item.kind === 'movement' && PAUSE_OVER.includes(code) && item.pauseUlid === target.pause?.ulid) return 'pause';
+    if (item.kind === 'status_movement' && TRIP_OVER.includes(code) && item.tripUlid === target.tripUlid) return 'trip';
+    if (item.kind === 'status_movement' && STATUS_OVER.includes(code) && item.statusUlid === target.fence?.statusUlid) return 'status';
+  }
+  return null;
 }
 
 /**
  * Lets the outbox send what waits — at once after a server check that worked (`checked`), otherwise at most every
- * 30 s and only when no report is handed over now — then hands the pause's movement report to the outbox (which
- * tries it at once and keeps it after a failure). Resolves what the answers say: the session ended (already ended by
- * the outbox), the pause is over, or nothing.
+ * 30 s and only when no report is handed over now — then hands the movement report of what is watched (a pause or,
+ * TM-012, a standing status) to the outbox (which tries it at once and keeps it after a failure). Resolves what the
+ * answers say: the session ended (already ended by the outbox), the pause, the status or the trip is over, or nothing.
  */
-async function report(target: TrackingTarget, state: TrackingState, checked: boolean): Promise<{ state: TrackingState; end?: 'session' | 'pause' }> {
+async function report(target: TrackingTarget, state: TrackingState, checked: boolean): Promise<{ state: TrackingState; end?: 'session' | 'pause' | 'status' | 'trip' }> {
   const outcomes: SendOutcome[] = [];
-  const handOver = target.pause !== null && state.movement !== null && !state.movementSent;
-  if (checked || !handOver) {
+  const watch = watchOf(target);
+  // The report to hand over now: once per watch.
+  const movement = watch && !state.movementSent ? state.movement : null;
+  if (checked || !movement) {
     outcomes.push(...(await flushOutbox(api, { paced: !checked })));
   }
   const ended = () => outcomes.some((o) => o.result === 'session_ended');
   let next = state;
-  if (!ended() && handOver && target.pause && state.movement) {
+  if (!ended() && watch && movement) {
     // Compare-and-set: a target the app changed meanwhile (or a session that ended) is not written over nor reported.
     const sent = { ...state, movementSent: true };
     if (!(await saveStateIfTarget(target, sent))) {
       return { state };
     }
     next = sent;
-    log.info({ source: 'os', area: 'tracking.movement', message: 'movement report handed to the outbox', attributes: { speed_kmh: state.movement.speedKmh } });
-    const { detectedAt, coords, speedKmh } = state.movement;
+    log.info({ source: 'os', area: 'tracking.movement', message: 'movement report handed to the outbox', attributes: { watch: watch.kind, speed_kmh: movement.speedKmh } });
+    const { detectedAt, coords, speedKmh } = movement;
     const report = { detectedAt: new Date(detectedAt).toISOString(), coords, speedKmh };
-    outcomes.push(await sendNow(api, { kind: 'movement', tripUlid: target.tripUlid, pauseUlid: target.pause.ulid, report }));
+    outcomes.push(
+      await sendNow(api, watch.kind === 'pause'
+        ? { kind: 'movement', tripUlid: target.tripUlid, pauseUlid: watch.ulid, report }
+        : { kind: 'status_movement', tripUlid: target.tripUlid, statusUlid: watch.ulid, report }),
+    );
   }
   if (ended()) return { state: next, end: 'session' };
-  if (pauseOver(outcomes, target)) return { state: next, end: 'pause' };
-  return { state: next };
+  const over = watchOver(outcomes, target);
+  return over ? { state: next, end: over } : { state: next };
 }
 
 /**
@@ -160,10 +178,15 @@ async function retarget(target: TrackingTarget, next: TrackingTarget | null, sta
   return true;
 }
 
-/** The pause is over (or not ours): a standing status still current is watched in its place, from fresh. */
-async function endPause(target: TrackingTarget, state: TrackingState): Promise<void> {
-  await retarget(target, { ...target, pause: null }, state);
-}
+/**
+ * What is left to watch once a movement report said the pause, the status or the trip is over: without the pause a
+ * standing status still current is watched in its place, from fresh; without the status a pause still running stays.
+ */
+const LEFT_AFTER: Record<'pause' | 'status' | 'trip', { left: (target: TrackingTarget) => TrackingTarget | null; message: string }> = {
+  pause: { left: (target) => ({ ...target, pause: null }), message: 'movement report refused: the pause is over, no longer watched' },
+  status: { left: (target) => ({ ...target, fence: null }), message: 'movement report refused: the status is over, no longer watched' },
+  trip: { left: () => null, message: 'movement report refused: the trip is over, nothing watched' },
+};
 
 type ServerAnswer = { kind: 'cabin'; cabin: Cabin } | { kind: 'session_ended' } | { kind: 'failed' };
 
@@ -327,9 +350,10 @@ async function onLocations(data: LocationData): Promise<void> {
   for (const kind of alerts) await movementAlert(kind);
   // The report goes to the outbox once; what waits there is tried again at most every 30 s (at once after a check).
   const outcome = await report(target, state, checked);
-  if (outcome.end === 'pause') {
-    log.info({ source: 'os', area: 'tracking.movement', message: 'movement report refused: the pause is over, no longer watched' });
-    await endPause(target, outcome.state);
+  if (outcome.end && outcome.end !== 'session') {
+    const after = LEFT_AFTER[outcome.end];
+    log.info({ source: 'os', area: 'tracking.movement', message: after.message });
+    await retarget(target, after.left(target), outcome.state);
   }
 }
 

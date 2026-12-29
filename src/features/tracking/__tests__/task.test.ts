@@ -14,7 +14,7 @@ import { createTestQueryClient } from '@/test/renderWithProviders';
 import * as accuracyLog from '../accuracyLog';
 import { stopLocationUpdates, stopTracking, syncTracking } from '../controller';
 import { flushOutbox, outboxItems, sendNow } from '../outbox';
-import { initialState, type TrackingTarget } from '../rules';
+import { initialState, syncState, type TrackingTarget } from '../rules';
 import { loadState, loadTarget, saveState, saveTarget } from '../store';
 import { LOCATION_TASK, SERVER_CHECK_EVERY_MS, SERVER_CHECK_TIMEOUT_MS, ZONE_TASK } from '../task';
 
@@ -836,11 +836,14 @@ describe('location task: a standing status (TM-009)', () => {
     await saveState({ ...initialState(FENCE_TARGET), leftZone: true });
     await Location.startGeofencingAsync(ZONE_TASK, []);
     await Location.startLocationUpdatesAsync(LOCATION_TASK);
+    // The mock's latency runs on the faked timers: a report nobody answers would hold the outbox.
+    jest.spyOn(api, 'reportStatusMovement').mockResolvedValue();
   });
 
-  it('1650 m in 3 min during „Loading”: one loud status alert, after the server check, and nothing reported', async () => {
+  it('1650 m in 3 min during „Loading”: one loud status alert, after the server check, and one status report (TM-012)', async () => {
     const check = jest.spyOn(api, 'cabin').mockResolvedValue(STILL_LOADING);
-    const report = jest.spyOn(api, 'reportMovement').mockResolvedValue();
+    const pauseReport = jest.spyOn(api, 'reportMovement').mockResolvedValue();
+    const report = jest.spyOn(api, 'reportStatusMovement').mockResolvedValue();
 
     await drive(0, 3, 33);
 
@@ -848,8 +851,125 @@ describe('location task: a standing status (TM-009)', () => {
     expect(notificationIds()).toEqual(['status-movement-alert']);
     const request = jest.mocked(Notifications.scheduleNotificationAsync).mock.calls[0][0];
     expect(request.content).toMatchObject({ title: 'The truck is moving, but the status has not changed', body: 'Mark the next status if you are driving.', sound: 'default', interruptionLevel: 'timeSensitive' });
-    expect(report).not.toHaveBeenCalled();
+    expect(pauseReport).not.toHaveBeenCalled();
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report).toHaveBeenCalledWith('T1', 'S1', { detectedAt: expect.any(String), coords: expect.any(Object), speedKmh: expect.any(Number) });
     expect(await outboxItems()).toEqual([]);
+    expect((await loadState())?.movementSent).toBe(true);
+  });
+
+  it('a repeated status alert sends no second report', async () => {
+    jest.spyOn(api, 'cabin').mockResolvedValue(STILL_LOADING);
+    const report = jest.spyOn(api, 'reportStatusMovement').mockResolvedValue();
+
+    await drive(0, 13, 33);
+
+    expect(notificationIds().length).toBeGreaterThan(1);
+    expect(report).toHaveBeenCalledTimes(1);
+  });
+
+  it('without signal the status report waits in the outbox and goes with a later location', async () => {
+    jest.spyOn(api, 'cabin').mockResolvedValue(STILL_LOADING);
+    const report = jest.spyOn(api, 'reportStatusMovement').mockRejectedValueOnce(new ApiError('network')).mockResolvedValue();
+
+    await drive(0, 3, 33);
+    expect(await outboxItems()).toMatchObject([{ kind: 'status_movement', statusUlid: 'S1' }]);
+
+    await drive(4, 5, 33);
+    expect(report).toHaveBeenCalledTimes(2);
+    expect(report.mock.calls[1]).toEqual(report.mock.calls[0]);
+    expect(await outboxItems()).toEqual([]);
+  });
+
+  it.each(['trip.status_not_current', 'trip.status_no_movement_alerts', 'trip.not_active', 'forbidden'] as const)(
+    '%s: the status is over (or not ours): not sent again, the status leaves the target, tracking stops',
+    async (code) => {
+      jest.spyOn(api, 'cabin').mockResolvedValue(STILL_LOADING);
+      const report = jest.spyOn(api, 'reportStatusMovement').mockRejectedValue(new ApiError(code));
+
+      await drive(0, 5, 33);
+
+      expect(report).toHaveBeenCalledTimes(1);
+      expect(await loadTarget()).toBeNull();
+      expect(Location.stopLocationUpdatesAsync).toHaveBeenCalledWith(LOCATION_TASK);
+      expect(notificationIds()).toEqual(['status-movement-alert']);
+    },
+  );
+
+  it.each(['trip.pause_running', 'validation.invalid', 'not_found'] as const)('%s: the report is not sent again, but the status stays watched', async (code) => {
+    jest.spyOn(api, 'cabin').mockResolvedValue(STILL_LOADING);
+    const report = jest.spyOn(api, 'reportStatusMovement').mockRejectedValue(new ApiError(code));
+
+    await drive(0, 5, 33);
+
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(await loadTarget()).toEqual(FENCE_TARGET);
+    expect((await loadState())?.movementSent).toBe(true);
+  });
+
+  it('a waiting report of an older status refused as over leaves the status watched now alone', async () => {
+    jest.spyOn(api, 'cabin').mockResolvedValue(STILL_LOADING);
+    const report = jest.spyOn(api, 'reportStatusMovement').mockRejectedValueOnce(new ApiError('network'))
+      .mockImplementation(async (_trip, status) => {
+        if (status === 'S0') throw new ApiError('trip.status_not_current');
+      });
+    const kept = { detectedAt: '2026-12-05T09:30:00.000Z', coords: BELGRADE, speedKmh: 40 };
+    await sendNow(api, { kind: 'status_movement', tripUlid: 'T1', statusUlid: 'S0', report: kept });
+
+    await drive(0, 3, 33);
+
+    expect(report.mock.calls.map(([, status]) => status)).toEqual(['S0', 'S0', 'S1']);
+    expect(await loadTarget()).toEqual(FENCE_TARGET);
+    expect(await outboxItems()).toEqual([]);
+  });
+
+  describe('a refused status report while a pause is watched with it', () => {
+    const both = { ...PAUSE_TARGET, fence: { statusUlid: 'S1', center: BELGRADE } };
+
+    beforeEach(async () => {
+      await saveTarget(both);
+      await saveState({ ...initialState(both), leftZone: true });
+      jest.spyOn(api, 'cabin').mockResolvedValue(CABIN_STILL_PAUSED);
+      jest.spyOn(api, 'reportMovement').mockResolvedValue();
+    });
+
+    async function keptStatusReport(code: 'trip.status_not_current' | 'trip.not_active'): Promise<void> {
+      jest.spyOn(api, 'reportStatusMovement').mockRejectedValueOnce(new ApiError('network')).mockRejectedValue(new ApiError(code));
+      await sendNow(api, { kind: 'status_movement', tripUlid: 'T1', statusUlid: 'S1', report: { detectedAt: '2026-12-05T09:30:00.000Z', coords: BELGRADE, speedKmh: 40 } });
+    }
+
+    it('the status is over: only the status leaves, the pause stays watched', async () => {
+      await keptStatusReport('trip.status_not_current');
+
+      await drive(0, 3, 33);
+
+      expect(await loadTarget()).toEqual({ ...both, fence: null });
+    });
+
+    it('the trip is no longer active: nothing is watched, tracking stops', async () => {
+      await keptStatusReport('trip.not_active');
+
+      await drive(0, 3, 33);
+
+      expect(await loadTarget()).toBeNull();
+      expect(Location.stopLocationUpdatesAsync).toHaveBeenCalledWith(LOCATION_TASK);
+    });
+  });
+
+  it('after a pause in the same status a new drive sends a new report, with a later start', async () => {
+    jest.spyOn(api, 'cabin').mockResolvedValue(STILL_LOADING);
+    const report = jest.spyOn(api, 'reportStatusMovement').mockResolvedValue();
+    await drive(0, 3, 33);
+
+    const both = { ...PAUSE_TARGET, fence: FENCE_TARGET.fence };
+    await saveTarget(both);
+    await saveState(syncState(both, (await loadState())!));
+    await saveTarget(FENCE_TARGET);
+    await saveState({ ...syncState(FENCE_TARGET, (await loadState())!), leftZone: true });
+    await drive(60, 63, 33);
+
+    expect(report).toHaveBeenCalledTimes(2);
+    expect(Date.parse(report.mock.calls[1][2].detectedAt)).toBeGreaterThan(Date.parse(report.mock.calls[0][2].detectedAt));
   });
 
   it('the status was moved on before the first alert: no alert, tracking stops', async () => {
