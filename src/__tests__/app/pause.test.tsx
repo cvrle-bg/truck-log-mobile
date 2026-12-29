@@ -11,6 +11,7 @@ import { loadPausePoint } from '@/features/tracking/store';
 import { setLocale } from '@/i18n/t';
 import { addSink } from '@/log/logger';
 import type { LogEvent } from '@/log/types';
+import { keepStatusReport } from '@/test/keepStatusReport';
 import { headerTitles, renderWithProviders } from '@/test/renderWithProviders';
 
 import PauseScreen from '@/app/(tabs)/pause/index';
@@ -66,6 +67,16 @@ describe('pause: no pause running', () => {
     expect(request.content).toEqual({ title: 'Pause ends soon', body: 'Pauza: 10 minutes left.' });
     expect((request.trigger as { date: Date }).date.toISOString()).toBe(new Date(new Date(pause.started_at).getTime() + 35 * 60_000).toISOString());
     expect(await screen.findByTestId('end-pause')).toBeOnTheScreen();
+  });
+
+  it('a status movement report still waiting in the outbox goes out before the pause starts (TM-012)', async () => {
+    const { api } = await renderPause();
+    const order = await keepStatusReport(api, 'startPause');
+
+    await fireEvent.press(await screen.findByTestId('pause-kind-break'));
+
+    await waitFor(() => expect(order).toEqual(['movement', 'startPause']));
+    expect(await screen.findByText('Pause started.')).toBeOnTheScreen();
   });
 
   it('shows the success toast after starting', async () => {

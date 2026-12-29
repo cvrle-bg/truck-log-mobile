@@ -9,6 +9,7 @@ import { haptic } from '@/device/haptics';
 import { reportPauseStart } from '@/features/pause/reportPausePosition';
 import { RunningPause } from '@/features/pause/RunningPause';
 import { scheduleReminderForPause } from '@/features/pause/reminder';
+import { flushStatusItems } from '@/features/tracking/outbox';
 import { durationLabel } from '@/format/duration';
 import { useT } from '@/i18n/useT';
 import { BigButton } from '@/ui/BigButton';
@@ -73,7 +74,11 @@ function PickKind({ trip }: { trip: Trip }) {
     void reportPauseStart(api, variables.tripUlid, pause.ulid);
   }
 
-  const start = useApiMutation((variables: StartVariables, api) => api.startPause(variables.tripUlid, variables.kind.code), {
+  // A status movement report still waiting in the outbox goes first: once the pause runs, the server refuses it for good.
+  const start = useApiMutation(async (variables: StartVariables, api) => {
+    await flushStatusItems(api, variables.tripUlid);
+    return api.startPause(variables.tripUlid, variables.kind.code);
+  }, {
     invalidate: [queryKeys.cabin, queryKeys.trip(trip.ulid)],
     success: 'Pause started.',
     area: 'pause.start',

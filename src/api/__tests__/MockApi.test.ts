@@ -1,5 +1,6 @@
 import { ApiError } from '../errors';
-import { MockApi } from '../mock/MockApi';
+import { MOVEMENT_STATUSES, MockApi } from '../mock/MockApi';
+import { STANDING_STATUSES } from '@/features/tracking/rules';
 import { CMR_SAMPLE_PDF_BASE64, CMR_SAMPLE_PNG_BASE64 } from '../mock/cmrSample';
 import { MOCK_PDFJS, MOCK_TRACKING } from '../mock/scenarios/base';
 import { SCENARIOS, type ScenarioId } from '../mock/scenarios';
@@ -150,6 +151,38 @@ describe('MockApi actions', () => {
     const trip = (await api.cabin()).active!;
 
     await expect(api.reportMovement(trip.ulid, 'P1', { detectedAt: '2026-12-05T10:00:00.000Z', coords: { lat: 45.1, lng: 19.2 }, speedKmh: 50 })).rejects.toMatchObject({ code: 'pause.none_running' });
+  });
+
+  it('reportStatusMovement records each report of the current standing status', async () => {
+    const api = make();
+    const trip = (await api.cabin()).active!;
+    const report = { detectedAt: '2026-12-05T10:00:00.000Z', coords: { lat: 45.1, lng: 19.2 }, speedKmh: 0 };
+    const status = trip.statuses.find((s) => s.ulid === trip.current_status_ulid)!;
+    expect(MOVEMENT_STATUSES).toContain(status.kind_code);
+
+    await expect(api.reportStatusMovement(trip.ulid, status.ulid, report)).resolves.toBeUndefined();
+    await expect(api.reportStatusMovement(trip.ulid, status.ulid, report)).resolves.toBeUndefined();
+
+    expect(api.statusMovementReports).toEqual([{ tripUlid: trip.ulid, statusUlid: status.ulid, ...report }, { tripUlid: trip.ulid, statusUlid: status.ulid, ...report }]);
+  });
+
+  it('watches the same statuses for movement as the app does', () => {
+    expect([...MOVEMENT_STATUSES].sort()).toEqual([...STANDING_STATUSES].sort());
+  });
+
+  it('reportStatusMovement is refused as the server does', async () => {
+    const report = { detectedAt: '2026-12-05T10:00:00.000Z', coords: { lat: 45.1, lng: 19.2 }, speedKmh: 50 };
+    const api = make();
+    const trip = (await api.cabin()).active!;
+    const other = trip.statuses.find((s) => s.ulid !== trip.current_status_ulid)!;
+
+    await expect(api.reportStatusMovement(trip.ulid, other.ulid, report)).rejects.toMatchObject({ code: 'trip.status_not_current' });
+    await expect(api.reportStatusMovement('T-OTHER', trip.current_status_ulid!, report)).rejects.toMatchObject({ code: 'trip.not_active' });
+    await expect(api.reportStatusMovement(trip.ulid, trip.current_status_ulid!, { ...report, speedKmh: 1001 })).rejects.toMatchObject({ code: 'validation.invalid' });
+
+    const paused = make('pause_running');
+    const pausedTrip = (await paused.cabin()).active!;
+    await expect(paused.reportStatusMovement(pausedTrip.ulid, pausedTrip.current_status_ulid!, report)).rejects.toMatchObject({ code: 'trip.pause_running' });
   });
 
   it('advanceStatus and completeTrip are refused while a pause runs, and the pause stays', async () => {

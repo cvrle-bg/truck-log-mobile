@@ -1,7 +1,7 @@
 import type { T } from '@/i18n/t';
 import { log } from '@/log/logger';
 
-/** Every code the server sends (43), sorted. A code outside this list is `unknown` to the app. */
+/** Every code the server sends (45), sorted. A code outside this list is `unknown` to the app. */
 export const SERVER_ERROR_CODES = [
   'auth.email_unverified', 'auth.expired', 'auth.invalid', 'auth.not_driver', 'auth.throttled',
   'auth.two_factor_invalid', 'auth.two_factor_required', 'auth.two_factor_setup_required',
@@ -12,7 +12,7 @@ export const SERVER_ERROR_CODES = [
   'request.invalid', 'request.leave_company_first', 'request.unavailable', 'server.error',
   'trip.all_statuses_done', 'trip.already_active', 'trip.already_answered', 'trip.cmr_required', 'trip.not_accepted',
   'trip.not_active', 'trip.not_behind_truck', 'trip.not_planned', 'trip.pause_running', 'trip.status_already_reached',
-  'trip.statuses_pending', 'trip.truck_busy', 'validation.invalid', 'validation.reason_length',
+  'trip.status_no_movement_alerts', 'trip.status_not_current', 'trip.statuses_pending', 'trip.truck_busy', 'validation.invalid', 'validation.reason_length',
 ] as const;
 
 export type ErrorCode = (typeof SERVER_ERROR_CODES)[number] | 'access.denied' | 'network' | 'unknown';
@@ -38,6 +38,8 @@ export const ERROR_KEYS: Record<ErrorCode, string> = {
   'trip.cmr_required': 'Attach the signed CMR.',
   'trip.pause_running': 'A pause is running. End it first.',
   'trip.statuses_pending': 'Mark all statuses first.',
+  'trip.status_not_current': 'This status is no longer the current one.',
+  'trip.status_no_movement_alerts': 'This status does not watch for movement.',
   'validation.reason_length': 'The reason must be between 3 and 500 characters.',
   'pause.not_allowed': 'A pause is already running, or the trip is not on the road.',
   'pause.none_running': 'No pause is running.',

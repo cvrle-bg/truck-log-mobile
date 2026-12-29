@@ -16,7 +16,8 @@ export interface TrackingTarget {
 /**
  * What the movement rule watches, by kind (owner 18.12.: a pause and a status must never mix). The pause when one is
  * watched; the standing status only when no pause is (a running pause holds the trip, and one drive gets one alert).
- * Both share only the measuring and the repeat; the alert text, the report and what ends the watch differ by kind.
+ * Both share the measuring, the repeat and the report's body; the alert text, the report's route and what ends the
+ * watch differ by kind.
  */
 export type Watch =
   | { kind: 'pause'; ulid: Ulid; center: Coords | null }
@@ -43,7 +44,7 @@ export interface TrackingState {
   /** Recent precise fixes (at most MAX_FIXES, none older than pause_sustain_min), oldest first. */
   fixes: Fix[];
   lastDriverAlertAt: number | null;
-  /** The report to send; only a pause has one (a status's event waits for the server, TL-019). */
+  /** The report to send, of the pause or the status watched (TM-012); a new watch starts without one. */
   movement: { detectedAt: number; coords: Coords; speedKmh: number } | null;
   /** Set by the caller once the report was handed to the outbox (which sends and retries it); the rules never set it. */
   movementSent: boolean;
@@ -72,7 +73,7 @@ export const PRECISE_FIX_M = 100;
 export const MAX_FIXES = 10;
 /** A move faster than this (a truck cannot) is an outlier: it proves nothing. */
 export const MAX_PLAUSIBLE_KMH = 160;
-/** The server takes a movement report with a speed up to this (`between:<threshold>,1000`). */
+/** The server takes a movement report with a speed from 0 up to this (TL-019, for a pause and a status). */
 export const MAX_REPORT_SPEED_KMH = 1000;
 const EARTH_RADIUS_M = 6_371_000;
 
@@ -259,7 +260,7 @@ export interface SampleNote {
  * within pause_sustain_min (owner 12.12.: traffic lights must not reset it, walking or running must never count).
  * The same rule for a pause and a standing status (owner 14.12.: a yard or a queue at the border must not alert).
  * The first time: a loud alert (owner 12.12.: a quiet one went unnoticed, and the rule no longer alerts by mistake)
- * and, for a pause only, the movement report (from the move's start, at its average speed); then the alert again
+ * and the movement report, for a pause and a status alike (TM-012; from the move's start, at its average speed); then the alert again
  * whenever it drives driver_repeat_min after the last one.
  */
 export function evaluateSample(target: TrackingTarget, state: TrackingState, sample: Sample): { state: TrackingState; actions: Action[]; note: SampleNote } {
@@ -284,15 +285,13 @@ export function evaluateSample(target: TrackingTarget, state: TrackingState, sam
     if (base.lastDriverAlertAt === null) {
       actions.push({ type: 'alert_driver', first: true, watch: watch.kind });
       next.lastDriverAlertAt = sample.at;
-      if (watch.kind === 'pause') {
-        next.movement = { detectedAt: move.fromAt, coords: sample.coords, speedKmh: Math.min(MAX_REPORT_SPEED_KMH, Math.round(kmhOf(move))) };
-      }
+      next.movement = { detectedAt: move.fromAt, coords: sample.coords, speedKmh: Math.min(MAX_REPORT_SPEED_KMH, Math.round(kmhOf(move))) };
     } else if (sample.at - base.lastDriverAlertAt >= tracking.driver_repeat_min * MIN_MS) {
       actions.push({ type: 'alert_driver', first: false, watch: watch.kind });
       next.lastDriverAlertAt = sample.at;
     }
   }
-  if (watch.kind === 'pause' && next.movement && !next.movementSent) actions.push({ type: 'report_movement' });
+  if (next.movement && !next.movementSent) actions.push({ type: 'report_movement' });
 
   const alert = actions.find((a): a is Extract<Action, { type: 'alert_driver' }> => a.type === 'alert_driver');
   let reason: SampleReason;
